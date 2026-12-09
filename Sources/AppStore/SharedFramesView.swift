@@ -91,6 +91,33 @@ struct SharedFrameSender: Identifiable, Codable, Equatable {
     }
 }
 
+enum SharedFrameItemKind: String, Codable, CaseIterable, Identifiable {
+    case photo
+    case clip
+    case doodle
+    case note
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .photo: return "Photo"
+        case .clip: return "10s clip"
+        case .doodle: return "Doodle"
+        case .note: return "Note"
+        }
+    }
+
+    var systemImageName: String {
+        switch self {
+        case .photo: return "photo"
+        case .clip: return "film"
+        case .doodle: return "scribble.variable"
+        case .note: return "note.text"
+        }
+    }
+}
+
 struct SharedFramePhoto: Identifiable, Codable, Equatable {
     let id: UUID
     let senderID: UUID
@@ -100,6 +127,8 @@ struct SharedFramePhoto: Identifiable, Codable, Equatable {
     var isClip: Bool
     var isHearted: Bool
     var isReported: Bool
+    var itemKind: SharedFrameItemKind
+    var noteText: String?
 
     init(
         id: UUID = UUID(),
@@ -109,16 +138,56 @@ struct SharedFramePhoto: Identifiable, Codable, Equatable {
         receivedAt: Date = Date(),
         isClip: Bool = false,
         isHearted: Bool = false,
-        isReported: Bool = false
+        isReported: Bool = false,
+        itemKind: SharedFrameItemKind? = nil,
+        noteText: String? = nil
     ) {
         self.id = id
         self.senderID = senderID
         self.senderName = senderName
         self.caption = caption
         self.receivedAt = receivedAt
-        self.isClip = isClip
+        let resolvedKind = itemKind ?? (isClip ? .clip : .photo)
+        self.itemKind = resolvedKind
+        self.isClip = resolvedKind == .clip
         self.isHearted = isHearted
         self.isReported = isReported
+        self.noteText = Self.sanitizeNoteText(noteText)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, senderID, senderName, caption, receivedAt
+        case isClip, isHearted, isReported, itemKind, noteText
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        senderID = try c.decode(UUID.self, forKey: .senderID)
+        senderName = try c.decode(String.self, forKey: .senderName)
+        caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        receivedAt = try c.decodeIfPresent(Date.self, forKey: .receivedAt) ?? Date()
+        let decodedIsClip = try c.decodeIfPresent(Bool.self, forKey: .isClip) ?? false
+        if let rawKind = try c.decodeIfPresent(String.self, forKey: .itemKind),
+           let parsedKind = SharedFrameItemKind(rawValue: rawKind) {
+            itemKind = parsedKind
+        } else {
+            itemKind = decodedIsClip ? .clip : .photo
+        }
+        isClip = itemKind == .clip
+        isHearted = try c.decodeIfPresent(Bool.self, forKey: .isHearted) ?? false
+        isReported = try c.decodeIfPresent(Bool.self, forKey: .isReported) ?? false
+        noteText = Self.sanitizeNoteText(try c.decodeIfPresent(String.self, forKey: .noteText))
+    }
+
+    private static func sanitizeNoteText(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let singleLine = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return nil }
+        return String(singleLine.prefix(140))
     }
 }
 
@@ -135,6 +204,8 @@ struct SharedFrameQuietHours: Codable, Equatable {
 }
 
 struct SharedFrameModel: Identifiable, Codable, Equatable {
+    static let inboundEmailDomain = "frames.tryarras.tech"
+
     let id: UUID
     var title: String
     var inviteToken: String
@@ -142,6 +213,8 @@ struct SharedFrameModel: Identifiable, Codable, Equatable {
     var senders: [SharedFrameSender]
     var photos: [SharedFramePhoto]
     var quietHours: SharedFrameQuietHours
+    var inboundEmailAddress: String
+    var monthlyFilmStripRecapEnabled: Bool
 
     init(
         id: UUID = UUID(),
@@ -150,7 +223,9 @@ struct SharedFrameModel: Identifiable, Codable, Equatable {
         isInviteLinkActive: Bool = true,
         senders: [SharedFrameSender] = [],
         photos: [SharedFramePhoto] = [],
-        quietHours: SharedFrameQuietHours = SharedFrameQuietHours()
+        quietHours: SharedFrameQuietHours = SharedFrameQuietHours(),
+        inboundEmailAddress: String? = nil,
+        monthlyFilmStripRecapEnabled: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -159,6 +234,69 @@ struct SharedFrameModel: Identifiable, Codable, Equatable {
         self.senders = senders
         self.photos = photos
         self.quietHours = quietHours
+        let trimmedEmail = inboundEmailAddress?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedEmail, !trimmedEmail.isEmpty {
+            self.inboundEmailAddress = trimmedEmail
+        } else {
+            self.inboundEmailAddress = Self.makeInboundEmailAddress(from: inviteToken, fallbackID: id)
+        }
+        self.monthlyFilmStripRecapEnabled = monthlyFilmStripRecapEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, inviteToken, isInviteLinkActive, senders, photos, quietHours
+        case inboundEmailAddress, monthlyFilmStripRecapEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try c.decode(UUID.self, forKey: .id)
+        let decodedTitle = try c.decode(String.self, forKey: .title)
+        let decodedToken = try c.decodeIfPresent(String.self, forKey: .inviteToken) ?? ""
+        let decodedActive = try c.decodeIfPresent(Bool.self, forKey: .isInviteLinkActive) ?? true
+        let decodedSenders = try c.decodeIfPresent([SharedFrameSender].self, forKey: .senders) ?? []
+        let decodedPhotos = try c.decodeIfPresent([SharedFramePhoto].self, forKey: .photos) ?? []
+        let decodedQuietHours = try c.decodeIfPresent(SharedFrameQuietHours.self, forKey: .quietHours) ?? SharedFrameQuietHours()
+        let decodedEmail = try c.decodeIfPresent(String.self, forKey: .inboundEmailAddress)
+        let decodedRecap = try c.decodeIfPresent(Bool.self, forKey: .monthlyFilmStripRecapEnabled) ?? true
+
+        self.init(
+            id: decodedID,
+            title: decodedTitle,
+            inviteToken: decodedToken,
+            isInviteLinkActive: decodedActive,
+            senders: decodedSenders,
+            photos: decodedPhotos,
+            quietHours: decodedQuietHours,
+            inboundEmailAddress: decodedEmail,
+            monthlyFilmStripRecapEnabled: decodedRecap
+        )
+    }
+
+    static func makeInboundEmailAddress(from token: String, fallbackID: UUID = UUID()) -> String {
+        let filtered = token.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let source = filtered.isEmpty
+            ? fallbackID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            : filtered
+        let shortSlug = String(source.prefix(10))
+        return "frame-\(shortSlug)@\(inboundEmailDomain)"
+    }
+
+    mutating func revokeInviteLink() {
+        let previousEmail = inboundEmailAddress
+        inviteToken = ""
+        isInviteLinkActive = false
+        var candidate = Self.makeInboundEmailAddress(
+            from: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+            fallbackID: id
+        )
+        if candidate == previousEmail {
+            candidate = Self.makeInboundEmailAddress(
+                from: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+                fallbackID: id
+            )
+        }
+        inboundEmailAddress = candidate
     }
 
     var inviteURL: URL? {
@@ -181,6 +319,72 @@ struct SharedFrameModel: Identifiable, Codable, Equatable {
     var visiblePhotos: [SharedFramePhoto] {
         let blockedIDs = Set(blockedSenders.map(\.id))
         return photos.filter { !$0.isReported && !blockedIDs.contains($0.senderID) }
+    }
+}
+
+// MARK: - Month-End 4-Photo Film Strip Recap Builder
+
+enum SharedFrameRecapBuilder {
+    static let maxRecapPhotos = 4
+
+    /// Selects up to 4 non-reported `.photo` items from the calendar month containing
+    /// `referenceDate` (evenly spaced when more than 4 exist), returned in chronological order.
+    static func selectRecapPhotos(
+        from photos: [SharedFramePhoto],
+        forMonthContaining referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [SharedFramePhoto] {
+        let targetMonth = calendar.dateComponents([.era, .year, .month], from: referenceDate)
+        let eligible = photos
+            .filter { photo in
+                guard !photo.isReported, photo.itemKind == .photo, !photo.isClip else {
+                    return false
+                }
+                let photoMonth = calendar.dateComponents([.era, .year, .month], from: photo.receivedAt)
+                return photoMonth.era == targetMonth.era
+                    && photoMonth.year == targetMonth.year
+                    && photoMonth.month == targetMonth.month
+            }
+            .sorted { lhs, rhs in
+                if lhs.receivedAt != rhs.receivedAt {
+                    return lhs.receivedAt < rhs.receivedAt
+                }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+
+        guard eligible.count > maxRecapPhotos else {
+            return eligible
+        }
+
+        let lastIndex = eligible.count - 1
+        return (0..<maxRecapPhotos).map { slot in
+            let position = Double(slot) * Double(lastIndex) / Double(maxRecapPhotos - 1)
+            let index = min(lastIndex, max(0, Int(position.rounded())))
+            return eligible[index]
+        }
+    }
+
+    /// Creates instant `.photoBoothStrip` Film Lab settings stamped with the formatted month caption.
+    static func makeFilmStripSettings(
+        for referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> FilmLabSettings {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        if let locale = calendar.locale, !locale.identifier.isEmpty {
+            formatter.locale = locale
+        } else {
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+        }
+        formatter.dateFormat = "MMMM yyyy"
+        let caption = formatter.string(from: referenceDate)
+        return FilmLabSettings(
+            stock: .photoBoothStrip,
+            developSpeed: .instant,
+            exposureStartedAt: referenceDate,
+            caption: caption
+        )
     }
 }
 
@@ -236,6 +440,7 @@ protocol SharedFramesStore: ObservableObject {
     func reportPhoto(_ photoID: UUID, in frameID: UUID, reason: SharedPhotoReportReason)
     func toggleHeart(for photoID: UUID, in frameID: UUID)
     func updateQuietHours(_ quietHours: SharedFrameQuietHours, for frameID: UUID)
+    func setMonthlyFilmStripRecapEnabled(_ enabled: Bool, for frameID: UUID)
 }
 
 @MainActor
@@ -286,7 +491,18 @@ final class LocalSharedFramesStore: SharedFramesStore {
                     caption: "Sample photo caption",
                     receivedAt: now.addingTimeInterval(-7_200),
                     isClip: false,
-                    isHearted: false
+                    isHearted: false,
+                    itemKind: .photo
+                ),
+                SharedFramePhoto(
+                    senderID: approvedID,
+                    senderName: "Sample sender 1",
+                    caption: "",
+                    receivedAt: now.addingTimeInterval(-3_600),
+                    isClip: false,
+                    isHearted: false,
+                    itemKind: .note,
+                    noteText: "Sample one-line note preview"
                 )
             ],
             quietHours: SharedFrameQuietHours(isEnabled: false, startHour: 22, endHour: 7)
@@ -295,16 +511,20 @@ final class LocalSharedFramesStore: SharedFramesStore {
 
     func regenerateInviteLink(for frameID: UUID) {
         guard let index = frames.firstIndex(where: { $0.id == frameID }) else { return }
-        frames[index].inviteToken = Self.generateToken()
+        let newToken = Self.generateToken()
+        frames[index].inviteToken = newToken
         frames[index].isInviteLinkActive = true
-        lastActionMessage = "Created a new private link. Previous links no longer work."
+        frames[index].inboundEmailAddress = SharedFrameModel.makeInboundEmailAddress(
+            from: newToken,
+            fallbackID: frames[index].id
+        )
+        lastActionMessage = "Created a new private link and email address. Previous links no longer work."
     }
 
     func revokeInviteLink(for frameID: UUID) {
         guard let index = frames.firstIndex(where: { $0.id == frameID }) else { return }
-        frames[index].inviteToken = ""
-        frames[index].isInviteLinkActive = false
-        lastActionMessage = "Invite link revoked. Existing approved senders can still send photos."
+        frames[index].revokeInviteLink()
+        lastActionMessage = "Invite link revoked and private email rotated. Existing approved senders can still send photos."
     }
 
     func approveSender(_ senderID: UUID, in frameID: UUID) {
@@ -378,6 +598,13 @@ final class LocalSharedFramesStore: SharedFramesStore {
         frames[frameIndex].quietHours = quietHours
     }
 
+    func setMonthlyFilmStripRecapEnabled(_ enabled: Bool, for frameID: UUID) {
+        guard let frameIndex = frames.firstIndex(where: { $0.id == frameID }) else {
+            return
+        }
+        frames[frameIndex].monthlyFilmStripRecapEnabled = enabled
+    }
+
     nonisolated private static func generateToken() -> String {
         let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         return String(raw.prefix(16))
@@ -398,6 +625,8 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
     @State private var selectedFrameID: UUID?
     @State private var copiedLinkConfirmation = false
     @State private var copyConfirmationID = UUID()
+    @State private var copiedEmailConfirmation = false
+    @State private var emailCopyConfirmationID = UUID()
     @State private var pendingBlockTarget: SharedFrameSender?
     @State private var pendingRevokeFrameID: UUID?
 
@@ -418,6 +647,14 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
             return match
         }
         return store.frames.first
+    }
+
+    private var hasSharedPlanAccess: Bool {
+        store.plan == .shared || proStore.hasSharedFramesSubscription
+    }
+
+    private var canConfigureMonthlyRecap: Bool {
+        hasSharedPlanAccess && proStore.hasProAccess
     }
 
     var body: some View {
@@ -468,6 +705,7 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: copiedLinkConfirmation)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: copiedEmailConfirmation)
         .confirmationDialog(
             "Block \(pendingBlockTarget?.displayName ?? "sender")?",
             isPresented: Binding(
@@ -588,12 +826,12 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                 planCard(
                     title: "Shared",
                     price: "$1.99/month or $14.99/year",
-                    isCurrent: store.plan == .shared || proStore.hasSharedFramesSubscription,
+                    isCurrent: hasSharedPlanAccess,
                     bullets: [
                         "Family plan covers everyone",
                         "Up to 10 shared frames, 20 senders each",
-                        "History of the last 100 photos",
-                        "10-second video clips, quiet hours and heart reactions"
+                        "History of the last 100 photos and month-end 4-photo film strip recaps",
+                        "10-second clips, doodles, 1-line notes, quiet hours and heart reactions"
                     ]
                 )
             }
@@ -617,6 +855,29 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                     .controlSize(.small)
                 }
             }
+
+            Divider().padding(.vertical, 2)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "gift")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Gift a year of Shared Frames ($14.99)")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(
+                        store.isServiceLive
+                            ? "Send a one-year Shared Frames pass to family or friends through the Mac App Store."
+                            : "Available when Shared Frames launches."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityIdentifier("shared-frames-gift-row")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -703,7 +964,7 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     if !store.isServiceLive {
-                        Text("Private invite links and QR codes become active when Shared Frames launches in a later release.")
+                        Text("Private invite links, QR codes, and frame email addresses activate when Shared Frames launches in a later release. Invited senders upload from a private web page with no app or account required.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -714,7 +975,7 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                             .lineLimit(2)
                             .accessibilityIdentifier("shared-frame-invite-url")
 
-                        Text("Share this link or QR code privately. Anyone new must be approved by you once before their photos appear.")
+                        Text("Share this link or QR code privately. Invited senders use a private web page with no app or account required, and you approve each new sender once.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -746,7 +1007,7 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                         Text("Invite link revoked.")
                             .font(.callout.weight(.medium))
                             .accessibilityIdentifier("shared-frame-link-revoked")
-                        Text("Create a new private link whenever you want to invite another sender.")
+                        Text("Create a new private link whenever you want to invite another sender. Invited senders use a private web page with no app or account required.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -760,10 +1021,73 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                 }
                 Spacer(minLength: 0)
             }
+
+            Divider().padding(.vertical, 2)
+
+            inboundEmailRow(for: frame)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .settingsSectionSurface()
+    }
+
+    private func inboundEmailRow(for frame: SharedFrameModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "envelope")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Private email address")
+                    .font(.caption.weight(.semibold))
+                if !store.isServiceLive {
+                    Text("Preview")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.secondary.opacity(0.14))
+                        )
+                }
+                Spacer(minLength: 0)
+                if store.isServiceLive {
+                    Button(copiedEmailConfirmation ? "Copied" : "Copy Email") {
+                        copyInboundEmail(frame.inboundEmailAddress)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("shared-frame-copy-email")
+                    .accessibilityHint("Copies the private frame email address to the clipboard")
+                }
+            }
+
+            if store.isServiceLive {
+                Text(frame.inboundEmailAddress)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("shared-frame-inbound-email")
+            } else {
+                Text(frame.inboundEmailAddress)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("shared-frame-inbound-email")
+            }
+
+            Text(
+                store.isServiceLive
+                    ? "Approved senders can email photos to this address directly. Revoking the invite link rotates this address automatically."
+                    : "Email-to-frame delivery becomes active when Shared Frames launches. Revoking the invite link rotates this address."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder
@@ -932,20 +1256,24 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
             } else {
                 ForEach(frame.visiblePhotos) { photo in
                     HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(photo.senderName)
                                     .font(.system(size: 12, weight: .medium))
-                                if photo.isClip {
-                                    Text("10s clip")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
+                                itemKindBadge(for: photo.itemKind)
                             }
-                            Text(photo.caption)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if !photo.caption.isEmpty {
+                                Text(photo.caption)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let noteText = photo.noteText, !noteText.isEmpty {
+                                Text(noteText)
+                                    .font(.caption)
+                                    .foregroundStyle(photo.itemKind == .note ? .primary : .secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
 
@@ -969,7 +1297,7 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                             }
                         }
                         .controlSize(.small)
-                        .accessibilityLabel("Report photo from \(photo.senderName)")
+                        .accessibilityLabel("Report item from \(photo.senderName)")
                     }
                 }
             }
@@ -979,11 +1307,31 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
         .settingsSectionSurface()
     }
 
-    // MARK: - Quiet Hours
+    private func itemKindBadge(for kind: SharedFrameItemKind) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: kind.systemImageName)
+                .font(.system(size: 9))
+                .accessibilityHidden(true)
+            Text(kind.displayName)
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.secondary.opacity(0.12))
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind.displayName)
+        .accessibilityIdentifier("shared-item-kind-\(kind.rawValue)")
+    }
+
+    // MARK: - Frame Settings (Quiet Hours & Monthly Recap)
 
     private func quietHoursSection(for frame: SharedFrameModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Quiet hours")
+            Text("Frame settings")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
@@ -1034,10 +1382,43 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                     .fixedSize()
                 }
             }
+
+            Divider().padding(.vertical, 2)
+
+            Toggle("Month-end 4-photo film strip recap", isOn: Binding(
+                get: { frame.monthlyFilmStripRecapEnabled },
+                set: { enabled in
+                    store.setMonthlyFilmStripRecapEnabled(enabled, for: frame.id)
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .disabled(!canConfigureMonthlyRecap)
+            .accessibilityIdentifier("shared-frame-monthly-recap-toggle")
+
+            Text(monthlyRecapCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .settingsSectionSurface()
+    }
+
+    private var monthlyRecapCaption: String {
+        if canConfigureMonthlyRecap {
+            if store.isServiceLive {
+                return "Creates a 4-photo Film Lab strip at the end of each month from photos sent to this frame."
+            }
+            return "Creates a 4-photo Film Lab strip at the end of each month once Shared Frames launches."
+        }
+        if !hasSharedPlanAccess && !proStore.hasProAccess {
+            return "Creates a 4-photo Film Lab strip at the end of each month. Requires Arras Pro and the Shared plan."
+        }
+        if !hasSharedPlanAccess {
+            return "Requires the Shared plan for monthly photo history."
+        }
+        return "Requires Arras Pro for Film Lab photo-booth strips."
     }
 
     // MARK: - Helpers
@@ -1053,6 +1434,21 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
             try? await Task.sleep(for: .seconds(2))
             if copyConfirmationID == token {
                 copiedLinkConfirmation = false
+            }
+        }
+    }
+
+    private func copyInboundEmail(_ email: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(email, forType: .string)
+        let token = UUID()
+        emailCopyConfirmationID = token
+        copiedEmailConfirmation = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if emailCopyConfirmationID == token {
+                copiedEmailConfirmation = false
             }
         }
     }

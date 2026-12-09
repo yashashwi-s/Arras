@@ -75,6 +75,7 @@ struct CreditsConsentSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selectedTool: CreditsToolKind = .livingPortrait
     @State private var hasExplicitConsent = false
     @State private var isGenerating = false
     @State private var localFeedback: String?
@@ -123,7 +124,8 @@ struct CreditsConsentSheet: View {
             hasExplicitConsent: hasExplicitConsent,
             creditsBalance: store.creditsBalance,
             isBackendAvailable: isBackendAvailable,
-            isGenerating: isGenerating
+            isGenerating: isGenerating,
+            tool: selectedTool
         )
     }
 
@@ -131,10 +133,11 @@ struct CreditsConsentSheet: View {
         hasExplicitConsent: Bool,
         creditsBalance: Int,
         isBackendAvailable: Bool,
-        isGenerating: Bool = false
+        isGenerating: Bool = false,
+        tool: CreditsToolKind = .livingPortrait
     ) -> Bool {
         hasExplicitConsent
-            && creditsBalance >= ArrasProStore.livingPortraitCreditCost
+            && creditsBalance >= tool.creditCost
             && isBackendAvailable
             && !isGenerating
     }
@@ -149,6 +152,7 @@ struct CreditsConsentSheet: View {
                         laterReleaseNotice
                     }
                     balanceSection
+                    toolsSection
                     howItWorksSection
                     packsSection
                     if isBackendAvailable {
@@ -162,6 +166,12 @@ struct CreditsConsentSheet: View {
             footer
         }
         .frame(width: 500, height: Constants.editorHeight(650))
+        .onChange(of: selectedTool) { _, _ in
+            hasExplicitConsent = false
+            localError = nil
+            localFeedback = nil
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedTool)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: hasExplicitConsent)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isGenerating)
     }
@@ -172,7 +182,7 @@ struct CreditsConsentSheet: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("Living Portrait & Credits")
+                    Text("Credits & Photo Tools")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     if !isBackendAvailable {
@@ -188,7 +198,7 @@ struct CreditsConsentSheet: View {
                             .accessibilityLabel("Planned for a later release")
                     }
                 }
-                Text("Turn a still portrait into a subtle 4-second muted video widget using credits.")
+                Text("Optional one-time credit tools for Living Portrait, photo restoration, edge uncropping, and distraction removal.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -207,10 +217,10 @@ struct CreditsConsentSheet: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Arriving in a later release")
                     .font(.system(size: 12, weight: .semibold))
-                Text("Living Portrait generation and credit pack purchases are not enabled yet. Your credit balance stays saved on this Mac.")
+                Text("Credits tools and credit pack purchases arrive in a later release. Every failed generation never uses a credit, your original photos never leave this Mac, and your balance stays saved here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -239,15 +249,21 @@ struct CreditsConsentSheet: View {
             }
 
             if store.isEarlyBuyer {
-                Text("Early App Store buyers receive 4 credits automatically. \(ArrasProStore.earlyBuyerQuietMessage)")
+                Text("Early App Store buyers receive 4 starter credits automatically. \(ArrasProStore.earlyBuyerQuietMessage)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("credits-early-buyer-note")
-            } else {
-                Text("Each Living Portrait uses \(ArrasProStore.livingPortraitCreditCost) credits.")
+            } else if store.hasPurchasedPro {
+                Text("Arras Pro includes \(ArrasProStore.proPurchaseBonusCredits) starter credits. Tools use 1 or 2 credits per completed run.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Tools use 1 or 2 credits per completed run. Arras Pro includes \(ArrasProStore.proPurchaseBonusCredits) starter credits.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,25 +271,124 @@ struct CreditsConsentSheet: View {
         .settingsSectionSurface()
     }
 
-    // MARK: - How Living Portrait Works
+    // MARK: - Credits Tools Selector
+
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Upcoming Credits tools")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(Self.creditCostLabel(for: selectedTool))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                spacing: 8
+            ) {
+                ForEach(CreditsToolKind.allCases) { tool in
+                    toolButton(for: tool)
+                }
+            }
+
+            Divider().padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: selectedTool.systemImageName)
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text(selectedTool.displayName)
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Text(Self.creditCostLabel(for: selectedTool))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Text(selectedTool.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("credits-selected-tool-summary")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .settingsSectionSurface()
+    }
+
+    private func toolButton(for tool: CreditsToolKind) -> some View {
+        let isSelected = selectedTool == tool
+        return Button {
+            selectedTool = tool
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tool.systemImageName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .frame(width: 16, alignment: .center)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tool.displayName)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(Self.creditCostLabel(for: tool))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .windowBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.12),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("credits-tool-\(tool.rawValue)")
+        .accessibilityLabel("\(tool.displayName), \(Self.creditCostLabel(for: tool))")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: - How Credits Work
 
     private var howItWorksSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What Living Portrait creates")
+            Text("How Credits work")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
             factRow(
-                icon: "film",
-                text: "Uses 2 credits to create a 4-second subtle motion loop as a muted desktop video widget."
-            )
-            factRow(
                 icon: "photo",
-                text: "Your original photo is kept untouched in your library."
+                text: "Your original photo never leaves this Mac and stays untouched in your library."
             )
             factRow(
                 icon: "checkmark.shield",
-                text: "If generation fails for any reason, no credit is used."
+                text: "Every failed generation never uses a credit. Credits are deducted only after a result finishes."
+            )
+            factRow(
+                icon: "hand.raised",
+                text: "Explicit upload consent is required before any temporary copy is sent once the service launches."
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -303,14 +418,14 @@ struct CreditsConsentSheet: View {
                     .accessibilityIdentifier("credits-pack-\(pack.creditCount)")
                     .accessibilityHint(
                         isBackendAvailable
-                            ? "Purchases \(pack.creditCount) Living Portrait credits via the Mac App Store"
+                            ? "Purchases \(pack.creditCount) credits via the Mac App Store"
                             : "Credit pack purchases arrive in a later release"
                     )
                 }
             }
 
             if !isBackendAvailable {
-                Text("Credit pack purchases unlock once Living Portrait is live.")
+                Text("Credit pack purchases unlock once Credits tools are live.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -339,7 +454,7 @@ struct CreditsConsentSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("credits-consent-processor")
 
-                Text("One temporary copy of this photo is uploaded for a single generation and is deleted immediately after processing finishes.")
+                Text("One temporary copy of this photo is uploaded for a single \(selectedTool.displayName) run and is deleted immediately after processing finishes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -353,13 +468,13 @@ struct CreditsConsentSheet: View {
             Divider().padding(.vertical, 2)
 
             Toggle(isOn: $hasExplicitConsent) {
-                Text("I agree to upload one copy of this photo to \(configuration.processorName) for one-time Living Portrait generation.")
+                Text("I agree to upload one copy of this photo to \(configuration.processorName) for one-time \(selectedTool.displayName) processing.")
                     .font(.system(size: 12))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .toggleStyle(.checkbox)
             .accessibilityIdentifier("credits-consent-checkbox")
-            .accessibilityHint("Required before uploading a photo copy for Living Portrait")
+            .accessibilityHint("Required before uploading a photo copy for \(selectedTool.displayName)")
 
             Button {
                 startGeneration()
@@ -368,7 +483,7 @@ struct CreditsConsentSheet: View {
                     if isGenerating {
                         ProgressView().controlSize(.small)
                     }
-                    Text("Create Living Portrait (2 credits)")
+                    Text(Self.actionButtonTitle(for: selectedTool))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -378,16 +493,16 @@ struct CreditsConsentSheet: View {
             .accessibilityIdentifier("credits-generate-button")
             .accessibilityHint(
                 canUploadAndGenerate
-                    ? "Uploads one temporary copy and creates a 4-second muted video widget"
-                    : "Requires explicit consent, at least 2 credits, and an active Living Portrait service"
+                    ? "Uploads one temporary copy to run \(selectedTool.displayName)"
+                    : "Requires explicit consent, at least \(Self.creditCostLabel(for: selectedTool)), and an active Credits service"
             )
 
             if !hasExplicitConsent {
                 Text("Select the consent checkbox above to enable upload.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if store.creditsBalance < ArrasProStore.livingPortraitCreditCost {
-                Text("You need at least \(ArrasProStore.livingPortraitCreditCost) credits to generate a Living Portrait.")
+            } else if store.creditsBalance < selectedTool.creditCost {
+                Text("You need at least \(Self.creditCostLabel(for: selectedTool)) to run \(selectedTool.displayName).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -461,9 +576,29 @@ struct CreditsConsentSheet: View {
         }
     }
 
+    private static func creditCostLabel(for tool: CreditsToolKind) -> String {
+        let unit = tool.creditCost == 1 ? "credit" : "credits"
+        return "\(tool.creditCost) \(unit)"
+    }
+
+    private static func actionButtonTitle(for tool: CreditsToolKind) -> String {
+        let cost = creditCostLabel(for: tool)
+        switch tool {
+        case .livingPortrait:
+            return "Create Living Portrait (\(cost))"
+        case .restoreHeirloom:
+            return "Restore & Colorize (\(cost))"
+        case .smartUncrop:
+            return "Smart Edge Uncrop (\(cost))"
+        case .cleanDistraction:
+            return "Clean Distraction (\(cost))"
+        }
+    }
+
     private func startGeneration() {
+        let tool = selectedTool
         guard let onGenerate else {
-            localError = "Living Portrait generation arrives in a later release. No credit was used."
+            localError = "\(tool.displayName) arrives in a later release. No credit was used."
             return
         }
 
@@ -474,11 +609,12 @@ struct CreditsConsentSheet: View {
         Task { @MainActor in
             defer { isGenerating = false }
             do {
-                let outputURL = try await store.performLivingPortraitGeneration(
+                let outputURL = try await store.performCreditGeneration(
+                    tool: tool,
                     hasExplicitUploadConsent: hasExplicitConsent,
                     generator: onGenerate
                 )
-                localFeedback = "Living Portrait created. Your original photo was kept."
+                localFeedback = "\(tool.displayName) completed. Your original photo was kept."
                 onCompleted?(outputURL)
             } catch let creditsError as ArrasProStore.CreditsError {
                 localError = creditsError.localizedDescription

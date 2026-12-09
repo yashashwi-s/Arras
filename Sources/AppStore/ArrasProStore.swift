@@ -50,7 +50,8 @@ final class ArrasProStore: ObservableObject {
     nonisolated static let freeTransitionVersion = "2.6.0"
     nonisolated static let freeTrialDurationDays = 14
     nonisolated static let earlyBuyerBonusCredits = 4
-    nonisolated static let livingPortraitCreditCost = 2
+    nonisolated static let proPurchaseBonusCredits = 4
+    nonisolated static let livingPortraitCreditCost = CreditsToolKind.livingPortrait.creditCost
     nonisolated static let fallbackProPrice = "$9.99"
     nonisolated static let earlyBuyerQuietMessage = "Thanks for buying Arras early. Pro is yours."
 
@@ -72,6 +73,7 @@ final class ArrasProStore: ObservableObject {
         static let hasSharedSubscription = "arras.pro.hasSharedSubscription"
         static let isEarlyBuyer = "arras.pro.isEarlyBuyer"
         static let earlyBuyerCreditsGranted = "arras.pro.earlyBuyerCreditsGranted"
+        static let proPurchaseCreditsGranted = "arras.pro.proPurchaseCreditsGranted"
         static let creditsBalance = "arras.pro.creditsBalance"
         static let trialStartDate = "arras.pro.trialStartDate"
     }
@@ -92,9 +94,10 @@ final class ArrasProStore: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .consentRequired:
-                return "Confirm the upload consent before creating a Living Portrait."
+                return "Confirm the upload consent before running this Credits tool."
             case .insufficientCredits(let required, let available):
-                return "Living Portrait needs \(required) credits. You currently have \(available)."
+                let unit = required == 1 ? "credit" : "credits"
+                return "This tool needs \(required) \(unit). You currently have \(available)."
             }
         }
     }
@@ -330,13 +333,45 @@ final class ArrasProStore: ObservableObject {
         }
 
         if !defaults.bool(forKey: DefaultsKey.earlyBuyerCreditsGranted) {
-            creditsBalance = max(0, creditsBalance) + Self.earlyBuyerBonusCredits
-            defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
+            if !defaults.bool(forKey: DefaultsKey.proPurchaseCreditsGranted) {
+                creditsBalance = max(0, creditsBalance) + Self.earlyBuyerBonusCredits
+                defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
+            }
             defaults.set(true, forKey: DefaultsKey.earlyBuyerCreditsGranted)
         }
 
         recomputeProAccess()
         return true
+    }
+
+    // MARK: - Pro Purchase Starter Credits
+
+    /// Grants 4 starter AI credits once when `hasPurchasedPro` is active, never double-granting
+    /// customers who already received the 4 early-buyer bonus credits.
+    @MainActor
+    func grantProPurchaseStarterCreditsIfEligible() {
+        guard hasPurchasedPro else { return }
+        guard !defaults.bool(forKey: DefaultsKey.proPurchaseCreditsGranted),
+              !defaults.bool(forKey: DefaultsKey.earlyBuyerCreditsGranted) else {
+            return
+        }
+
+        creditsBalance = max(0, creditsBalance) + Self.proPurchaseBonusCredits
+        defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
+        defaults.set(true, forKey: DefaultsKey.proPurchaseCreditsGranted)
+    }
+
+    /// Updates verified Pro purchase state, grants starter credits once when active, and refreshes access.
+    @MainActor
+    func recordVerifiedProPurchase(isActive: Bool = true) {
+        if hasPurchasedPro != isActive {
+            hasPurchasedPro = isActive
+            defaults.set(isActive, forKey: DefaultsKey.hasPurchasedPro)
+        }
+        if isActive {
+            grantProPurchaseStarterCreditsIfEligible()
+        }
+        recomputeProAccess()
     }
 
     /// Checks Apple's signed `AppTransaction` to recognize early paid App Store customers.
@@ -531,10 +566,9 @@ final class ArrasProStore: ObservableObject {
             }
         }
 
-        if hasPurchasedPro != foundProPurchase {
-            hasPurchasedPro = foundProPurchase
-            defaults.set(foundProPurchase, forKey: DefaultsKey.hasPurchasedPro)
-        }
+        await checkAppTransaction()
+
+        recordVerifiedProPurchase(isActive: foundProPurchase)
         if hasSharedFramesSubscription != foundSharedSubscription {
             hasSharedFramesSubscription = foundSharedSubscription
             defaults.set(foundSharedSubscription, forKey: DefaultsKey.hasSharedSubscription)
@@ -543,7 +577,6 @@ final class ArrasProStore: ObservableObject {
             recordTrialStartDate(verifiedTrialDate)
         }
 
-        await checkAppTransaction()
         recomputeProAccess()
     }
 
@@ -571,9 +604,7 @@ final class ArrasProStore: ObservableObject {
         let isActive = transaction.revocationDate == nil
         switch transaction.productID {
         case Self.proLifetimeProductID:
-            hasPurchasedPro = isActive
-            defaults.set(isActive, forKey: DefaultsKey.hasPurchasedPro)
-            recomputeProAccess()
+            recordVerifiedProPurchase(isActive: isActive)
         case Self.proTrialProductID where isActive:
             recordTrialStartDate(transaction.purchaseDate)
         case Self.credits10ProductID where isActive:
@@ -605,7 +636,7 @@ final class ArrasProStore: ObservableObject {
         }
     }
 
-    // MARK: - Credits & Living Portrait Consent Gate
+    // MARK: - Credits & Tool Consent Gate
 
     func addCredits(_ amount: Int) {
         guard amount > 0 else { return }
@@ -613,8 +644,37 @@ final class ArrasProStore: ObservableObject {
         defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
     }
 
+    func canStartCreditTool(_ tool: CreditsToolKind, hasExplicitUploadConsent: Bool) -> Bool {
+        hasExplicitUploadConsent && creditsBalance >= tool.creditCost
+    }
+
+    /// Runs a Credits tool only after explicit upload consent and deducts its credit cost
+    /// strictly after generation succeeds. A failed generation never uses a credit.
+    func performCreditGeneration(
+        tool: CreditsToolKind,
+        hasExplicitUploadConsent: Bool,
+        generator: () async throws -> URL
+    ) async throws -> URL {
+        guard hasExplicitUploadConsent else {
+            throw CreditsError.consentRequired
+        }
+        let cost = tool.creditCost
+        guard creditsBalance >= cost else {
+            throw CreditsError.insufficientCredits(
+                required: cost,
+                available: creditsBalance
+            )
+        }
+
+        let outputURL = try await generator()
+
+        creditsBalance = max(0, creditsBalance - cost)
+        defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
+        return outputURL
+    }
+
     func canStartLivingPortrait(hasExplicitUploadConsent: Bool) -> Bool {
-        hasExplicitUploadConsent && creditsBalance >= Self.livingPortraitCreditCost
+        canStartCreditTool(.livingPortrait, hasExplicitUploadConsent: hasExplicitUploadConsent)
     }
 
     /// Runs Living Portrait generation only after explicit upload consent and deducts
@@ -623,21 +683,11 @@ final class ArrasProStore: ObservableObject {
         hasExplicitUploadConsent: Bool,
         generator: () async throws -> URL
     ) async throws -> URL {
-        guard hasExplicitUploadConsent else {
-            throw CreditsError.consentRequired
-        }
-        guard creditsBalance >= Self.livingPortraitCreditCost else {
-            throw CreditsError.insufficientCredits(
-                required: Self.livingPortraitCreditCost,
-                available: creditsBalance
-            )
-        }
-
-        let outputURL = try await generator()
-
-        creditsBalance = max(0, creditsBalance - Self.livingPortraitCreditCost)
-        defaults.set(creditsBalance, forKey: DefaultsKey.creditsBalance)
-        return outputURL
+        try await performCreditGeneration(
+            tool: .livingPortrait,
+            hasExplicitUploadConsent: hasExplicitUploadConsent,
+            generator: generator
+        )
     }
 
     // MARK: - Isolated Preview & Testing Support
@@ -657,6 +707,7 @@ final class ArrasProStore: ObservableObject {
 
         if hasPurchasedPro {
             isolatedDefaults.set(true, forKey: DefaultsKey.hasPurchasedPro)
+            isolatedDefaults.set(true, forKey: DefaultsKey.proPurchaseCreditsGranted)
         }
         if isEarlyBuyer {
             isolatedDefaults.set(true, forKey: DefaultsKey.isEarlyBuyer)

@@ -198,7 +198,7 @@ struct ProUpgradeSheet<Preview: View>: View {
 
             Divider().padding(.vertical, 2)
 
-            Text("New festival decorations are included at no extra cost for Pro owners. One-time purchase, no subscription.")
+            Text("Includes 4 starter AI credits for upcoming tools, new festival decorations at no extra cost, and Universal Purchase for Mac and the upcoming iOS companion. One-time purchase, no subscription.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -386,7 +386,7 @@ struct ProUpgradeSheet<Preview: View>: View {
         case .hangingFrames: return "pin"
         case .frameMaterials: return "square.on.square"
         case .googlyEyesStyles: return "eye"
-        case .subjectCutoutAndParallax: return "scissors"
+        case .subjectCutoutAndParallax: return "square.3.layers.3d"
         case .backNotes: return "note.text"
         case .smartSetups: return "rectangle.stack.badge.play"
         }
@@ -460,14 +460,18 @@ struct ProFeatureDefaultPreview: View {
                 }
             }
         case .filmLab:
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(Color.accentColor.opacity(0.22))
-                    .frame(width: 72, height: 58)
+                    .frame(width: 72, height: 56)
                     .overlay(
                         Image(systemName: "photo")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(red: 0.34, green: 0.34, blue: 0.38))
                     )
+                Text("Summer 2026")
+                    .font(.system(size: 8.5, weight: .medium, design: .serif))
+                    .italic()
+                    .foregroundStyle(Color(red: 0.28, green: 0.26, blue: 0.24))
                 Spacer(minLength: 0)
             }
             .padding(.top, 8)
@@ -476,7 +480,7 @@ struct ProFeatureDefaultPreview: View {
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Color.white)
-                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
             )
         case .hangingFrames:
             VStack(spacing: 0) {
@@ -531,41 +535,110 @@ struct ProFeatureDefaultPreview: View {
         case .subjectCutoutAndParallax:
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.secondary.opacity(0.14))
-                    .frame(width: 78, height: 68)
-                    .offset(x: -4, y: 4)
-                Image(systemName: "person.crop.rectangle")
-                    .font(.system(size: 30))
-                    .foregroundStyle(Color.accentColor)
-                    .offset(x: 4, y: -3)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.accentColor.opacity(0.18), Color.secondary.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    )
+                    .frame(width: 78, height: 64)
+                    .offset(x: -7, y: 6)
+
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 46, height: 54)
+                    .overlay(
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 26))
+                            .foregroundStyle(Color.accentColor)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.16), radius: 4, x: 0, y: 2)
+                    .offset(x: 9, y: -5)
             }
         case .backNotes:
             VStack(alignment: .leading, spacing: 6) {
-                Text("Oct 14 · Kyoto")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.22)).frame(height: 2)
-                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.16)).frame(width: 56, height: 2)
-                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.16)).frame(width: 44, height: 2)
+                HStack {
+                    Text("Oct 14 · Kyoto")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.24, green: 0.21, blue: 0.18))
+                    Spacer(minLength: 0)
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .strokeBorder(Color(red: 0.56, green: 0.51, blue: 0.44), lineWidth: 0.75)
+                        .frame(width: 11, height: 13)
+                }
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(red: 0.28, green: 0.25, blue: 0.21).opacity(0.32))
+                    .frame(height: 2)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(red: 0.28, green: 0.25, blue: 0.21).opacity(0.24))
+                    .frame(width: 58, height: 2)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(red: 0.28, green: 0.25, blue: 0.21).opacity(0.24))
+                    .frame(width: 44, height: 2)
             }
             .padding(10)
-            .frame(width: 88, height: 74, alignment: .topLeading)
+            .frame(width: 92, height: 76, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color(red: 0.98, green: 0.96, blue: 0.91))
-                    .shadow(color: .black.opacity(0.1), radius: 2, y: 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 2.5, y: 1)
             )
         case .smartSetups:
-            HStack(spacing: 8) {
-                Image(systemName: "sun.max")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.orange)
+            HStack(spacing: 6) {
+                VStack(spacing: 5) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.orange)
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color.accentColor.opacity(0.35)).frame(width: 12, height: 16)
+                        RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.28)).frame(width: 12, height: 12)
+                    }
+                }
+                .frame(width: 42, height: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(red: 0.96, green: 0.96, blue: 0.98))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
+                )
+
                 Image(systemName: "arrow.right")
-                    .font(.caption)
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Image(systemName: "moon.stars")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.accentColor)
+
+                VStack(spacing: 5) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.accentColor)
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color.accentColor.opacity(0.45)).frame(width: 14, height: 14)
+                        RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.28)).frame(width: 10, height: 16)
+                    }
+                }
+                .frame(width: 42, height: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(red: 0.16, green: 0.18, blue: 0.24))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        )
+                )
             }
         }
     }
@@ -575,7 +648,7 @@ struct ProFeatureDefaultPreview: View {
         case .decorations:
             return "Snow, string lights, Diwali diyas, Holi dust, cobwebs, petals, leaves and monsoon rain."
         case .filmLab:
-            return "Six analog film stocks with instant, 1-minute shake-to-develop, or next-morning reveal."
+            return "Six analog film stocks with instant, 1-minute shake-to-develop, or next-morning reveal, plus optional chin captions."
         case .hangingFrames:
             return "Nail and string, washi tape, pushpins, magnets or clips with natural swing on release."
         case .frameMaterials:
@@ -583,7 +656,7 @@ struct ProFeatureDefaultPreview: View {
         case .googlyEyesStyles:
             return "Sleepy blink, cross-eyed, eyes that watch each other, plus custom size and iris colour."
         case .subjectCutoutAndParallax:
-            return "Lift foreground subjects into floating stickers with die-cut edges, or enable pointer-driven 3D depth parallax."
+            return "Lift foreground subjects on device into floating stickers with die-cut edges, or enable pointer-driven 3D depth parallax."
         case .backNotes:
             return "Flip any photo frame over to read or write a date, place and short memory note on archival paper."
         case .smartSetups:
