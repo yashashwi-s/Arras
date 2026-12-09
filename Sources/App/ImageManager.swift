@@ -225,6 +225,10 @@ class PhotoManager: ObservableObject {
                 self?.cancelCollageInteractions(endAppearancePreviews: true)
                 self?.saveAllPositions()
                 self?.persist()
+                #if ARRAS_APP_STORE
+                FilmDevelopmentScheduler.shared.stopAll()
+                DesktopDecorationsController.shared.teardown()
+                #endif
             }
         }
 
@@ -257,7 +261,40 @@ class PhotoManager: ObservableObject {
         // Live-folder watchers are runtime-only and are rebuilt from the persisted source
         // metadata after the model and windows have been restored.
         installLiveFolderWatchers()
+        #if ARRAS_APP_STORE
+        if !Self.isUnitTestHost {
+            FilmDevelopmentScheduler.shared.onTick = { [weak self] ids in
+                guard let self else { return }
+                for id in ids {
+                    (self.windows[id]?.contentView as? DraggablePhotoView)?.refreshFilmDevelopmentFrame()
+                }
+            }
+            syncDesktopDecorationsAndFilmScheduler()
+        }
+        #endif
     }
+
+    #if ARRAS_APP_STORE
+    /// Synchronizes desktop decoration frame geometry, presence visibility, and the Film Lab
+    /// development scheduler with the currently visible desktop photo windows.
+    func syncDesktopDecorationsAndFilmScheduler() {
+        guard !Self.isUnitTestHost else { return }
+        let frames = windows.values
+            .filter { $0.isVisible }
+            .map(\.visualFrame)
+        DesktopDecorationsController.shared.setPresenceHidden(presence.shouldSuppressForPresence)
+        DesktopDecorationsController.shared.updateWidgetFrames(frames)
+
+        let hasPro = ArrasProStore.shared.hasProAccess
+        let developingItems: [(id: UUID, settings: FilmLabSettings)] = hasPro
+            ? photos.compactMap { item in
+                guard windows[item.id] != nil, let film = item.filmLab else { return nil }
+                return (item.id, film)
+            }
+            : []
+        FilmDevelopmentScheduler.shared.sync(items: developingItems)
+    }
+    #endif
 
     // MARK: - Persistence
 
@@ -373,6 +410,9 @@ class PhotoManager: ObservableObject {
         // A saved setup or removal recovery can introduce the first linked Photos widget
         // after startup. The installer checks existing permission and registers only once.
         installPhotosLibraryObserver()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
     }
 
     /// Imports and removal recovery share additive runtime restoration after their model save.
@@ -722,6 +762,9 @@ class PhotoManager: ObservableObject {
                 )
             }
         }
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
 
         persist()
     }
@@ -932,6 +975,9 @@ class PhotoManager: ObservableObject {
         }
         syncCollages(only: survivingCollageParents)
         for parent in survivingCollageParents { fitCollageWindow(parent) }
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
         for name in (recovery.before.removed?.photos ?? []).flatMap({ storedFilenames(in: $0) }) {
             removeStoredFileIfUnreferenced(name)
         }
@@ -1093,11 +1139,31 @@ class PhotoManager: ObservableObject {
         // Also wire it on the view. `showPhoto` installs the forwarding closure for future
         // windows, while this assignment covers the existing construction path explicitly.
         (window.contentView as? DraggablePhotoView)?.onClickAction = window.onClickAction
+        #if ARRAS_APP_STORE
+        if item.filmLab != nil, let view = window.contentView as? DraggablePhotoView {
+            view.setFilmLab(item.filmLab, extraImages: filmExtraImages(for: item))
+        }
+        window.onFilmShakeProgress = { [weak self] delta in
+            self?.applyFilmShakeBoost(item.id, delta: delta)
+        }
+        window.onDropImageIntoFilmWidget = { [weak self] url in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.dropPhotoIntoFilmWidget(item.id, url: url)
+            }
+        }
+        window.onVisualGeometryChanged = { [weak self] in
+            self?.syncDesktopDecorationsAndFilmScheduler()
+        }
+        #endif
 
         windows[item.id] = window
         wireCollageDrag(window, item: item)
         if let parentID = item.collageParentID { syncCollages(only: [parentID]) }
         window.startRuntimeActivityMonitoring()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
     }
 
     // MARK: - Controls
@@ -1269,6 +1335,9 @@ class PhotoManager: ObservableObject {
         }
         for parent in parents { fitCollageWindow(parent) }
         syncCollages()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
         return true
     }
 
@@ -2148,6 +2217,9 @@ class PhotoManager: ObservableObject {
 
         syncCollages()
         persist()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
     }
 
     // MARK: - Space Binding
@@ -2249,6 +2321,9 @@ class PhotoManager: ObservableObject {
         }
         syncCollages()
         persist()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
     }
 
     /// Retains the legacy window-sharing request for compatible capture tools.

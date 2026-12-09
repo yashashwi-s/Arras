@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 import QuartzCore
+#if ARRAS_APP_STORE
+import Combine
+#endif
 
 /// AppDelegate manages the menu bar status item and the settings window.
 @MainActor
@@ -24,6 +27,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     private var pasteMonitor: Any?
     #if !ARRAS_APP_STORE
     private var telemetry: TelemetryRuntime?
+    private var directMigrationObserver: DirectMigrationObserver?
+    #else
+    private var directHandoffObserver: NSObjectProtocol?
+    private var proAccessCancellable: AnyCancellable?
     #endif
 
     private var isUITesting: Bool {
@@ -72,11 +79,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         }
 
         #if ARRAS_APP_STORE
+        if !isUITesting {
+            let store = ArrasProStore.shared
+            store.startObservingStoreKit()
+            proAccessCancellable = store.objectWillChange.sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.manager.refreshAllLiveAppearancesForProAccessChange()
+                    self?.rebuildMenu()
+                }
+            }
+            Task { @MainActor in
+                await store.refreshEntitlements()
+                await store.loadProducts()
+            }
+            directHandoffObserver = EditionMigrationCoordinator.observeDirectHandoffRequest { [weak self] in
+                self?.presentAppStoreMigrationSheet(openedFromHandoff: true)
+            }
+        }
         if isUITesting {
             showSettingsWindow()
             presentUITestPreflightIfRequested()
         } else if manager.photos.isEmpty {
             showSettingsWindow()
+            if EditionMigrationCoordinator.isDirectEditionInstalled() != nil
+                || FileManager.default.fileExists(atPath: EditionMigrationCoordinator.directLibraryHintURL().appendingPathComponent("photos.json").path) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.presentAppStoreMigrationSheet(openedFromHandoff: false)
+                }
+            }
         }
         if !isUITesting {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -105,8 +135,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         }
 
         if !isUITesting {
+            directMigrationObserver = DirectMigrationObserver(manager: manager) { [weak self] totalItems, backupURL in
+                guard let self else { return }
+                self.rebuildMenu()
+                DirectMigrationPresenter.presentPostMigrationRemoval(
+                    totalItems: totalItems,
+                    manager: self.manager,
+                    backupURL: backupURL,
+                    parentWindow: self.settingsWindow
+                )
+            }
             DispatchQueue.main.async { [weak self] in
                 self?.finishDirectStartup(updateReceipt: updateReceipt, relocatedRecovery: relocatedRecovery)
+                if let self, EditionMigrationCoordinator.shouldShowDirectFarewellOnLaunch() {
+                    EditionMigrationCoordinator.markDirectFarewellShown()
+                    DirectMigrationPresenter.presentFarewell(
+                        manager: self.manager,
+                        parentWindow: self.settingsWindow
+                    )
+                }
             }
         }
         #endif
@@ -172,6 +219,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     /// not adopt NSDocument; Finder simply delivers the URL and this delegate asks for the same
     /// merge/replace choice used by Settings before calling the validated archive importer.
     func application(_ application: NSApplication, open urls: [URL]) {
+        #if ARRAS_APP_STORE
+        if urls.contains(where: EditionMigrationCoordinator.isMigrationURL) {
+            presentAppStoreMigrationSheet(openedFromHandoff: true)
+        }
+        #endif
         let archives = urls.filter(BackupFormat.isArchiveURL)
         guard !archives.isEmpty else { return }
 
@@ -278,9 +330,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem?.autosaveName = "TableauStatusItem"
-        statusItem?.button?.image = NSImage(systemSymbolName: "photo.on.rectangle", accessibilityDescription: Constants.appName)
+        let menuIcon = MenuBarIcon.makeTemplateImage()
+        menuIcon.accessibilityDescription = Constants.appName
+        statusItem?.button?.image = menuIcon
         statusItem?.button?.toolTip = "\(Constants.appName). drop images here to add them"
-        statusItem?.button?.image?.size = NSSize(width: 18, height: 18)
 
         attachDropTarget()
 
@@ -714,13 +767,45 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         menu.addItem(.separator())
 
         #if ARRAS_APP_STORE
+        let decorationsItem = NSMenuItem(
+            title: DesktopDecorationsController.shared.activeDecoration == .none
+                ? "Desktop Decorations…"
+                : "Desktop Decorations (\(DesktopDecorationsController.shared.activeDecoration.displayName))…",
+            action: #selector(showDecorationsSettings),
+            keyEquivalent: ""
+        )
+        decorationsItem.target = self
+        menu.addItem(decorationsItem)
+
+        let proItem = NSMenuItem(
+            title: ArrasProStore.shared.hasProAccess ? "Arras Pro…" : "Try Arras Pro…",
+            action: #selector(showProSettings),
+            keyEquivalent: ""
+        )
+        proItem.target = self
+        menu.addItem(proItem)
+
+        if manager.canImportExistingLibrary, EditionMigrationCoordinator.isDirectEditionInstalled() != nil {
+            let migrateItem = NSMenuItem(
+                title: "Bring Over Previous Arras…",
+                action: #selector(showEditionMigrationFromMenu),
+                keyEquivalent: ""
+            )
+            migrateItem.target = self
+            menu.addItem(migrateItem)
+        }
+
         let reviewItem = NSMenuItem(title: "Rate Arras…", action: #selector(rateOnAppStore), keyEquivalent: "")
         reviewItem.target = self
         menu.addItem(reviewItem)
         #else
-        let supportItem = NSMenuItem(title: "Support Arras…", action: #selector(supportArras), keyEquivalent: "")
-        supportItem.target = self
-        menu.addItem(supportItem)
+        let moveItem = NSMenuItem(
+            title: MigrationOfferPolicy.moveMenuItemTitle,
+            action: #selector(showMoveToAppStoreSheet),
+            keyEquivalent: ""
+        )
+        moveItem.target = self
+        menu.addItem(moveItem)
         #endif
 
         let quitItem = NSMenuItem(title: "Quit \(Constants.appName)", action: #selector(quitApp), keyEquivalent: "q")
@@ -776,9 +861,35 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     @objc func rateOnAppStore() {
         NSWorkspace.shared.open(Constants.appStoreReviewURL)
     }
+
+    @objc func showDecorationsSettings() {
+        settingsNavigation.showDecorations()
+        showSettingsWindow()
+    }
+
+    @objc func showProSettings() {
+        settingsNavigation.showPro()
+        showSettingsWindow()
+    }
+
+    @objc func showEditionMigrationFromMenu() {
+        presentAppStoreMigrationSheet(openedFromHandoff: false)
+    }
+
+    func presentAppStoreMigrationSheet(openedFromHandoff: Bool) {
+        EditionMigrationPresenter.present(
+            manager: manager,
+            parentWindow: settingsWindow,
+            openedFromHandoff: openedFromHandoff,
+            onMenuUpdate: { [weak self] in self?.rebuildMenu() }
+        )
+    }
     #else
-    @objc func supportArras() {
-        NSWorkspace.shared.open(Constants.supportPurchaseURL)
+    @objc func showMoveToAppStoreSheet() {
+        DirectMigrationPresenter.presentFarewell(
+            manager: manager,
+            parentWindow: settingsWindow
+        )
     }
     #endif
 

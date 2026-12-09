@@ -48,6 +48,100 @@ extension PhotoManager {
         editAppearance(id) { $0.tiltDegrees = max(-12, min(12, degrees)) }
     }
 
+    #if ARRAS_APP_STORE
+    func setGooglyEyes(_ id: UUID, _ settings: GooglyEyesSettings?) {
+        editAppearance(id) { item in
+            if let settings, settings.isEnabled {
+                item.googlyEyes = settings
+            } else {
+                item.googlyEyes = nil
+            }
+        }
+    }
+
+    func setFrameMaterial(_ id: UUID, _ material: FrameMaterialStyle) {
+        editAppearance(id) { item in
+            item.frameMaterial = material == .none ? nil : material.rawValue
+            if material != .none {
+                item.filmLab = nil
+            }
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func setHangingFrame(_ id: UUID, _ settings: HangingFrameSettings?) {
+        editAppearance(id) { item in
+            if let settings, settings.isActive {
+                item.hangingFrame = settings
+            } else {
+                item.hangingFrame = nil
+            }
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func setFilmLab(_ id: UUID, _ settings: FilmLabSettings?) {
+        editAppearance(id) { item in
+            item.filmLab = settings
+            if settings != nil {
+                item.frameMaterial = nil
+            }
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func applyFilmShakeBoost(_ id: UUID, delta: Double) {
+        guard delta.isFinite, delta > 0,
+              let index = photos.firstIndex(where: { $0.id == id }),
+              var film = photos[index].filmLab else { return }
+        let updated = min(1.0, film.shakeBoost + delta)
+        guard updated > film.shakeBoost else { return }
+        film.shakeBoost = updated
+        photos[index].filmLab = film
+        persist()
+        if let view = windows[id]?.contentView as? DraggablePhotoView {
+            view.setFilmLab(film, extraImages: filmExtraImages(for: photos[index]))
+            view.refreshFilmDevelopmentFrame()
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func dropPhotoIntoFilmWidget(_ id: UUID, url: URL) async {
+        guard let existing = photos.first(where: { $0.id == id }),
+              let existingFilm = existing.filmLab else { return }
+        let result = await replacePhoto(id, with: url)
+        guard result.failed.isEmpty,
+              let index = photos.firstIndex(where: { $0.id == id }) else { return }
+        var freshFilm = existingFilm
+        freshFilm.exposureStartedAt = Date()
+        freshFilm.shakeBoost = 0
+        photos[index].filmLab = freshFilm
+        persist()
+        applyLiveAppearance(photos[index])
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func refreshAllLiveAppearancesForProAccessChange() {
+        for item in photos where windows[item.id] != nil {
+            applyLiveAppearance(item)
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func filmExtraImages(for item: PhotoItem) -> [NSImage] {
+        guard !item.spaceImageFilenames.isEmpty else { return [] }
+        var extras: [NSImage] = []
+        for name in item.spaceImageFilenames where name != item.filename {
+            let fileURL = storageDir.appendingPathComponent(name)
+            if let img = NSImage(contentsOf: fileURL) {
+                extras.append(img)
+                if extras.count >= 3 { break }
+            }
+        }
+        return extras
+    }
+    #endif
+
     // MARK: - Style presets
 
     func applyPreset(_ id: UUID, _ preset: StylePreset) {
@@ -88,8 +182,17 @@ extension PhotoManager {
             item.focalPoint,
             cropEnabled: !item.spaceImageFilenames.isEmpty && item.folderSizeMode == "fixed"
         )
+        #if ARRAS_APP_STORE
+        view.setGooglyEyes(item.googlyEyes)
+        view.setFrameMaterial(item.resolvedFrameMaterial)
+        view.setHangingFrame(item.hangingFrame)
+        view.setFilmLab(item.filmLab, extraImages: filmExtraImages(for: item))
+        #endif
         // Mat, shadow and tilt all changed at once; re-derive the padding once at the end.
         window.refreshCanvasInset()
+        #if ARRAS_APP_STORE
+        syncDesktopDecorationsAndFilmScheduler()
+        #endif
     }
 
     /// Re-renders an already-mutated appearance snapshot without saving. Selection-wide style

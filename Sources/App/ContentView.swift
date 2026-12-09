@@ -18,10 +18,24 @@ struct ContentView: View {
     @State private var toolsPhotoID: UUID?
     @State private var searchText = ""
     @State private var listFilter: WidgetListFilter = .all
+    #if ARRAS_APP_STORE
+    @ObservedObject private var proStore = ArrasProStore.shared
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar.disabled(manager.libraryRecoveryRequired)
+            #if ARRAS_APP_STORE
+            if let message = proStore.earlyBuyerMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("early-buyer-quiet-notice")
+            }
+            #endif
             if let example = addedExample {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

@@ -314,6 +314,29 @@ struct PhotoRowView: View {
                 .accessibilityValue("\(Int(item.widgetWidth)) pixels")
             }
 
+            #if ARRAS_APP_STORE
+            SettingRow("Googly Eyes", value: item.googlyEyes?.isEnabled == true ? "On" : "Off") {
+                HStack(spacing: 6) {
+                    Toggle("", isOn: Binding(
+                        get: { item.googlyEyes?.isEnabled == true },
+                        set: { enabled in
+                            var updated = item.googlyEyes ?? GooglyEyesSettings()
+                            updated.isEnabled = enabled
+                            manager.setGooglyEyes(item.id, enabled ? updated : nil)
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                    .accessibilityLabel("Googly Eyes")
+                    .accessibilityValue(item.googlyEyes?.isEnabled == true ? "On" : "Off")
+                    .accessibilityHint("Detects faces of people and pets in this photo and adds googly eyes that follow the pointer")
+                    .accessibilityIdentifier("photo-googly-eyes-\(item.id.uuidString)")
+                    Spacer()
+                }
+            }
+            #endif
+
             if let collageParent {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
@@ -682,6 +705,12 @@ struct PhotoRowView: View {
         if effectiveDepth != .onDesktop { parts.append(effectiveDepth.displayName.lowercased()) }
         if inheritedLock { parts.append("locked by collage") } else if item.isLocked { parts.append("locked") }
         if item.opacity < 1.0 { parts.append("\(Int(item.opacity * 100))%") }
+        #if ARRAS_APP_STORE
+        if item.googlyEyes?.isEnabled == true { parts.append("googly eyes") }
+        if let film = item.filmLab { parts.append(film.stock.displayName.lowercased()) }
+        else if item.resolvedFrameMaterial != .none { parts.append(item.resolvedFrameMaterial.displayName.lowercased()) }
+        if let hanging = item.hangingFrame, hanging.isActive { parts.append(hanging.hardware.displayName.lowercased()) }
+        #endif
         return parts.isEmpty ? "On desktop" : parts.joined(separator: " · ")
     }
 

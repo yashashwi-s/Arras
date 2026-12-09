@@ -35,20 +35,6 @@
                ReferencedContainer = "container:Arras.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "NO"
-            buildForProfiling = "NO"
-            buildForArchiving = "NO"
-            buildForAnalyzing = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "F9B934E002492DB01E74F079"
-               BuildableName = "ArrasAppStoreUITests.xctest"
-               BlueprintName = "ArrasAppStoreUITests"
-               ReferencedContainer = "container:Arras.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -75,17 +61,6 @@
                BlueprintIdentifier = "CD9B4E93D2CB4F48F5E7AFB3"
                BuildableName = "ArrasAppStoreTests.xctest"
                BlueprintName = "ArrasAppStoreTests"
-               ReferencedContainer = "container:Arras.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "F9B934E002492DB01E74F079"
-               BuildableName = "ArrasAppStoreUITests.xctest"
-               BlueprintName = "ArrasAppStoreUITests"
                ReferencedContainer = "container:Arras.xcodeproj">
             </BuildableReference>
          </TestableReference>

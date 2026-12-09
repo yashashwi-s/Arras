@@ -165,6 +165,10 @@ class DesktopPhotoWindow: NSPanel {
     var onSendToBack: (() -> Void)?
     var arrangementMenuItems: (() -> [NSMenuItem])?
     var onRuntimeActivityChanged: ((RuntimeActivityDecision) -> Void)?
+    #if ARRAS_APP_STORE
+    var onFilmShakeProgress: ((Double) -> Void)?
+    var onDropImageIntoFilmWidget: ((URL) -> Void)?
+    #endif
 
     private var isCoveredByApp = false
     private var hasPlaylistContent = false
@@ -419,11 +423,14 @@ class DesktopPhotoWindow: NSPanel {
     /// fraction of a point on each launch (measured: 300 -> 300.06 -> 301.01).
     private(set) var photoFrame: NSRect = .zero
 
-    /// The outermost opaque edge — the mat if there is one, otherwise the photo. What the user
-    /// actually sees the boundary of, and therefore what alignment guides must land on.
+    /// The outermost opaque edge — the mat, frame material, or film stock border if active,
+    /// otherwise the photo. What the user actually sees the boundary of, and therefore what
+    /// alignment guides and desktop decorations must land on.
     var visualFrame: NSRect {
-        let mat = (contentView as? DraggablePhotoView)?.matInset ?? 0
-        return photoFrame.insetBy(dx: -mat, dy: -mat)
+        if let view = contentView as? DraggablePhotoView {
+            return view.visualFrame(forPhotoFrame: photoFrame)
+        }
+        return photoFrame
     }
 
     func setCollageCanvasInset(_ inset: CGFloat) { canvasInset = inset }
@@ -493,6 +500,9 @@ class DesktopPhotoWindow: NSPanel {
         let aspectRatio = imageSize.width / imageSize.height
         let photoSize = NSSize(width: baseWidth, height: baseWidth / aspectRatio)
 
+        #if ARRAS_APP_STORE
+        canvasInset = DraggablePhotoView.requiredCanvasInset(photoSize: photoSize, settings: settings)
+        #else
         canvasInset = PhotoCanvas.inset(
             photoSize: photoSize,
             shadowEnabled: settings?.shadowEnabled ?? true,
@@ -500,6 +510,7 @@ class DesktopPhotoWindow: NSPanel {
             matWidth: settings?.matWidth ?? 0,
             tiltDegrees: CGFloat(settings?.tiltDegrees ?? 0)
         )
+        #endif
 
         let canvasSize = NSSize(
             width: photoSize.width + canvasInset * 2,
@@ -522,6 +533,10 @@ class DesktopPhotoWindow: NSPanel {
         container.onSendToBack = { [weak self] in self?.onSendToBack?() }
         container.arrangementMenuItems = { [weak self] in self?.arrangementMenuItems?() ?? [] }
         container.onClickAction = { [weak self] in self?.onClickAction?() }
+        #if ARRAS_APP_STORE
+        container.onFilmShakeProgress = { [weak self] delta in self?.onFilmShakeProgress?(delta) }
+        container.onDropImageIntoFilmWidget = { [weak self] url in self?.onDropImageIntoFilmWidget?(url) }
+        #endif
 
         pointerIsInside = false
         contentView = container
@@ -563,6 +578,9 @@ class DesktopPhotoWindow: NSPanel {
             // can't resurrect it on a view that's going away.
             container.photoLayer.stopAnimating()
             container.photoLayer.releaseVideoResources()
+            #if ARRAS_APP_STORE
+            container.teardownOverlays()
+            #endif
         }
 
         stopRuntimeActivityMonitoring()
@@ -745,6 +763,9 @@ class DesktopPhotoWindow: NSPanel {
         // end state. Landing on frame 0 first keeps the crossfade correct
         // and simple; playback then picks up smoothly right after.
         container.photoLayer.apply(content, animationStartDelay: shouldAnimate ? Self.crossfadeDuration : 0)
+        #if ARRAS_APP_STORE
+        container.handleSwappedImageContent()
+        #endif
         if isRuntimeActivityMonitoring { WindowCoverageMonitor.shared.add(self) }
 
         if shouldAnimate {
@@ -1105,6 +1126,10 @@ class DraggablePhotoView: NSView {
     var onBringToFront: (() -> Void)?
     var onSendToBack: (() -> Void)?
     var arrangementMenuItems: (() -> [NSMenuItem])?
+    #if ARRAS_APP_STORE
+    var onFilmShakeProgress: ((Double) -> Void)?
+    var onDropImageIntoFilmWidget: ((URL) -> Void)?
+    #endif
     private var lastAdvanceTime: TimeInterval = 0
 
     private var dragMode: DragMode = .none { didSet { if dragMode != oldValue { updateHandles() } } }
@@ -1151,13 +1176,72 @@ class DraggablePhotoView: NSView {
     private var shadowOpacityBase: CGFloat = 0.3
     private var vignetteEnabledFlag = false
 
-    /// The mat's width, so the window can report the outermost opaque edge.
-    var matInset: CGFloat { matWidth }
+    #if ARRAS_APP_STORE
+    private var widgetID: UUID = UUID()
+    private var mediaFilename: String = ""
+    private var googlyEyesSettings: GooglyEyesSettings?
+    private var detectedEyePairs: [DetectedEyePair] = []
+    private var googlyController: GooglyEyesOverlayController?
+    private var googlyPreviewLayer: CALayer?
+    private var googlyDetectTask: Task<Void, Never>?
+    private var frameMaterialStyle: FrameMaterialStyle = .none
+    private var materialFrameLayer: CALayer?
+    private var hangingFrameSettings: HangingFrameSettings?
+    private var hangingController: HangingFrameOverlayController?
+    private var filmLabSettings: FilmLabSettings?
+    private var filmPrintLayer: CALayer?
+    private var filmExtraImages: [NSImage] = []
+    private let filmShakeDetector = FilmShakeDetector()
+    private var lastDragScreenPoint: NSPoint = .zero
+    private var lastDragTimestamp: TimeInterval = 0
+    private var lastDragVelocity: CGVector = .zero
+    private let isPreviewMode: Bool
+    private let allowProPreview: Bool
+    #endif
 
-    init(frame: NSRect, content: PhotoContent, locked: Bool, canvasInset: CGFloat, settings: PhotoItem? = nil) {
+    /// The mat's width (or active surround maximum), so the window can report the outermost opaque edge.
+    var matInset: CGFloat {
+        #if ARRAS_APP_STORE
+        let insets = visualSurroundInsets(for: photoRect.size)
+        return max(insets.top, insets.left, insets.bottom, insets.right)
+        #else
+        return matWidth
+        #endif
+    }
+
+    func visualFrame(forPhotoFrame rect: NSRect) -> NSRect {
+        #if ARRAS_APP_STORE
+        let insets = visualSurroundInsets(for: rect.size)
+        return NSRect(
+            x: rect.minX - insets.left,
+            y: rect.minY - insets.bottom,
+            width: rect.width + insets.left + insets.right,
+            height: rect.height + insets.top + insets.bottom
+        )
+        #else
+        return rect.insetBy(dx: -matWidth, dy: -matWidth)
+        #endif
+    }
+
+    init(
+        frame: NSRect,
+        content: PhotoContent,
+        locked: Bool,
+        canvasInset: CGFloat,
+        settings: PhotoItem? = nil,
+        isPreviewMode: Bool = false,
+        allowProPreview: Bool = false
+    ) {
         self.canvasInset = canvasInset
         self.isLocked = locked
         self.aspectRatio = content.size.width / content.size.height
+        #if ARRAS_APP_STORE
+        self.isPreviewMode = isPreviewMode
+        self.allowProPreview = allowProPreview
+        #else
+        _ = isPreviewMode
+        _ = allowProPreview
+        #endif
 
         super.init(frame: frame)
 
@@ -1181,6 +1265,14 @@ class DraggablePhotoView: NSView {
         tiltDegrees = CGFloat(settings?.tiltDegrees ?? 0)
         vignetteEnabledFlag = settings?.vignetteEnabled ?? false
         referenceSettings = settings?.reference ?? PhotoReferenceSettings()
+        #if ARRAS_APP_STORE
+        widgetID = settings?.id ?? UUID()
+        mediaFilename = settings?.filename ?? ""
+        googlyEyesSettings = settings?.googlyEyes
+        frameMaterialStyle = settings?.resolvedFrameMaterial ?? .none
+        hangingFrameSettings = settings?.hangingFrame
+        filmLabSettings = settings?.filmLab
+        #endif
 
         layer?.addSublayer(contentLayer)
         contentLayer.addSublayer(photoLayer.layer)
@@ -1190,13 +1282,22 @@ class DraggablePhotoView: NSView {
         } ?? false
         photoLayer.setCropFocalPoint(settings?.focalPoint, cropEnabled: cropEnabled)
 
+        #if ARRAS_APP_STORE
+        if !isPreviewMode {
+            registerForDraggedTypes([.fileURL])
+            scheduleGooglyEyesDetectionIfNeeded()
+        }
+        #endif
+
         relayout()
 
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect, .mouseEnteredAndExited],
-            owner: self
-        ))
+        if !isPreviewMode {
+            addTrackingArea(NSTrackingArea(
+                rect: .zero,
+                options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect, .mouseEnteredAndExited],
+                owner: self
+            ))
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1213,14 +1314,116 @@ class DraggablePhotoView: NSView {
 
     /// The padding this photo's current appearance settings require.
     func requiredCanvasInset(photoSize: CGSize) -> CGFloat {
-        PhotoCanvas.inset(
+        #if ARRAS_APP_STORE
+        let surround = visualSurroundInsets(for: photoSize)
+        let maxSide = max(surround.left, surround.right, surround.top, surround.bottom)
+        let hangingClearance = HangingFrameOverlayController.topClearance(for: effectiveHangingFrame)
+        let hangingPad = hangingClearance > 0 ? hangingClearance + 22 : 0
+        let effectiveTilt = abs(effectiveTiltDegrees) + (effectiveHangingFrame != nil ? 12 : 0)
+        return PhotoCanvas.inset(
+            photoSize: photoSize,
+            shadowEnabled: shadowEnabledFlag,
+            shadowBlur: shadowBlurBase,
+            matWidth: maxSide + hangingPad,
+            tiltDegrees: effectiveTilt
+        )
+        #else
+        return PhotoCanvas.inset(
             photoSize: photoSize,
             shadowEnabled: shadowEnabledFlag,
             shadowBlur: shadowBlurBase,
             matWidth: matWidth,
             tiltDegrees: tiltDegrees
         )
+        #endif
     }
+
+    #if ARRAS_APP_STORE
+    static func requiredCanvasInset(
+        photoSize: CGSize,
+        settings: PhotoItem?,
+        allowProPreview: Bool = false
+    ) -> CGFloat {
+        let hasPro = allowProPreview || ArrasProStore.shared.hasProAccess
+        let film = hasPro ? settings?.filmLab : nil
+        let material: FrameMaterialStyle = (film == nil && hasPro) ? (settings?.resolvedFrameMaterial ?? .none) : .none
+        let hanging: HangingFrameSettings? = (hasPro && settings?.hangingFrame?.isActive == true) ? settings?.hangingFrame : nil
+        let mat = settings?.matWidth ?? 0
+        let surround: NSEdgeInsets
+        if let film {
+            surround = FilmLabEngine.stockBorderInsets(for: film.stock, photoSize: photoSize)
+        } else if material != .none {
+            surround = FrameMaterialRenderer.framePadding(for: material, photoSize: photoSize)
+        } else {
+            surround = NSEdgeInsets(top: mat, left: mat, bottom: mat, right: mat)
+        }
+        let maxSide = max(surround.left, surround.right, surround.top, surround.bottom)
+        let hangingClearance = HangingFrameOverlayController.topClearance(for: hanging)
+        let hangingPad = hangingClearance > 0 ? hangingClearance + 22 : 0
+        let baseTilt = settings?.tiltDegrees ?? 0
+        let effectiveTilt = abs(CGFloat(HangingFrameOverlayController.effectiveTiltDegrees(
+            baseTilt: baseTilt,
+            settings: hanging,
+            widgetID: settings?.id ?? UUID()
+        ))) + (hanging != nil ? 12 : 0)
+        return PhotoCanvas.inset(
+            photoSize: photoSize,
+            shadowEnabled: settings?.shadowEnabled ?? true,
+            shadowBlur: settings?.shadowBlur ?? 10,
+            matWidth: maxSide + hangingPad,
+            tiltDegrees: effectiveTilt
+        )
+    }
+
+    private var hasProAccess: Bool {
+        allowProPreview || ArrasProStore.shared.hasProAccess
+    }
+
+    private var effectiveFilmLab: FilmLabSettings? {
+        hasProAccess ? filmLabSettings : nil
+    }
+
+    private var effectiveFrameMaterial: FrameMaterialStyle {
+        guard effectiveFilmLab == nil, hasProAccess else { return .none }
+        return frameMaterialStyle
+    }
+
+    private var effectiveHangingFrame: HangingFrameSettings? {
+        guard hasProAccess, let hanging = hangingFrameSettings, hanging.isActive else { return nil }
+        return hanging
+    }
+
+    private var effectiveTiltDegrees: CGFloat {
+        CGFloat(HangingFrameOverlayController.effectiveTiltDegrees(
+            baseTilt: Double(tiltDegrees),
+            settings: effectiveHangingFrame,
+            widgetID: widgetID
+        ))
+    }
+
+    private func visualSurroundInsets(for photoSize: CGSize) -> NSEdgeInsets {
+        if let film = effectiveFilmLab {
+            return FilmLabEngine.stockBorderInsets(for: film.stock, photoSize: photoSize)
+        }
+        if effectiveFrameMaterial != .none {
+            return FrameMaterialRenderer.framePadding(for: effectiveFrameMaterial, photoSize: photoSize)
+        }
+        return NSEdgeInsets(top: matWidth, left: matWidth, bottom: matWidth, right: matWidth)
+    }
+
+    private func outerSilhouettePath(in rect: CGRect, cornerRadius: CGFloat) -> CGPath {
+        if effectiveFilmLab != nil {
+            return CGPath(roundedRect: rect, cornerWidth: 2, cornerHeight: 2, transform: nil)
+        }
+        if effectiveFrameMaterial != .none {
+            if let custom = FrameMaterialRenderer.outerMaskPath(for: effectiveFrameMaterial, outerRect: rect, seed: widgetID) {
+                return custom
+            }
+            return CGPath(roundedRect: rect, cornerWidth: 2, cornerHeight: 2, transform: nil)
+        }
+        return shapeMask.path(in: rect, cornerRadius: cornerRadius)
+    }
+    #endif
 
     // MARK: - Geometry
 
@@ -1230,9 +1433,13 @@ class DraggablePhotoView: NSView {
         bounds.insetBy(dx: canvasInset, dy: canvasInset)
     }
 
-    /// Photo plus mat: the outermost opaque edge, and the rect the user grabs.
+    /// Photo plus mat/frame/film surround: the outermost opaque edge, and the rect the user grabs.
     private var visualRect: NSRect {
-        photoRect.insetBy(dx: -matWidth, dy: -matWidth)
+        #if ARRAS_APP_STORE
+        return visualFrame(forPhotoFrame: photoRect)
+        #else
+        return photoRect.insetBy(dx: -matWidth, dy: -matWidth)
+        #endif
     }
 
     // MARK: - Unified layout
@@ -1248,17 +1455,32 @@ class DraggablePhotoView: NSView {
         // Sublayers are positioned in contentLayer's own coordinates, so the rotation below
         // is the only thing that has to know where on screen any of this ends up.
         let local = CGRect(origin: .zero, size: outer.size)
+        #if ARRAS_APP_STORE
+        let photo = photoRect
+        let inner = CGRect(
+            x: photo.minX - outer.minX,
+            y: photo.minY - outer.minY,
+            width: photo.width,
+            height: photo.height
+        )
+        let activeTilt = effectiveTiltDegrees
+        #else
         let inner = local.insetBy(dx: matWidth, dy: matWidth)
+        let activeTilt = tiltDegrees
+        #endif
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
+        #if ARRAS_APP_STORE
+        contentLayer.removeAnimation(forKey: HangingFrameOverlayController.swingAnimationKey)
+        #endif
         contentLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         contentLayer.bounds = local
         contentLayer.position = CGPoint(x: outer.midX, y: outer.midY)
-        contentLayer.transform = tiltDegrees == 0
+        contentLayer.transform = activeTilt == 0
             ? CATransform3DIdentity
-            : CATransform3DMakeRotation(tiltDegrees * .pi / 180, 0, 0, 1)
+            : CATransform3DMakeRotation(activeTilt * .pi / 180, 0, 0, 1)
 
         let outerRadius = min(baseCornerRadius, min(local.width, local.height) * 0.5)
         let innerRadius = min(baseCornerRadius, min(inner.width, inner.height) * 0.5)
@@ -1266,8 +1488,16 @@ class DraggablePhotoView: NSView {
         applyShadowLayers(outer: local, cornerRadius: outerRadius)
         applyMatLayer(outer: local, cornerRadius: outerRadius)
         applyImageLayer(inner: inner, cornerRadius: innerRadius)
+        #if ARRAS_APP_STORE
+        applyFilmPrintLayer(outer: local)
+        applyMaterialFrameLayer(outer: local, inner: inner)
+        #endif
         applyVignetteLayer(inner: inner, cornerRadius: innerRadius)
         applyBorderLayers(outer: local, cornerRadius: outerRadius)
+        #if ARRAS_APP_STORE
+        applyGooglyEyesLayer(inner: inner)
+        applyHangingOverlayLayer(outer: local, inner: inner)
+        #endif
         applyHandleLayers(outer: local)
 
         CATransaction.commit()
@@ -1276,6 +1506,15 @@ class DraggablePhotoView: NSView {
     private func applyImageLayer(inner: NSRect, cornerRadius: CGFloat) {
         let img = photoLayer.layer
         img.frame = inner
+        #if ARRAS_APP_STORE
+        img.isHidden = effectiveFilmLab != nil
+        if effectiveFrameMaterial != .none || effectiveFilmLab != nil {
+            img.mask = nil
+            img.cornerRadius = 0
+            photoLayer.updateContentsRect()
+            return
+        }
+        #endif
         let local = CGRect(origin: .zero, size: inner.size)
         switch shapeMask {
         case .roundedRect:
@@ -1315,7 +1554,11 @@ class DraggablePhotoView: NSView {
             return
         }
 
+        #if ARRAS_APP_STORE
+        let path = outerSilhouettePath(in: outer, cornerRadius: cornerRadius)
+        #else
         let path = shapeMask.path(in: outer, cornerRadius: cornerRadius)
+        #endif
 
         let ambient = makeShadowLayer()
         ambient.frame = outer
@@ -1346,6 +1589,12 @@ class DraggablePhotoView: NSView {
     /// image keeps its exact aspect ratio (a mounted print is bigger than the print).
     private func applyMatLayer(outer: NSRect, cornerRadius: CGFloat) {
         matLayer?.removeFromSuperlayer()
+        #if ARRAS_APP_STORE
+        if effectiveFilmLab != nil || effectiveFrameMaterial != .none {
+            matLayer = nil
+            return
+        }
+        #endif
         guard matWidth > 0 else {
             matLayer = nil
             return
@@ -1363,6 +1612,12 @@ class DraggablePhotoView: NSView {
     /// ellipse, avoiding an opaque ring or an unshaded strip around the photo.
     private func applyVignetteLayer(inner: NSRect, cornerRadius: CGFloat) {
         vignetteLayer?.removeFromSuperlayer()
+        #if ARRAS_APP_STORE
+        if effectiveFilmLab != nil {
+            vignetteLayer = nil
+            return
+        }
+        #endif
         guard vignetteEnabledFlag, inner.width > 0, inner.height > 0 else {
             vignetteLayer = nil
             return
@@ -1391,6 +1646,13 @@ class DraggablePhotoView: NSView {
     private func applyBorderLayers(outer: NSRect, cornerRadius: CGFloat) {
         borderLayer?.removeFromSuperlayer()
         borderGradientLayer?.removeFromSuperlayer()
+        #if ARRAS_APP_STORE
+        if effectiveFilmLab != nil || effectiveFrameMaterial != .none {
+            borderLayer = nil
+            borderGradientLayer = nil
+            return
+        }
+        #endif
         guard currentBorderWidth > 0 else {
             borderLayer = nil
             borderGradientLayer = nil
@@ -1547,6 +1809,238 @@ class DraggablePhotoView: NSView {
         relayout()
     }
 
+    #if ARRAS_APP_STORE
+    // MARK: - App Store Edition Effects (Googly Eyes, Frame Materials, Hanging Frames, Film Lab)
+
+    func setGooglyEyes(_ settings: GooglyEyesSettings?) {
+        googlyEyesSettings = settings
+        if settings?.isEnabled == true {
+            scheduleGooglyEyesDetectionIfNeeded()
+        } else {
+            googlyDetectTask?.cancel()
+            googlyDetectTask = nil
+            googlyController?.detach()
+            googlyController = nil
+        }
+        relayout()
+    }
+
+    func setFrameMaterial(_ material: FrameMaterialStyle) {
+        frameMaterialStyle = material
+        relayout()
+    }
+
+    func setHangingFrame(_ settings: HangingFrameSettings?) {
+        hangingFrameSettings = settings
+        if settings?.isActive != true {
+            hangingController?.detach()
+            hangingController = nil
+        }
+        relayout()
+    }
+
+    func setFilmLab(_ settings: FilmLabSettings?, extraImages: [NSImage] = []) {
+        filmLabSettings = settings
+        filmExtraImages = extraImages
+        relayout()
+    }
+
+    func setPreviewEyePairs(_ pairs: [DetectedEyePair]) {
+        detectedEyePairs = pairs
+        relayout()
+    }
+
+    func updateMediaIdentity(filename: String) {
+        mediaFilename = filename
+        detectedEyePairs = []
+        scheduleGooglyEyesDetectionIfNeeded()
+        relayout()
+    }
+
+    func handleSwappedImageContent() {
+        detectedEyePairs = []
+        scheduleGooglyEyesDetectionIfNeeded()
+        relayout()
+    }
+
+    func refreshFilmDevelopmentFrame() {
+        guard effectiveFilmLab != nil else { return }
+        let outer = visualRect
+        guard outer.width > 0, outer.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyFilmPrintLayer(outer: CGRect(origin: .zero, size: outer.size))
+        CATransaction.commit()
+    }
+
+    func teardownOverlays() {
+        googlyDetectTask?.cancel()
+        googlyDetectTask = nil
+        googlyController?.detach()
+        googlyController = nil
+        googlyPreviewLayer?.removeFromSuperlayer()
+        googlyPreviewLayer = nil
+        hangingController?.detach()
+        hangingController = nil
+        materialFrameLayer?.removeFromSuperlayer()
+        materialFrameLayer = nil
+        filmPrintLayer?.removeFromSuperlayer()
+        filmPrintLayer = nil
+    }
+
+    private func scheduleGooglyEyesDetectionIfNeeded() {
+        guard !isPreviewMode,
+              let settings = googlyEyesSettings, settings.isEnabled,
+              let image = photoLayer.image else { return }
+        googlyDetectTask?.cancel()
+        let filenameKey = mediaFilename.isEmpty ? widgetID.uuidString : mediaFilename
+        googlyDetectTask = Task { @MainActor [weak self] in
+            let pairs = await GooglyEyesFaceDetector.shared.detectEyePairs(in: image, filename: filenameKey)
+            guard !Task.isCancelled, let self else { return }
+            self.detectedEyePairs = pairs
+            self.relayout()
+        }
+    }
+
+    private func applyFilmPrintLayer(outer: NSRect) {
+        filmPrintLayer?.removeFromSuperlayer()
+        guard let film = effectiveFilmLab,
+              let image = photoLayer.image,
+              outer.width > 4, outer.height > 4 else {
+            filmPrintLayer = nil
+            return
+        }
+
+        let progress = isPreviewMode ? 1.0 : film.developmentProgress()
+        guard let rendered = FilmLabEngine.renderFilmFrame(
+            image: image,
+            extraImages: filmExtraImages,
+            settings: film,
+            progress: progress,
+            outerSize: outer.size,
+            seed: widgetID
+        ) else {
+            filmPrintLayer = nil
+            return
+        }
+
+        let printLayer = CALayer()
+        printLayer.frame = outer
+        printLayer.contentsGravity = .resize
+        printLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        printLayer.contents = rendered
+        contentLayer.insertSublayer(printLayer, above: photoLayer.layer)
+        filmPrintLayer = printLayer
+    }
+
+    private func applyMaterialFrameLayer(outer: NSRect, inner: NSRect) {
+        materialFrameLayer?.removeFromSuperlayer()
+        let material = effectiveFrameMaterial
+        guard material != .none, outer.width > 4, outer.height > 4 else {
+            materialFrameLayer = nil
+            return
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        guard let cgImage = FrameMaterialRenderer.renderMaterialImage(
+            material: material,
+            outerSize: outer.size,
+            photoRect: inner,
+            seed: widgetID,
+            scale: scale
+        ) else {
+            materialFrameLayer = nil
+            return
+        }
+        let frameLayer = CALayer()
+        frameLayer.frame = outer
+        frameLayer.contentsScale = scale
+        frameLayer.contentsGravity = .resize
+        frameLayer.contents = cgImage
+        contentLayer.insertSublayer(frameLayer, above: photoLayer.layer)
+        materialFrameLayer = frameLayer
+    }
+
+    private func applyGooglyEyesLayer(inner: NSRect) {
+        googlyPreviewLayer?.removeFromSuperlayer()
+        googlyPreviewLayer = nil
+
+        guard let settings = googlyEyesSettings, settings.isEnabled else {
+            googlyController?.detach()
+            googlyController = nil
+            return
+        }
+
+        if isPreviewMode {
+            let resolved = GooglyEyesOverlayController.resolvedSettings(
+                settings,
+                isPro: hasProAccess,
+                allowProPreview: allowProPreview
+            ) ?? settings
+            let pairs = detectedEyePairs.isEmpty ? [DetectedEyePair.fallbackPreviewPair] : detectedEyePairs
+            let scale: CGFloat = 2.0
+            let pw = max(2, Int((inner.width * scale).rounded()))
+            let ph = max(2, Int((inner.height * scale).rounded()))
+            if let cs = CGColorSpace(name: CGColorSpace.sRGB),
+               let ctx = CGContext(
+                   data: nil,
+                   width: pw,
+                   height: ph,
+                   bitsPerComponent: 8,
+                   bytesPerRow: 0,
+                   space: cs,
+                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+               ) {
+                ctx.scaleBy(x: scale, y: scale)
+                GooglyEyesOverlayController.renderPreviewEyes(
+                    in: ctx,
+                    rect: CGRect(origin: .zero, size: inner.size),
+                    pairs: pairs,
+                    settings: resolved
+                )
+                if let cgImage = ctx.makeImage() {
+                    let previewLayer = CALayer()
+                    previewLayer.frame = inner
+                    previewLayer.contentsScale = scale
+                    previewLayer.contents = cgImage
+                    contentLayer.addSublayer(previewLayer)
+                    googlyPreviewLayer = previewLayer
+                }
+            }
+            return
+        }
+
+        let controller = googlyController ?? GooglyEyesOverlayController()
+        googlyController = controller
+        controller.attach(to: contentLayer)
+        controller.configure(
+            settings: settings,
+            pairs: detectedEyePairs,
+            imageRect: inner,
+            isPro: hasProAccess,
+            allowProPreview: allowProPreview
+        )
+    }
+
+    private func applyHangingOverlayLayer(outer: NSRect, inner: NSRect) {
+        guard let hanging = effectiveHangingFrame else {
+            hangingController?.detach()
+            hangingController = nil
+            return
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let controller = hangingController ?? HangingFrameOverlayController()
+        hangingController = controller
+        controller.attach(to: contentLayer)
+        controller.update(
+            settings: hanging,
+            photoRect: inner,
+            outerFrameRect: outer,
+            widgetID: widgetID,
+            backingScale: scale
+        )
+    }
+    #endif
+
     // MARK: - Hit zones
 
     /// Converts a point in view coordinates into the tilted content's own frame, so the corner
@@ -1557,10 +2051,15 @@ class DraggablePhotoView: NSView {
         let centre = NSPoint(x: outer.midX, y: outer.midY)
         let dx = p.x - centre.x
         let dy = p.y - centre.y
-        guard tiltDegrees != 0 else {
+        #if ARRAS_APP_STORE
+        let activeTilt = effectiveTiltDegrees
+        #else
+        let activeTilt = tiltDegrees
+        #endif
+        guard activeTilt != 0 else {
             return NSPoint(x: dx + outer.width / 2, y: dy + outer.height / 2)
         }
-        let rad = -tiltDegrees * .pi / 180
+        let rad = -activeTilt * .pi / 180
         return NSPoint(
             x: dx * cos(rad) - dy * sin(rad) + outer.width / 2,
             y: dx * sin(rad) + dy * cos(rad) + outer.height / 2
@@ -1590,7 +2089,11 @@ class DraggablePhotoView: NSView {
         let local = pointInContent(point)
         let rect = CGRect(origin: .zero, size: visualRect.size)
         let radius = min(baseCornerRadius, min(rect.width, rect.height) * 0.5)
+        #if ARRAS_APP_STORE
+        if outerSilhouettePath(in: rect, cornerRadius: radius).contains(local) { return true }
+        #else
         if shapeMask.path(in: rect, cornerRadius: radius).contains(local) { return true }
+        #endif
         // Keep the small corner grips usable without claiming the invisible
         // sixteen-point side strips that fill the gaps between grouped photos.
         guard !isLocked, rect.insetBy(dx: -5, dy: -5).contains(local) else { return false }
@@ -1671,6 +2174,12 @@ class DraggablePhotoView: NSView {
         unsnappedOrigin = win.photoFrame.origin
         dragPickupOrigin = win.photoFrame.origin
         collageOwnsPlacement = false
+        #if ARRAS_APP_STORE
+        lastDragScreenPoint = initialMouse
+        lastDragTimestamp = event.timestamp
+        lastDragVelocity = .zero
+        filmShakeDetector.reset()
+        #endif
         if dragMode != .none { win.onCollageDragBegan?(dragMode != .move) }
 
         // Ordinary targets are gathered once; changing collage backgrounds are
@@ -1748,11 +2257,31 @@ class DraggablePhotoView: NSView {
             } else {
                 let (snapped, guides) = SnapEngine.shared.snappedOrigin(
                     for: win, proposedOrigin: unsnappedOrigin, size: win.photoFrame.size,
-                    matInset: matWidth, modifiers: event.modifierFlags, dragStart: dragPickupOrigin
+                    matInset: matInset, modifiers: event.modifierFlags, dragStart: dragPickupOrigin
                 )
                 win.setPhotoOrigin(snapped)
                 if let screen = win.screen ?? NSScreen.main { SnapGuideOverlay.shared.show(guides, on: screen, above: win) }
             }
+            #if ARRAS_APP_STORE
+            let dt = max(0.008, event.timestamp - lastDragTimestamp)
+            let instVx = (mouse.x - lastDragScreenPoint.x) / dt
+            let instVy = (mouse.y - lastDragScreenPoint.y) / dt
+            lastDragVelocity = CGVector(
+                dx: lastDragVelocity.dx * 0.45 + instVx * 0.55,
+                dy: lastDragVelocity.dy * 0.45 + instVy * 0.55
+            )
+            lastDragScreenPoint = mouse
+            lastDragTimestamp = event.timestamp
+            if hypot(lastDragVelocity.dx, lastDragVelocity.dy) > 220 {
+                googlyController?.applyImpulse(velocity: lastDragVelocity)
+            }
+            if let film = effectiveFilmLab, film.developmentProgress() < 1.0 {
+                let delta = filmShakeDetector.recordDragPoint(mouse, timestamp: event.timestamp)
+                if delta > 0 {
+                    onFilmShakeProgress?(delta)
+                }
+            }
+            #endif
 
         case .resizeBottomRight:
             let newW = max(minSize, mouse.x - anchorPoint.x)
@@ -1810,6 +2339,19 @@ class DraggablePhotoView: NSView {
         if !collageHandled && dragMode != .move && dragMode != .none {
             onResizeFinished?(win.photoFrame.width)
         }
+        #if ARRAS_APP_STORE
+        if dragMode == .move {
+            googlyController?.triggerDropWobble()
+            if effectiveHangingFrame != nil {
+                hangingController?.triggerReleaseSwing(
+                    on: contentLayer,
+                    horizontalVelocity: lastDragVelocity.dx,
+                    baseTiltDegrees: Double(effectiveTiltDegrees)
+                )
+            }
+            filmShakeDetector.reset()
+        }
+        #endif
         dragMode = .none
         collageOwnsPlacement = false
         applyCursor(at: convert(event.locationInWindow, from: nil))
@@ -1943,6 +2485,36 @@ class DraggablePhotoView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         modeAt(point) == .none ? nil : self
     }
+
+    #if ARRAS_APP_STORE
+    // MARK: - Film Lab Drop Destination
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !isPreviewMode, effectiveFilmLab != nil, droppedImageURL(from: sender) != nil else {
+            return []
+        }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard !isPreviewMode, effectiveFilmLab != nil, let url = droppedImageURL(from: sender) else {
+            return false
+        }
+        onDropImageIntoFilmWidget?(url)
+        return true
+    }
+
+    private func droppedImageURL(from info: NSDraggingInfo) -> URL? {
+        guard let urls = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] else { return nil }
+        return urls.first { url in
+            let ext = url.pathExtension.lowercased()
+            return ["png", "jpg", "jpeg", "heic", "heif", "webp", "tiff", "tif", "bmp"].contains(ext)
+        }
+    }
+    #endif
 }
 
 // MARK: - Notification

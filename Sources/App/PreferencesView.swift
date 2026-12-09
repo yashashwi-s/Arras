@@ -9,15 +9,17 @@ struct PreferencesView: View {
 
     @ObservedObject private var hotKeys = HotKeyManager.shared
     @ObservedObject private var menuBar = MenuBarCustomization.shared
-    #if !ARRAS_APP_STORE
-    @ObservedObject private var updater = Updater.shared
+    #if ARRAS_APP_STORE
+    @ObservedObject private var proStore = ArrasProStore.shared
+    @ObservedObject private var decorations = DesktopDecorationsController.shared
+    @State private var pendingDecorationPreview: DesktopDecorationKind?
+    @State private var showingProSheet = false
+    @State private var showingCreditsSheet = false
+    @State private var showingSharedFramesSheet = false
     #endif
 
     @AppStorage(RemovalConfirmation.skipSettingsKey, store: RemovalConfirmation.preferenceStore) private var skipRemovalConfirmation = false
 
-    #if ARRAS_APP_STORE
-    @State private var importingExistingLibrary = false
-    #endif
     @State private var showingSetups = false
     @State private var isPresented = false
     @State private var repositoryStars: Int?
@@ -44,6 +46,10 @@ struct PreferencesView: View {
                         caption("These settings apply across your desktops. Edit individual photos from the Photos tab.")
                     }
                     general
+                    #if ARRAS_APP_STORE
+                    decorationsSection.id("decorations")
+                    proSection.id("arras-pro")
+                    #endif
                     positioning
                     shortcut
                     #if ARRAS_APP_STORE
@@ -77,7 +83,7 @@ struct PreferencesView: View {
             }
             .onAppear {
                 isPresented = true
-                revealRequestedUpdates(using: proxy)
+                revealRequestedSection(using: proxy)
             }
             .onDisappear { isPresented = false }
             .task(id: StarsRefreshID(tab: navigation.selection, focus: starsFocusRequest)) {
@@ -96,19 +102,69 @@ struct PreferencesView: View {
                 starsFocusRequest = UUID()
             }
             .onChange(of: navigation.updatesRequest) { _, _ in
-                if isPresented { revealRequestedUpdates(using: proxy) }
+                if isPresented { revealRequestedSection(using: proxy) }
             }
+            #if ARRAS_APP_STORE
+            .onChange(of: navigation.decorationsRequest) { _, _ in
+                if isPresented { revealRequestedSection(using: proxy) }
+            }
+            .onChange(of: navigation.proRequest) { _, _ in
+                if isPresented { revealRequestedSection(using: proxy) }
+            }
+            #endif
         }
         .disclosureGroupStyle(FullRowDisclosureStyle())
         .sheet(isPresented: $showingSetups) {
             SavedSetupsView(manager: manager, onChange: onMenuUpdate)
         }
+        #if ARRAS_APP_STORE
+        .sheet(item: $pendingDecorationPreview) { lockedKind in
+            ProUpgradeSheet(
+                feature: .decorations,
+                store: proStore,
+                onUnlocked: {
+                    decorations.setActiveDecoration(lockedKind)
+                    manager.syncDesktopDecorationsAndFilmScheduler()
+                    onMenuUpdate?()
+                }
+            )
+        }
+        .sheet(isPresented: $showingProSheet) {
+            ProUpgradeSheet(
+                feature: .decorations,
+                store: proStore,
+                onUnlocked: {
+                    manager.refreshAllLiveAppearancesForProAccessChange()
+                    onMenuUpdate?()
+                }
+            )
+        }
+        .sheet(isPresented: $showingCreditsSheet) {
+            CreditsConsentSheet(store: proStore)
+        }
+        .sheet(isPresented: $showingSharedFramesSheet) {
+            SharedFramesView(proStore: proStore, showsDismissFooter: true)
+        }
+        #endif
     }
 
-    private func revealRequestedUpdates(using proxy: ScrollViewProxy) {
-        guard navigation.updatesRequest != nil else { return }
-        proxy.scrollTo("updates", anchor: .top)
-        navigation.updatesRequest = nil
+    private func revealRequestedSection(using proxy: ScrollViewProxy) {
+        if navigation.updatesRequest != nil {
+            proxy.scrollTo("updates", anchor: .top)
+            navigation.updatesRequest = nil
+            return
+        }
+        #if ARRAS_APP_STORE
+        if navigation.decorationsRequest != nil {
+            proxy.scrollTo("decorations", anchor: .top)
+            navigation.decorationsRequest = nil
+            return
+        }
+        if navigation.proRequest != nil {
+            proxy.scrollTo("arras-pro", anchor: .top)
+            navigation.proRequest = nil
+        }
+        #endif
     }
 
     // MARK: - General
@@ -128,6 +184,95 @@ struct PreferencesView: View {
 
         }
     }
+
+    #if ARRAS_APP_STORE
+    private var decorationsSection: some View {
+        section("Desktop decorations", icon: "sparkles") {
+            DesktopDecorationsView(
+                controller: decorations,
+                hasProAccess: proStore.hasProAccess,
+                onRequestProPreview: { lockedKind in
+                    pendingDecorationPreview = lockedKind
+                }
+            )
+        }
+    }
+
+    private var proSection: some View {
+        section("Arras Pro", icon: "star.square.on.square") {
+            if proStore.isEarlyBuyer {
+                Text(ArrasProStore.earlyBuyerQuietMessage)
+                    .font(.subheadline.weight(.medium))
+                caption("Includes \(proStore.creditsBalance) credits for upcoming AI features.")
+            } else if proStore.hasPurchasedPro {
+                Text("Arras Pro is unlocked on this Mac.")
+                    .font(.subheadline.weight(.medium))
+            } else if proStore.isTrialActive {
+                Text("Free trial active — \(proStore.trialDaysRemaining) \(proStore.trialDaysRemaining == 1 ? "day" : "days") remaining.")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 8) {
+                    Button("Unlock Pro, \(proStore.proDisplayPrice)") {
+                        showingProSheet = true
+                    }
+                    .controlSize(.small)
+                    if proStore.isTwentyPercentDiscountActive {
+                        Button("Redeem Offer Code…") {
+                            _ = proStore.presentOfferCodeRedeemSheet()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            } else {
+                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, and Googly Eyes styles. One-time purchase (\(proStore.proDisplayPrice)) with a 14-day free trial.")
+                HStack(spacing: 8) {
+                    if proStore.canStartFreeTrial {
+                        Button("Try Pro free for 14 days") {
+                            if proStore.startFreeTrial() {
+                                manager.refreshAllLiveAppearancesForProAccessChange()
+                                onMenuUpdate?()
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    Button("Unlock Pro, \(proStore.proDisplayPrice)") {
+                        showingProSheet = true
+                    }
+                    .controlSize(.small)
+                    Button("Restore Purchases") {
+                        Task { await proStore.restorePurchases() }
+                    }
+                    .controlSize(.small)
+                }
+                if proStore.isTwentyPercentDiscountActive {
+                    Button("Redeem Offer Code…") {
+                        _ = proStore.presentOfferCodeRedeemSheet()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                }
+            }
+
+            Divider().padding(.vertical, 2)
+
+            DisclosureGroup("Upcoming in later releases") {
+                VStack(alignment: .leading, spacing: 8) {
+                    caption("Living Portrait (Credits) and Shared Frames are planned for later releases. You can review their privacy and sharing controls here.")
+                    HStack(spacing: 8) {
+                        Button("Living Portrait & Credits…") {
+                            showingCreditsSheet = true
+                        }
+                        .controlSize(.small)
+                        Button("Shared Frames…") {
+                            showingSharedFramesSheet = true
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+    #endif
 
     private var positioning: some View {
         section("Moving & aligning", icon: "arrow.up.left.and.arrow.down.right") {
@@ -216,42 +361,17 @@ struct PreferencesView: View {
                 .accessibilityIdentifier("settings-update-action")
                 .accessibilityHint("Opens the Updates page in the Mac App Store")
             #else
-            if !updater.updatesAllowed {
-                caption("Updates are paused for this private test build. Install a newer test build when it is shared with you.")
-            } else {
-                Toggle("Automatically install updates", isOn: Binding(
-                    get: { updater.automaticUpdatesEnabled },
-                    set: { updater.automaticUpdatesEnabled = $0 }
-                ))
-                .accessibilityHint("Checks on the selected schedule. When enabled, installs updates after checksum and app-bundle validation. When disabled, notifies you when a new version is found.")
-
-                caption(updater.checkFrequency == .never
-                    ? "Automatic checking is off. Use Check Now to look for updates."
-                    : updater.automaticUpdatesEnabled
-                        ? "Checks \(updater.checkFrequency.label.lowercased()) and installs verified updates when you’re not editing."
-                        : "Checks \(updater.checkFrequency.label.lowercased()) and notifies you when a newer version is found.")
-
-                HStack(spacing: 8) {
-                    Picker("Check for updates", selection: Binding(
-                        get: { updater.checkFrequency },
-                        set: { updater.checkFrequency = $0 }
-                    )) {
-                        ForEach(Updater.CheckFrequency.allCases) { frequency in
-                            Text(frequency.label).tag(frequency)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                    .accessibilityHint("Sets the schedule for background checks. You can always check manually.")
-
-                    UpdateActionButton()
-                        .accessibilityIdentifier("settings-update-action")
-
-                    Spacer()
-                }
-
-                UpdateStatusLine()
+            Text("This is the final direct-download release of Arras.")
+                .font(.subheadline.weight(.medium))
+            caption("It keeps working on this Mac without limits, and new features ship free on the Mac App Store.")
+            Button(MigrationOfferPolicy.farewellPrimaryButtonTitle()) {
+                DirectMigrationPresenter.presentFarewell(
+                    manager: manager,
+                    parentWindow: AppDelegate.current?.settingsWindow
+                )
             }
+            .controlSize(.small)
+            .accessibilityIdentifier("settings-update-action")
             #endif
         }
     }
@@ -272,12 +392,18 @@ struct PreferencesView: View {
                 Text("Moving from the direct-download app?").font(.subheadline.weight(.medium))
                 caption("Import its library to bring over photos, saved setups and custom fonts. Your original library stays untouched. Linked folders need to be selected again.")
                 HStack(spacing: 8) {
-                    Button("Import Existing Arras Library…") { importExistingLibrary() }
-                        .disabled(importingExistingLibrary || !manager.canImportExistingLibrary)
-                        .accessibilityIdentifier("import-existing-library")
-                    if importingExistingLibrary { ProgressView().controlSize(.small) }
+                    Button("Import Existing Arras Library…") {
+                        EditionMigrationPresenter.present(
+                            manager: manager,
+                            parentWindow: AppDelegate.current?.settingsWindow,
+                            openedFromHandoff: false,
+                            onMenuUpdate: onMenuUpdate
+                        )
+                    }
+                    .disabled(!manager.canImportExistingLibrary)
+                    .accessibilityIdentifier("import-existing-library")
                 }
-                if !importingExistingLibrary && !manager.canImportExistingLibrary {
+                if !manager.canImportExistingLibrary {
                     caption("This desktop already has saved content. Use Import Backup to merge an exported .arras layout.")
                 }
             }
@@ -298,31 +424,6 @@ struct PreferencesView: View {
             }
         }
     }
-
-    #if ARRAS_APP_STORE
-    private func importExistingLibrary() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Import Library"
-        panel.message = "Choose the PhotoWidget folder in ~/Library/Application Support. You can use Shift–Command–G to enter that location."
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let source = panel.url else { return }
-        importingExistingLibrary = true
-        Task { @MainActor in
-            defer { importingExistingLibrary = false }
-            do {
-                try await manager.importExistingLibrary(from: source)
-                onMenuUpdate?()
-                AppDialog.inform(title: "Library Imported", message: "Your photos, saved setups and fonts are ready. Your original library is unchanged. Use Relink Folder for linked slideshows.")
-            } catch {
-                AppDialog.inform(title: "Couldn’t Import Library", message: error.localizedDescription, style: .warning)
-            }
-        }
-    }
-
-    #endif
 
     private func exportBackup() {
         let groups: Set<ExportedPreferences.Group> =

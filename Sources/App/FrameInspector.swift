@@ -9,7 +9,20 @@ struct FrameInspector: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showingAdvanced = false
+    #if ARRAS_APP_STORE
+    private enum InspectorTab: Hashable { case looks, effects, adjust }
+    private struct ProPreviewRequest: Identifiable {
+        let id = UUID()
+        let feature: ArrasProFeature
+        let previewPhoto: PhotoItem
+        let onUnlocked: () -> Void
+    }
+    @State private var selectedTab: InspectorTab = .looks
+    @State private var proPreviewRequest: ProPreviewRequest?
+    @ObservedObject private var proStore = ArrasProStore.shared
+    #else
     @State private var showingAdjustments = false
+    #endif
     @State private var showingResetConfirmation = false
 
     /// Re-read from the manager rather than captured, so the sheet reflects edits made through
@@ -46,15 +59,37 @@ struct FrameInspector: View {
             Text("Changes appear on your desktop as you edit.")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 20).padding(.vertical, 8)
+            #if ARRAS_APP_STORE
+            Picker("Appearance controls", selection: $selectedTab) {
+                Text("Looks").tag(InspectorTab.looks)
+                Text("Effects").tag(InspectorTab.effects)
+                Text("Adjust").tag(InspectorTab.adjust)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.horizontal, 20).padding(.bottom, 12)
+            #else
             Picker("Appearance controls", selection: $showingAdjustments) {
                 Text("Looks").tag(false)
                 Text("Adjust").tag(true)
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 20).padding(.bottom, 12)
+            #endif
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    #if ARRAS_APP_STORE
+                    switch selectedTab {
+                    case .looks:
+                        presetChoices
+                    case .effects:
+                        appStoreEffectsSection
+                    case .adjust:
+                        basics
+                        Divider().padding(.vertical, 2)
+                        advanced
+                    }
+                    #else
                     if showingAdjustments {
                         basics
                         Divider().padding(.vertical, 2)
@@ -62,6 +97,7 @@ struct FrameInspector: View {
                     } else {
                         presetChoices
                     }
+                    #endif
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
@@ -99,18 +135,55 @@ struct FrameInspector: View {
         ) {
             Button("Reset Appearance", role: .destructive) {
                 manager.applyPreset(live.id, .minimal)
+                #if ARRAS_APP_STORE
+                manager.setGooglyEyes(live.id, nil)
+                manager.setFrameMaterial(live.id, .none)
+                manager.setHangingFrame(live.id, nil)
+                manager.setFilmLab(live.id, nil)
+                #endif
             }
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("All shape, shadow, mat, border, fade and tilt changes will return to the Plain preset.")
         }
+        #if ARRAS_APP_STORE
+        .sheet(item: $proPreviewRequest) { request in
+            ProUpgradeSheet(
+                feature: request.feature,
+                store: proStore,
+                onUnlocked: {
+                    request.onUnlocked()
+                    manager.refreshAllLiveAppearancesForProAccessChange()
+                }
+            ) {
+                VStack(spacing: 8) {
+                    appearancePreview(
+                        request.previewPhoto,
+                        size: NSSize(width: 360, height: 150),
+                        allowProPreview: true
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    Text("Live preview on \(manager.label(for: live)).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        #endif
         .onExitCommand { dismiss() }
     }
 
     @ViewBuilder
-    private func appearancePreview(_ photo: PhotoItem, size: NSSize) -> some View {
+    private func appearancePreview(_ photo: PhotoItem, size: NSSize, allowProPreview: Bool = false) -> some View {
         if let thumbnail = manager.thumbnail(for: photo, size: 600),
-           let rendered = PhotoAppearancePreview.image(photo: photo, thumbnail: thumbnail, size: size) {
+           let rendered = PhotoAppearancePreview.image(
+               photo: photo,
+               thumbnail: thumbnail,
+               size: size,
+               allowProPreview: allowProPreview
+           ) {
             Image(nsImage: rendered).resizable().frame(width: size.width, height: size.height)
         } else {
             Image(systemName: "photo").frame(width: size.width, height: size.height).foregroundStyle(.secondary)
@@ -355,6 +428,433 @@ struct FrameInspector: View {
             }
         }
     }
+
+    #if ARRAS_APP_STORE
+    // MARK: - App Store Effects (Googly Eyes, Frame Materials, Hanging, Film Lab)
+
+    @ViewBuilder
+    private var appStoreEffectsSection: some View {
+        googlyEyesControls
+        Divider().padding(.vertical, 2)
+        frameMaterialControls
+        Divider().padding(.vertical, 2)
+        hangingFrameControls
+        Divider().padding(.vertical, 2)
+        filmLabControls
+    }
+
+    private var googlyEyesControls: some View {
+        let current = live.googlyEyes ?? GooglyEyesSettings()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Googly Eyes")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { current.isEnabled },
+                    set: { enabled in
+                        var updated = current
+                        updated.isEnabled = enabled
+                        manager.setGooglyEyes(live.id, enabled ? updated : nil)
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .accessibilityLabel("Googly Eyes")
+            }
+
+            Text("Detects every face of people and pets in this photo. Eyes follow the pointer and wobble when dragged.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                ForEach(GooglyEyeStyle.allCases, id: \.self) { style in
+                    let isSelected = current.isEnabled && current.style == style
+                    let isLocked = style.requiresPro && !proStore.hasProAccess
+                    Button {
+                        if isLocked {
+                            var preview = live
+                            var previewGoogly = current
+                            previewGoogly.isEnabled = true
+                            previewGoogly.style = style
+                            preview.googlyEyes = previewGoogly
+                            proPreviewRequest = ProPreviewRequest(
+                                feature: .googlyEyesStyles,
+                                previewPhoto: preview
+                            ) {
+                                var updated = live.googlyEyes ?? GooglyEyesSettings()
+                                updated.isEnabled = true
+                                updated.style = style
+                                manager.setGooglyEyes(live.id, updated)
+                            }
+                        } else {
+                            var updated = current
+                            updated.isEnabled = true
+                            updated.style = style
+                            manager.setGooglyEyes(live.id, updated)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(style.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isLocked {
+                                ProBadge()
+                            } else if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isLocked ? "\(style.displayName), Pro feature" : style.displayName)
+                }
+            }
+
+            if current.isEnabled {
+                SettingRow("Eye Size", value: String(format: "%.1fx", current.scale)) {
+                    Slider(value: Binding(
+                        get: { current.scale },
+                        set: { newValue in
+                            if proStore.hasProAccess {
+                                var updated = current
+                                updated.scale = newValue
+                                manager.setGooglyEyes(live.id, updated)
+                            } else {
+                                var preview = live
+                                var previewGoogly = current
+                                previewGoogly.scale = newValue
+                                preview.googlyEyes = previewGoogly
+                                proPreviewRequest = ProPreviewRequest(
+                                    feature: .googlyEyesStyles,
+                                    previewPhoto: preview
+                                ) {
+                                    var updated = live.googlyEyes ?? GooglyEyesSettings(isEnabled: true)
+                                    updated.isEnabled = true
+                                    updated.scale = newValue
+                                    manager.setGooglyEyes(live.id, updated)
+                                }
+                            }
+                        }
+                    ), in: 0.6...1.8, step: 0.1)
+                    .controlSize(.small)
+                    .accessibilityLabel("Googly eye size")
+                } accessory: {
+                    if !proStore.hasProAccess { ProBadge() }
+                }
+
+                SettingRow("Iris") {
+                    HStack(spacing: 8) {
+                        if proStore.hasProAccess {
+                            ColorPicker("", selection: Binding(
+                                get: { Color(nsColor: NSColor.fromHex(current.irisColorHex) ?? .black) },
+                                set: { color in
+                                    var updated = current
+                                    updated.irisColorHex = NSColor(color).hexString
+                                    manager.setGooglyEyes(live.id, updated)
+                                }
+                            ))
+                            .labelsHidden()
+                            .frame(width: 42, height: 22)
+                            .accessibilityLabel("Googly eye iris colour")
+                        } else {
+                            Button("Custom Iris Colour…") {
+                                var preview = live
+                                var previewGoogly = current
+                                previewGoogly.isEnabled = true
+                                previewGoogly.irisColorHex = "#2563EB"
+                                preview.googlyEyes = previewGoogly
+                                proPreviewRequest = ProPreviewRequest(
+                                    feature: .googlyEyesStyles,
+                                    previewPhoto: preview
+                                ) {
+                                    var updated = live.googlyEyes ?? GooglyEyesSettings(isEnabled: true)
+                                    updated.isEnabled = true
+                                    updated.irisColorHex = "#2563EB"
+                                    manager.setGooglyEyes(live.id, updated)
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                        Spacer()
+                    }
+                } accessory: {
+                    if !proStore.hasProAccess { ProBadge() }
+                }
+            }
+        }
+    }
+
+    private var frameMaterialControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Frame Material")
+                    .font(.subheadline.weight(.semibold))
+                if !proStore.hasProAccess { ProBadge() }
+                Spacer()
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(FrameMaterialStyle.allCases, id: \.self) { material in
+                    let isSelected = live.filmLab == nil && live.resolvedFrameMaterial == material
+                    let isLocked = material.requiresPro && !proStore.hasProAccess
+                    Button {
+                        if isLocked {
+                            var preview = live
+                            preview.filmLab = nil
+                            preview.frameMaterial = material == .none ? nil : material.rawValue
+                            proPreviewRequest = ProPreviewRequest(
+                                feature: .frameMaterials,
+                                previewPhoto: preview
+                            ) {
+                                manager.setFrameMaterial(live.id, material)
+                            }
+                        } else {
+                            manager.setFrameMaterial(live.id, material)
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            materialPreviewTile(material)
+                            HStack(spacing: 4) {
+                                Text(material.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if isLocked { ProBadge() }
+                            }
+                        }
+                        .padding(6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            isSelected ? Color.accentColor.opacity(0.1) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isLocked ? "\(material.displayName), Pro feature" : material.displayName)
+                }
+            }
+        }
+    }
+
+    private func materialPreviewTile(_ material: FrameMaterialStyle) -> some View {
+        var preview = live
+        preview.filmLab = nil
+        preview.frameMaterial = material == .none ? nil : material.rawValue
+        return appearancePreview(preview, size: NSSize(width: 132, height: 72), allowProPreview: true)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            .accessibilityHidden(true)
+    }
+
+    private var hangingFrameControls: some View {
+        let current = live.hangingFrame ?? HangingFrameSettings()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Hanging Frame")
+                    .font(.subheadline.weight(.semibold))
+                if !proStore.hasProAccess { ProBadge() }
+                Spacer()
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(HangingHardwareKind.allCases, id: \.self) { kind in
+                    let isSelected = current.hardware == kind
+                    let isLocked = kind.requiresPro && !proStore.hasProAccess
+                    Button {
+                        if isLocked {
+                            var preview = live
+                            preview.hangingFrame = HangingFrameSettings(hardware: kind, slightlyCrooked: current.slightlyCrooked)
+                            proPreviewRequest = ProPreviewRequest(
+                                feature: .hangingFrames,
+                                previewPhoto: preview
+                            ) {
+                                manager.setHangingFrame(live.id, HangingFrameSettings(hardware: kind, slightlyCrooked: current.slightlyCrooked))
+                            }
+                        } else {
+                            let updated = HangingFrameSettings(hardware: kind, slightlyCrooked: current.slightlyCrooked)
+                            manager.setHangingFrame(live.id, updated.isActive ? updated : nil)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(kind.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            if isLocked { ProBadge() }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isLocked ? "\(kind.displayName), Pro feature" : kind.displayName)
+                }
+            }
+
+            if current.isActive && proStore.hasProAccess {
+                Toggle("Slightly crooked", isOn: Binding(
+                    get: { current.slightlyCrooked },
+                    set: { crooked in
+                        manager.setHangingFrame(live.id, HangingFrameSettings(hardware: current.hardware, slightlyCrooked: crooked))
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.caption)
+            }
+
+            Text("Hanging frames swing gently when dragged and released.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var filmLabControls: some View {
+        let currentFilm = live.filmLab
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Film Lab")
+                    .font(.subheadline.weight(.semibold))
+                if !proStore.hasProAccess { ProBadge() }
+                Spacer()
+                if currentFilm != nil && proStore.hasProAccess {
+                    Button("Off") {
+                        manager.setFilmLab(live.id, nil)
+                    }
+                    .controlSize(.mini)
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(FilmStockKind.allCases, id: \.self) { stock in
+                    let isSelected = currentFilm?.stock == stock
+                    let isLocked = !proStore.hasProAccess
+                    Button {
+                        let speed = currentFilm?.developSpeed ?? .oneMinute
+                        let nextFilm = FilmLabSettings(stock: stock, developSpeed: speed, exposureStartedAt: Date(), shakeBoost: 0)
+                        if isLocked {
+                            var preview = live
+                            preview.frameMaterial = nil
+                            preview.filmLab = nextFilm
+                            proPreviewRequest = ProPreviewRequest(
+                                feature: .filmLab,
+                                previewPhoto: preview
+                            ) {
+                                manager.setFilmLab(live.id, nextFilm)
+                            }
+                        } else {
+                            manager.setFilmLab(live.id, nextFilm)
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            filmPreviewTile(stock)
+                            HStack(spacing: 4) {
+                                Text(stock.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if isLocked { ProBadge() }
+                            }
+                        }
+                        .padding(6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            isSelected ? Color.accentColor.opacity(0.1) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isLocked ? "\(stock.displayName), Pro feature" : stock.displayName)
+                }
+            }
+
+            if let film = currentFilm, proStore.hasProAccess {
+                SettingRow("Develop") {
+                    Picker("", selection: Binding(
+                        get: { film.developSpeed },
+                        set: { newSpeed in
+                            let updated = FilmLabSettings(
+                                stock: film.stock,
+                                developSpeed: newSpeed,
+                                exposureStartedAt: Date(),
+                                shakeBoost: 0
+                            )
+                            manager.setFilmLab(live.id, updated)
+                        }
+                    )) {
+                        ForEach(FilmDevelopSpeed.allCases, id: \.self) { speed in
+                            Text(speed.displayName).tag(speed)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("Film develop speed")
+                }
+
+                HStack {
+                    Button("Develop Again") {
+                        let fresh = FilmLabSettings(
+                            stock: film.stock,
+                            developSpeed: film.developSpeed,
+                            exposureStartedAt: Date(),
+                            shakeBoost: 0
+                        )
+                        manager.setFilmLab(live.id, fresh)
+                    }
+                    .controlSize(.small)
+                    Spacer()
+                }
+            }
+
+            Text("Drop a photo onto a Film widget to develop it like an instant print. Drag-shaking speeds it up.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func filmPreviewTile(_ stock: FilmStockKind) -> some View {
+        var preview = live
+        preview.frameMaterial = nil
+        preview.filmLab = FilmLabSettings(stock: stock, developSpeed: .instant)
+        return appearancePreview(preview, size: NSSize(width: 132, height: 72), allowProPreview: true)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            .accessibilityHidden(true)
+    }
+    #endif
 }
 
 
@@ -362,18 +862,33 @@ struct FrameInspector: View {
 /// The source thumbnail already includes reference edits, so never apply them twice.
 @MainActor
 enum PhotoAppearancePreview {
-    static func image(photo: PhotoItem, thumbnail: NSImage, size: NSSize) -> NSImage? {
+    static func image(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool = false) -> NSImage? {
         let saved = NSRectFromString(photo.frameString).size
         let photoSize = saved.width > 0 && saved.height > 0 ? saved : thumbnail.size
         guard photoSize.width > 0, photoSize.height > 0, size.width > 0, size.height > 0 else { return nil }
+        #if ARRAS_APP_STORE
+        let inset = DraggablePhotoView.requiredCanvasInset(
+            photoSize: photoSize,
+            settings: photo,
+            allowProPreview: allowProPreview
+        ) + 4
+        #else
         let inset = PhotoCanvas.inset(photoSize: photoSize, shadowEnabled: photo.shadowEnabled,
                                      shadowBlur: photo.shadowBlur, matWidth: photo.matWidth,
                                      tiltDegrees: CGFloat(photo.tiltDegrees)) + 4
+        #endif
         let canvas = NSSize(width: photoSize.width + inset * 2, height: photoSize.height + inset * 2)
         var settings = photo
         settings.reference = PhotoReferenceSettings()
-        let view = DraggablePhotoView(frame: NSRect(origin: .zero, size: canvas), content: .still(thumbnail),
-                                      locked: true, canvasInset: inset, settings: settings)
+        let view = DraggablePhotoView(
+            frame: NSRect(origin: .zero, size: canvas),
+            content: .still(thumbnail),
+            locked: true,
+            canvasInset: inset,
+            settings: settings,
+            isPreviewMode: true,
+            allowProPreview: allowProPreview
+        )
         guard let layer = view.layer,
               let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
                                             pixelsHigh: Int(size.height * 2), bitsPerSample: 8,

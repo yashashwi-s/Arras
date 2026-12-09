@@ -6,6 +6,10 @@ import SwiftUI
 final class SettingsNavigation: ObservableObject {
     @Published var selection: MainWindowView.Tab = .photos
     @Published var updatesRequest: UUID?
+    #if ARRAS_APP_STORE
+    @Published var decorationsRequest: UUID?
+    @Published var proRequest: UUID?
+    #endif
     private var selectionRequest = UUID()
 
     /// The native tab control can call its binding while SwiftUI reconciles views.
@@ -24,6 +28,20 @@ final class SettingsNavigation: ObservableObject {
         selection = .preferences
         updatesRequest = UUID()
     }
+
+    #if ARRAS_APP_STORE
+    func showDecorations() {
+        selectionRequest = UUID()
+        selection = .preferences
+        decorationsRequest = UUID()
+    }
+
+    func showPro() {
+        selectionRequest = UUID()
+        selection = .preferences
+        proRequest = UUID()
+    }
+    #endif
 }
 
 /// Root of the settings window.

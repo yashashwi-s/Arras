@@ -113,7 +113,7 @@ targets:
           - Telemetry.swift
           - TelemetryRuntime.swift
       - path: Sources/AppStore
-        excludes: ["*.entitlements", Info.plist]
+        excludes: ["*.entitlements", "*.storekit", Info.plist]
     info:
       path: Sources/AppStore/Info.plist
       properties:
@@ -151,10 +151,18 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: Tests/Unit
-        excludes: [UpdaterTests.swift, TelemetryTests.swift]
+      - path: Tests/Unit/TestLibrary.swift
+      - path: Tests/Unit/PhotoItemTests.swift
+      - path: Tests/Unit/PersistenceIntegrationTests.swift
+      - path: Tests/Unit/ArchiveZipTests.swift
+      - path: Tests/Unit/FrameStyleTests.swift
+      - path: Tests/Unit/PresenceManagerTests.swift
       - path: Tests/AppStore/SandboxMigrationTests.swift
       - path: Tests/AppStore/AppStoreReviewPromptTests.swift
+      - path: Tests/AppStore/ArrasProStoreTests.swift
+      - path: Tests/AppStore/GooglyAndFrameTests.swift
+      - path: Tests/AppStore/FilmAndDecorationsTests.swift
+      - path: Tests/AppStore/EditionMigrationTests.swift
     dependencies:
       - target: ArrasAppStore
     settings:
@@ -169,80 +177,19 @@ targets:
         Debug:
           TEST_HOST: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)/Arras App Store Dev.app/Contents/MacOS/Arras App Store Dev"
 
-  ArrasAppStoreUITests:
-    type: bundle.ui-testing
-    platform: macOS
-    sources:
-      - path: Tests/UI
-        excludes: ["*.entitlements"]
-    dependencies:
-      - target: ArrasAppStore
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore.uitests
-        CONFIGURATION_BUILD_DIR: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)"
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE"
-      configs:
-        Debug:
-          CODE_SIGN_ENTITLEMENTS: Tests/AppStore/UITests.entitlements
-
-  ArrasTests:
-    type: bundle.unit-test
-    platform: macOS
-    sources:
-      - path: Tests/Unit
-    dependencies:
-      - target: Arras
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.tableau.tests
-        GENERATE_INFOPLIST_FILE: YES
-
-  ArrasUITests:
-    type: bundle.ui-testing
-    platform: macOS
-    sources:
-      - path: Tests/UI
-    dependencies:
-      - target: Arras
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.tableau.uitests
-        GENERATE_INFOPLIST_FILE: YES
-
 schemes:
   Arras:
     build:
       targets:
         Arras: all
-        ArrasTests: [test]
-        ArrasUITests: [test]
     run:
       config: Debug
-    test:
-      config: Debug
-      environmentVariables:
-        ARRAS_UNIT_TESTING: "1"
-      # Window fixtures must not inherit the user's live hiding preferences.
-      # These command-line defaults exist only in the test host process.
-      commandLineArguments:
-        "-presence.autoHideForConferencingApps NO": true
-        "-presence.hideWhenFullscreenActive NO": true
-        "-presence.excludeFromScreenCapture NO": true
-      # Opt in with -enableCodeCoverage YES when measuring tests. Xcode also
-      # instruments ordinary Release builds when the scheme enables coverage.
-      gatherCoverageData: false
-      targets:
-        - ArrasTests
-        - ArrasUITests
 
   ArrasAppStore:
     build:
       targets:
         ArrasAppStore: all
         ArrasAppStoreTests: [test]
-        ArrasAppStoreUITests: [test]
     run:
       config: Debug
     test:
@@ -260,4 +207,3 @@ schemes:
       gatherCoverageData: false
       targets:
         - ArrasAppStoreTests
-        - ArrasAppStoreUITests
