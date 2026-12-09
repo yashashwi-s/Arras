@@ -24,8 +24,7 @@ class ProductMetadataTests(unittest.TestCase):
         # personal recovery copies or unrelated files in the working tree.
         for relative in (
             "product-metadata.json", "project.yml", "build.sh", "LICENSE",
-            "appcast.json", "SECURITY.md", ".github/workflows/build-intel.yml",
-            ".github/workflows/release.yml",
+            "appcast.json",
         ):
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -41,6 +40,9 @@ class ProductMetadataTests(unittest.TestCase):
         (destination / "FEATURES.md").write_text("# Arras feature contract\n", encoding="utf-8")
         (destination / "ARCHITECTURE.md").write_text("# Architecture\n", encoding="utf-8")
         (destination / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+        docs_dir = destination / "docs"
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        (docs_dir / "APP_STORE_METADATA.md").write_text("# App Store metadata\n", encoding="utf-8")
         return directory, destination
 
     def assert_invalid(self, mutate, expected_message):
@@ -56,6 +58,12 @@ class ProductMetadataTests(unittest.TestCase):
         metadata = json.loads(path.read_text())
         metadata["publicRelease"].update(signing="ad-hoc", notarized=False)
         path.write_text(json.dumps(metadata))
+
+    def test_validates_without_legacy_intel_workflow(self):
+        directory, repository = self.with_repository_copy()
+        with directory:
+            self.assertFalse((repository / ".github" / "workflows" / "build-intel.yml").exists())
+            validate(repository)
 
     def test_rejects_old_domain_as_current_canonical(self):
         def mutate(repository):
@@ -123,6 +131,42 @@ class ProductMetadataTests(unittest.TestCase):
             path.write_text(json.dumps(metadata), encoding="utf-8")
 
         self.assert_invalid(mutate, "must not define a Homebrew distribution")
+
+    def test_rejects_non_free_app_store_base_price(self):
+        def mutate(repository):
+            path = repository / "product-metadata.json"
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata["appStore"]["price"] = {"currency": "USD", "amount": "4.99", "free": False}
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        self.assert_invalid(mutate, "appStore.price.amount")
+
+    def test_rejects_mismatched_app_store_listing_copy(self):
+        def mutate(repository):
+            path = repository / "product-metadata.json"
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata["appStore"]["listingName"] = "Arras Widgets"
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        self.assert_invalid(mutate, "appStore.listingName")
+
+    def test_rejects_mismatched_pro_iap_pricing(self):
+        def mutate(repository):
+            path = repository / "product-metadata.json"
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata["appStore"]["inAppPurchases"]["pro"]["priceUSD"] = "4.99"
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        self.assert_invalid(mutate, "appStore.inAppPurchases.pro.priceUSD")
+
+    def test_rejects_app_store_telemetry_enabled(self):
+        def mutate(repository):
+            path = repository / "product-metadata.json"
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            metadata["appStore"]["telemetry"] = True
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        self.assert_invalid(mutate, "appStore.telemetry must be false")
 
     def test_rejects_versioned_feature_heading(self):
         def mutate(repository):

@@ -2,73 +2,78 @@
 
 **Native Mac desktop photo widgets, editable collages, slideshows, and floating reference images without cropping.**
 
-[Website](https://tryarras.tech/) · [Download for macOS](https://tryarras.tech/download?ref=github) · [Guides](https://tryarras.tech/guides) · [FAQ](https://tryarras.tech/faq) · [Security & Privacy](https://tryarras.tech/security)
+[Get Arras Free on the Mac App Store](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12) · [Website](https://tryarras.tech/) · [Guides](https://tryarras.tech/guides) · [FAQ](https://tryarras.tech/faq) · [Security & Privacy](https://tryarras.tech/security)
 
-[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?pt=129614402&ct=github-readme&mt=12)
+[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)
 
-Arras is a free, open-source macOS app (Swift & AppKit) for putting uncropped
-photos, animated GIFs, muted local videos, slideshows, and editable collages
-directly on your Mac desktop. Keep a photo’s natural aspect ratio, style it
-with frames, mats, and shapes, or float a visual reference above your apps.
+Arras is a free, MIT-licensed macOS app (Swift & AppKit) for putting uncropped
+photos, animated GIFs, Live Photos, muted local videos, slideshows, and editable
+collages directly on your Mac desktop. Keep each photo’s natural aspect ratio,
+style it with frames and mats, add Googly Eyes, or float a visual reference
+above your apps.
 
-[![Watch the 10.4-second Arras 2.5.0 desktop film](assets/launch-2.5.0-poster.jpg)](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)
+[![Watch the 10.4-second Arras desktop film](assets/launch-2.5.0-poster.jpg)](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)
 
-**[Watch the launch film](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)** — real Arras windows on a Mac desktop, with sample artwork. No audio required.
+**[Watch the desktop film](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)** — real Arras windows on a Mac desktop, with sample artwork. No audio required.
 
 ![macOS](https://img.shields.io/badge/macOS-14.0+-black?style=flat-square&logo=apple) ![Swift](https://img.shields.io/badge/Swift-5.9-orange?style=flat-square) ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square) [![Latest release](https://img.shields.io/github/v/release/yashashwi-s/Arras?style=flat-square)](https://github.com/yashashwi-s/Arras/releases/latest)
 
-## Distribution
+## Get Arras (Mac App Store — Free)
 
-[Arras Widgets is available on the Mac App Store](https://apps.apple.com/app/id6824271927?pt=129614402&ct=github-readme&mt=12)
-as a one-time US$4.99 purchase. Local prices may vary. Buying it supports independent
-development of Arras. Apple manages installation and updates; this sandboxed edition
-sends no Arras usage statistics. The listing supports Family Sharing for up to six
-family members when enabled.
+New builds of Arras come from the **Mac App Store** as
+**[Arras: Desktop Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)**
+(free on macOS 14 Sonoma or later, universal Apple Silicon and Intel). Apple
+handles signing, sandboxing, and automatic updates, and the App Store edition
+collects no data (**Data Not Collected**).
 
-The free, MIT-licensed direct download remains available below. Both editions share
-the core photo widgets, editable collages and slideshows. The Store edition keeps a
-separate local library; import an existing library explicitly in Preferences and
-keep a backup before switching. [Support and edition details](https://tryarras.tech/support).
-See [build guidance](CONTRIBUTING.md#app-store-target) for the separate targets.
+- **Free forever:** All photo, GIF, Live Photo, and muted video widgets, editable
+  collages, slideshows, linked Finder folders and Photos albums, visual frames,
+  layers, snapping, Reference Tools, Saved Setups, `.arras` backups, and new
+  **Googly Eyes** (classic style for people and pets, detected on-device).
+- **Arras Pro (optional, US$9.99 once, 14-day free trial):** Adds 8 seasonal
+  Desktop Decorations (snow that settles on frames, string lights, Diwali diyas,
+  Holi colour dust, cobwebs, spring petals, autumn leaves, monsoon rain),
+  Film Lab (6 stocks, 3 develop speeds, drag-shake to develop), Hanging Frames
+  (5 hardware styles with swing), 6 Frame Materials, and extra Googly Eyes styles.
+  If you bought Arras on the Mac App Store before it became free, Arras Pro is
+  already yours for life at no extra cost (plus 4 credits for a later release).
+- **Moving from the direct edition?** Install the free Mac App Store edition
+  from the **[Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)**
+  or choose **Move to App Store…** in the menu bar. Your widgets, collages, and
+  slideshows come with you in one click, with a backup saved in Documents.
 
-## Download Arras
+## Open Source and Direct Releases
 
-**[Download the DMG](https://tryarras.tech/download?ref=github)** · [Release notes and ZIP](https://github.com/yashashwi-s/Arras/releases/latest)
+The source code stays open in this repository under the MIT license.
 
-Requires **macOS 14 Sonoma or later**. One universal app supports **Apple Silicon
-and Intel**. The official app and DMG are **Developer ID signed and notarized
-by Apple**, with stapled tickets. Open the DMG, drag Arras to Applications, then
-open it. macOS may ask you to confirm opening an app downloaded from the internet.
+Direct-download builds on [GitHub Releases](https://github.com/yashashwi-s/Arras/releases)
+are **replaced by the free Mac App Store edition**. Version **2.6.0** is the
+final direct release: it receives no further updates, keeps working indefinitely
+without locks, and includes a one-click path to move your library to the Mac App
+Store edition. Earlier direct releases remain archived on GitHub Releases. The
+final direct app and DMG are universal (Apple Silicon and Intel), **Developer ID
+signed and notarized by Apple**, with stapled tickets. Read
+[Security & Privacy](https://tryarras.tech/security) and [SECURITY.md](SECURITY.md)
+for permissions, signing, and data details.
 
-Arras is MIT-licensed and free, with no account or subscription. Photos and layouts
-stay on your Mac. The direct edition sends limited usage and weekly configuration
-statistics; photos, filenames, paths, layouts and personal content are excluded.
-Read [Security & Privacy](https://tryarras.tech/security) for permissions,
-network behavior and retention.
+## What Arras Does
 
-## Make the desktop yours
-
-- **Editable collages.** Move a group by its background, or move and resize each
-  photo independently. Its boundary grows and shrinks as you work. Choose a
-  material, spacing, captions and freely placed text labels.
-- **Slideshows and linked collections.** Rotate local photos, link a Finder folder
-  or Photos album, and keep a managed snapshot for offline use. Add still images,
-  GIF/APNG animations and local videos.
-- **Layers and placement.** Choose Behind Icons, On Desktop, Above Widgets or
-  Floating. Snap, align, distribute and lock widgets. Collages own their depth and
-  Space pinning while keeping each photo’s standalone values for detaching.
-- **Your own look.** Use visual presets, masks, mats, frames, tilt, opacity,
-  shadows and gradients. Copy appearance between photos. Crop, rotate, flip or
-  grayscale a reference without rewriting its managed original.
-- **Room to experiment.** Undo arrangement changes, save named desktop setups,
-  restore the previous setup and recover the most recently removed widgets.
-  Export a portable `.arras` backup when you want to keep or share a layout.
-- **Native Mac controls.** A compact menu bar app, Shortcuts actions, configurable
-  update checks, a global visibility shortcut and dedicated Privacy controls.
+- **Uncropped widgets and collages.** Put single photos, GIFs, Live Photos, or
+  muted videos anywhere on your desktop, or group photos into live editable
+  collages with materials, spacing, captions, and text labels.
+- **Slideshows and linked collections.** Rotate local images, a Finder folder,
+  or an Apple Photos album with offline snapshots.
+- **Layers and precision layout.** Place widgets Behind Icons, On Desktop, Above
+  Widgets, or Floating. Snap, align, distribute, undo arrangement changes, save
+  named desktop setups, and export portable `.arras` backups.
+- **Googly Eyes and frames.** Add on-device Googly Eyes (free classic style) or
+  style photos with presets, masks, mats, borders, shadows, tilt, and Reference
+  Tools. Arras Pro adds seasonal Desktop Decorations, Film Lab, Hanging Frames,
+  and procedural Frame Materials.
 
 [![An editable Arras collage with sample photos](assets/collages-2.5.0.webp)](https://tryarras.tech/#details)
 
-## Arras vs Apple’s built-in Photos widget
+## Arras vs Apple’s Built-in Photos Widget
 
 | Capability | Arras (macOS 14+) | Apple Photos Widget |
 | --- | --- | --- |
@@ -79,51 +84,50 @@ network behavior and retention.
 | Linked Finder folders & GIFs/Video | Finder folders, Photos albums, GIF/APNG, muted video | Photos library stills only |
 | Full color in monochrome widget mode | Always keeps full photo color | Tints to monochrome when desktop widgets dim |
 
-See [full comparisons](https://tryarras.tech/vs/apple-photos-widget), [more real screenshots](https://tryarras.tech/#workflows), the
-[feature guide](FEATURES.md) and [changelog](CHANGELOG.md) for details.
+See [full comparisons](https://tryarras.tech/vs/apple-photos-widget),
+[FEATURES.md](FEATURES.md), and [CHANGELOG.md](CHANGELOG.md) for details.
 
-## Start here
+## Start Here
 
-1. Open Arras Settings from its menu bar icon. Use **Add → Try an Example** for an
-   editable collage, moodboard or slideshow, or add your own photos.
-2. Drag a photo to move it; drag a corner to resize. A collage’s background moves
-   its whole group, while its photos remain independently editable.
-3. Use **Tools** to change appearance or reference edits. Save a setup before
-   experimenting with another arrangement.
-4. Use **Preferences** for app-wide behavior and updates, and **Privacy** for
-   capture and presence controls. Capture exclusion is a compatibility request;
-   manually hide widgets before a recording that must exclude them.
+1. Click the Arras logo in the menu bar and open Settings. Use **Add → Try an
+   Example** for an editable collage, moodboard, or slideshow, or add your own
+   photos.
+2. Drag a photo to move it; drag a corner to resize. Drag a collage’s background
+   to move the whole group while each photo stays independently editable.
+3. Use **Tools** for appearance, Googly Eyes, Pro styles, or Reference Tools.
+   Save a setup before experimenting with another layout.
+4. Use **Preferences** for app behavior, Desktop Decorations, and backups, and
+   **Privacy** for capture and presence controls. Capture exclusion is a
+   compatibility request; hide widgets manually before sharing if they must stay
+   private.
 
-Arras has no Dock icon and does not appear in Command-Tab. It was previously
-Photo Widget OSX and Tableau; its bundle identifier and Application Support
-location stay compatible with existing installations.
+Arras has no Dock icon and does not appear in Command-Tab. Previously named
+Photo Widget OSX and Tableau.
 
-## Build and test
+## Build from Source
 
-Arras uses Apple frameworks and has no third-party runtime dependencies. Install
-XcodeGen and Xcode with the macOS 27 SDK for the current Settings appearance.
-The deployment target is macOS 14.
+Arras uses Apple frameworks only, with zero third-party runtime dependencies.
+Install XcodeGen and Xcode with the macOS 27 SDK (deployment target macOS 14):
 
 ```sh
 brew install xcodegen
-./build.sh
+./build.sh --app-store
 ```
 
-`./build.sh --run` launches the validated local build. `./build.sh --release`
-creates ad-hoc development packages; official distribution uses the separate
-Developer ID signing and notarization step. Builds record their source digest,
-and packaging rejects stale source or LLVM coverage instrumentation.
-See [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test) for testing and release checks.
-Tests must use isolated storage and never the user’s personal library.
+`./build.sh --app-store` builds and validates a local ad-hoc universal sandbox
+build under `build/app-store`. See [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test)
+for Xcode targets and testing guidelines. Tests must use isolated storage and
+never touch a personal library.
 
-## Project documents
+## Project Documents
 
-- [FEATURES.md](FEATURES.md): user-facing behavior, controls and limits.
-- [ARCHITECTURE.md](ARCHITECTURE.md): subsystem ownership and compatibility.
-- [SECURITY.md](SECURITY.md): signing, permissions, network activity and telemetry.
-- [CONTRIBUTING.md](CONTRIBUTING.md): build, verification and release guidance.
-- [CHANGELOG.md](CHANGELOG.md) and [release notes](https://github.com/yashashwi-s/Arras/releases): version history.
+- [FEATURES.md](FEATURES.md): user-facing behavior, free vs Pro features, and planned work.
+- [docs/APP_STORE_METADATA.md](docs/APP_STORE_METADATA.md): App Store copy, custom product pages, and privacy details.
+- [ARCHITECTURE.md](ARCHITECTURE.md): subsystem ownership and compatibility contracts.
+- [SECURITY.md](SECURITY.md): signing, sandboxing, permissions, and network activity.
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, verification, and contribution guidance.
+- [CHANGELOG.md](CHANGELOG.md): release history.
 
 Found a problem? [Open an issue](https://github.com/yashashwi-s/Arras/issues/new/choose).
-If Arras makes your desktop better, [star the repository](https://github.com/yashashwi-s/Arras).
-Already use Arras Widgets? [Rate it on the Mac App Store](https://apps.apple.com/app/id6824271927?action=write-review).
+If Arras makes your desktop better, [star the repository](https://github.com/yashashwi-s/Arras)
+or [rate it on the Mac App Store](https://apps.apple.com/app/id6824271927?action=write-review).

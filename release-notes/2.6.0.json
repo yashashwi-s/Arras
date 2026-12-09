@@ -1,0 +1,12 @@
+{
+  "version": "2.6.0",
+  "title": "Arras moves to the Mac App Store, now free",
+  "summary": "Arras is now free on the Mac App Store with Googly Eyes and optional Arras Pro ($9.99 once). This is the final direct-download release, with one-click migration to the App Store edition.",
+  "details": [
+    "Mac App Store edition (free): includes all existing photo, GIF, Live Photo and video widgets, editable collages, slideshows, linked folders and Photos albums, frames, layers, snapping and backups.",
+    "New free Googly Eyes in the Mac App Store edition detects human faces and pets on-device with Apple Vision and follows the pointer.",
+    "Optional Arras Pro ($9.99 once, 14-day free trial) adds 8 seasonal Desktop Decorations, Film Lab (6 stocks, 3 develop speeds and drag-shake), Hanging Frames (5 hardware styles with swing), 6 Frame Materials and Googly Eyes styles. Prior paid App Store buyers receive Pro for life plus 4 credits for a later release.",
+    "Two-way edition migration moves widgets, collages and slideshows into the App Store edition with a backup saved in Documents, prompts to reconnect linked folders and Photos albums, and asks before removing the old app.",
+    "Final direct-download edition: updates the menu bar icon to the Arras logo, adds a one-time farewell sheet and permanent Move to App Store menu item, receives no further updates, and keeps working without locks."
+  ]
+}

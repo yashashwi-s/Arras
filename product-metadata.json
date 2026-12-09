@@ -34,7 +34,7 @@
     ],
     "signing": "developer-id",
     "notarized": true,
-    "version": "2.5.3"
+    "version": "2.6.0"
   },
   "sourceBuild": {
     "sourceUrl": "https://github.com/yashashwi-s/Arras",
@@ -46,22 +46,39 @@
   },
   "telemetry": true,
   "featureContractPath": "FEATURES.md",
-  "telemetryStatus": "Limited usage statistics, including a weekly configuration summary",
-  "telemetryDisclosure": "Limited usage and configuration statistics linked by a random installation UUID; no photos, filenames, paths, layouts or personal content.",
+  "telemetryStatus": "App Store edition collects no data; final direct edition retains limited weekly configuration statistics",
+  "telemetryDisclosure": "The Mac App Store edition collects no data. The final direct edition (2.6.0) retains limited usage and configuration statistics linked by a random installation UUID; no photos, filenames, paths, layouts or personal content.",
   "appStore": {
     "status": "live",
+    "primaryDistribution": true,
     "target": "ArrasAppStore",
     "bundleIdentifier": "com.yashashwi.arras.appstore",
+    "listingName": "Arras: Desktop Photo Widgets",
+    "subtitle": "Collages, slideshows & frames",
     "price": {
       "currency": "USD",
-      "amount": "4.99"
+      "amount": "0.00",
+      "free": true
+    },
+    "inAppPurchases": {
+      "pro": {
+        "name": "Arras Pro",
+        "priceUSD": "9.99",
+        "trialDays": 14,
+        "type": "one-time"
+      }
     },
     "sandboxed": true,
     "telemetry": false,
     "updates": "Mac App Store",
-    "releaseMode": "automatic",
+    "releaseMode": "manual",
     "appleId": "6824271927",
-    "listingName": "Arras Widgets",
-    "url": "https://apps.apple.com/app/id6824271927"
+    "url": "https://apps.apple.com/app/id6824271927",
+    "customProductPages": {
+      "moveFromDirect": "https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12",
+      "reddit": "https://apps.apple.com/app/id6824271927?ppid=reddit-googly-snow&pt=129614402&ct=reddit&mt=12",
+      "website": "https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12"
+    },
+    "directEditionStatus": "final-release-no-further-updates"
   }
 }

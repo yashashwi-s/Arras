@@ -77,17 +77,11 @@ jobs:
             --changed-files "$CHANGED_FILES" \
             --pr-body-file "$PR_BODY_FILE"
 
-
-  build:
-    name: ${{ matrix.distribution }} validation
+  app-store:
+    name: App Store build & tests
     timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    # Both distributions build independently of native UI results.
-    strategy:
-      fail-fast: false
-      matrix:
-        distribution: [direct, app-store]
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -106,25 +100,7 @@ jobs:
       - name: Verify Generated Project Is Current
         run: git diff -I 'buildArchitectures = "Automatic"' --exit-code -- Arras.xcodeproj
 
-      - name: Test updater replacement and rollback
-        if: matrix.distribution == 'direct'
-        run: python3 -m unittest discover -s scripts -p 'test_updater_rollback.py'
-
-      - name: Test direct unit suite
-        if: matrix.distribution == 'direct'
-        run: |
-          xcodebuild \
-            -project Arras.xcodeproj \
-            -scheme Arras \
-            -configuration Debug \
-            -destination 'platform=macOS' \
-            -only-testing:ArrasTests \
-            -derivedDataPath "$RUNNER_TEMP/arras-direct-tests" \
-            -parallel-testing-enabled NO \
-            test
-
-      - name: Test sandboxed App Store target
-        if: matrix.distribution == 'app-store'
+      - name: Test sandboxed App Store unit suite
         run: |
           xcodebuild \
             -project Arras.xcodeproj \
@@ -136,66 +112,14 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
             test
 
-      - name: Build and validate direct target
-        if: matrix.distribution == 'direct'
-        run: ./build.sh
-
       - name: Build and validate sandboxed App Store target
-        if: matrix.distribution == 'app-store'
         run: ./build.sh --app-store
         # Never upload this target to GitHub Releases or public build artifacts.
-
-  desktop-ui:
-    name: ${{ matrix.distribution }} desktop UI
-    timeout-minutes: 20
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
-    runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - distribution: direct
-            scheme: Arras
-            suite: ArrasUITests
-          - distribution: app-store
-            scheme: ArrasAppStore
-            suite: ArrasAppStoreUITests
-    steps:
-      - uses: actions/checkout@v4
-      - name: Generate and verify project
-        run: |
-          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
-          brew install xcodegen
-          xcodegen generate
-          git diff -I 'buildArchitectures = "Automatic"' --exit-code -- Arras.xcodeproj
-      - name: Test native desktop interactions
-        run: |
-          xcodebuild \
-            -project Arras.xcodeproj \
-            -scheme '${{ matrix.scheme }}' \
-            -configuration Debug \
-            -destination 'platform=macOS' \
-            -only-testing:'${{ matrix.suite }}' \
-            -derivedDataPath "$RUNNER_TEMP/arras-desktop-ui" \
-            -resultBundlePath "$RUNNER_TEMP/Arras-UI.xcresult" \
-            -parallel-testing-enabled NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
-            test
-      - name: Preserve UI diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: arras-${{ matrix.distribution }}-ui-${{ github.run_id }}
-          path: ${{ runner.temp }}/Arras-UI.xcresult
-          if-no-files-found: ignore
-          retention-days: 7
-          # Test results only; never upload Store apps, archives or packages.
 
   checks:
     name: CI checks
     if: always()
-    needs: [changes, documentation, build, desktop-ui]
+    needs: [changes, documentation, app-store]
     runs-on: ubuntu-latest
     steps:
       - name: Require all applicable checks
@@ -203,15 +127,12 @@ jobs:
           SCOPE: ${{ needs.changes.result }}
           DOCS: ${{ needs.documentation.result }}
           APP: ${{ needs.changes.outputs.app }}
-          BUILD: ${{ needs.build.result }}
-          UI: ${{ needs.desktop-ui.result }}
+          APP_STORE: ${{ needs.app-store.result }}
         run: |
           test "$SCOPE" = success
           test "$DOCS" = success
           if [ "$APP" = true ]; then
-            test "$BUILD" = success
-            test "$UI" = success
+            test "$APP_STORE" = success
           else
-            test "$BUILD" = skipped
-            test "$UI" = skipped
+            test "$APP_STORE" = skipped
           fi

@@ -1,5 +1,82 @@
 # Changelog
 
+## Unreleased
+
+Planned for later Mac App Store releases (not live in 2.6.0):
+
+- **Credits & Living Portrait (planned):** Optional server-processed 4-second
+  subtle motion loops (2 credits each; 10-credit and 25-credit packs) behind an
+  explicit pre-upload consent sheet naming the processing service and confirming
+  single-use deletion. Failed generations never deduct a credit.
+- **Shared Frames (planned):** Private link and QR code sharing with one-time
+  sender approval, per-photo reporting, and sender blocking (planned Free tier
+  and optional Shared subscription).
+
+## 2.6.0
+
+Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
+2.6.0 is the final direct-download release on GitHub Releases.
+
+### Mac App Store edition (now free)
+
+- Rename the Mac App Store listing to **Arras: Desktop Photo Widgets**
+  (`Collages, slideshows & frames`) and make the base app free. All existing
+  photo, GIF, Live Photo and video widgets, editable collages, slideshows,
+  linked folders and Photos albums, frames, layers, snapping, Reference Tools,
+  Saved Setups and `.arras` backups cost nothing.
+- Grant lifetime **Arras Pro** access automatically to everyone who bought Arras
+  on the Mac App Store before the free transition, plus 4 credits reserved for
+  when Credits ship in a later release.
+- Replace the menu bar icon with a crisp template vector version of the Arras
+  three-tile logo in both editions.
+- Add free **Googly Eyes** (classic style) using on-device Apple Vision human
+  face and pet detection, smooth pointer tracking, and drag/drop wobble.
+- Add optional **Arras Pro** (US$9.99 one-time purchase, 14-day free trial) with
+  a live-preview unlock sheet:
+  - **Desktop Decorations:** 8 seasonal and festival sets — Snow (settles on
+    frame tops, brushes off with the pointer, and melts), String lights (Warm,
+    Multicolour, Twinkle, Chase), Diwali diyas, Holi colour dust, Halloween
+    cobwebs, Spring petals, Autumn leaves, and Monsoon rain. Respects Reduce
+    Motion and presence hiding, with zero overlay work when Off.
+  - **Film Lab:** 6 film stocks (Classic Instant, Square Instant, Wide Instant,
+    Half-frame pair, Photo-booth strip, Expired film) and 3 develop speeds
+    (Instant, About 1 minute with drag-shake acceleration, and Tomorrow morning).
+  - **Hanging Frames:** 5 hardware styles (nail and string, washi tape, pushpin,
+    fridge magnet, bulldog clip) with release swing physics and a slightly
+    crooked option.
+  - **Frame Materials:** 6 procedural materials (walnut, brass, gallery white,
+    film-negative strip, postage stamp, torn paper).
+  - **Googly Eyes Pro styles:** Sleepy blink, cross-eyed, watch each other,
+    adjustable eye scale, and custom iris colour.
+- Add guided two-way migration from the direct-download edition with exact
+  widget/collage/slideshow counts, atomic per-item validation, and sandbox
+  reconnection for linked Finder folders and Photos albums.
+- Keep App Store privacy at **Data Not Collected** (`NSPrivacyTracking: false`,
+  `NSPrivacyCollectedDataTypes: []`); all Vision detection and StoreKit checks
+  stay local / with Apple.
+
+### Final direct-download edition
+
+- Update the menu bar icon to the Arras logo template icon.
+- Add a one-time farewell sheet announcing the free Mac App Store edition and
+  one-click migration (displaying the 20% off Arras Pro offer through December
+  25, 2026 only, and removing the offer line completely from December 26 onward).
+- Add a permanent **Move to App Store…** menu bar command that backs up the
+  existing library to `~/Documents/Arras Backup (Previous Version)/`, opens the
+  App Store edition or store page, hides direct windows once full import is
+  confirmed, and asks before moving the old app (and optionally old library) to
+  the Trash.
+- No new desktop features and no further updates; existing copies keep working
+  indefinitely and are never locked.
+
+### CI and maintenance
+
+- Streamline GitHub Actions CI to a fast documentation validation job and a
+  single macOS App Store build and unit test job (`ArrasAppStoreTests` and
+  `./build.sh --app-store`).
+- Remove obsolete GitHub-release-only workflows (`build-intel.yml`,
+  `release-audit.yml`) and release-packaging Python test scripts.
+
 ## 2.5.3
 
 - Open update announcement links only when they point to an HTTPS website.

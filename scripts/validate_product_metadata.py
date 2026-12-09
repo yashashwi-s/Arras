@@ -40,6 +40,12 @@ def require_boolean(value: Any, label: str) -> bool:
     return value
 
 
+def require_integer(value: Any, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        fail(f"{label} must be an integer")
+    return value
+
+
 def require_https_url(value: Any, label: str, *, allow_fragment: bool = False) -> str:
     url = require_string(value, label)
     parsed = urlparse(url)
@@ -123,7 +129,14 @@ def validate_local_doc_links(root: Path, documents: list[str]) -> None:
 
 
 def validate_documentation(root: Path) -> None:
-    documents = ["README.md", "SECURITY.md", "FEATURES.md", "ARCHITECTURE.md", "CHANGELOG.md"]
+    documents = [
+        "README.md",
+        "SECURITY.md",
+        "FEATURES.md",
+        "ARCHITECTURE.md",
+        "CHANGELOG.md",
+        "docs/APP_STORE_METADATA.md",
+    ]
     for document in documents:
         if not (root / document).is_file():
             fail(f"required documentation is missing: {document}")
@@ -139,7 +152,7 @@ def validate_documentation(root: Path) -> None:
 
     current_docs = {
         document: (root / document).read_text(encoding="utf-8")
-        for document in ("README.md", "SECURITY.md", "FEATURES.md")
+        for document in ("README.md", "SECURITY.md", "FEATURES.md", "docs/APP_STORE_METADATA.md")
     }
     deprecated_trust_phrases = re.compile(
         r"(?i)(?:"
@@ -175,6 +188,61 @@ def validate_documentation(root: Path) -> None:
         fail("FEATURES.md must not contain release-specific shipped-scope headings")
 
     validate_local_doc_links(root, documents)
+
+
+def validate_app_store(app_store: dict[str, Any], scalars: dict[tuple[str, ...], str]) -> None:
+    if app_store.get("status") != "live":
+        fail('appStore.status must be "live"')
+    if app_store.get("target") != "ArrasAppStore":
+        fail('appStore.target must be "ArrasAppStore"')
+    expected_store_bundle = project_value(
+        scalars,
+        ("targets", "ArrasAppStore", "settings", "base", "PRODUCT_BUNDLE_IDENTIFIER"),
+    )
+    if app_store.get("bundleIdentifier") != expected_store_bundle:
+        fail(f"appStore.bundleIdentifier must match project.yml ({expected_store_bundle})")
+    if app_store.get("listingName") != "Arras: Desktop Photo Widgets":
+        fail('appStore.listingName must be "Arras: Desktop Photo Widgets"')
+    if app_store.get("subtitle") != "Collages, slideshows & frames":
+        fail('appStore.subtitle must be "Collages, slideshows & frames"')
+    if require_boolean(app_store.get("sandboxed"), "appStore.sandboxed") is not True:
+        fail("appStore.sandboxed must be true")
+    if require_boolean(app_store.get("telemetry"), "appStore.telemetry") is not False:
+        fail("appStore.telemetry must be false")
+    if app_store.get("updates") != "Mac App Store":
+        fail('appStore.updates must be "Mac App Store"')
+    if app_store.get("appleId") != "6824271927":
+        fail('appStore.appleId must be "6824271927"')
+    if require_https_url(app_store.get("url"), "appStore.url") != "https://apps.apple.com/app/id6824271927":
+        fail("appStore.url must be the canonical Mac App Store listing URL")
+
+    price = require_mapping(app_store.get("price"), "appStore.price")
+    if price.get("currency") != "USD":
+        fail('appStore.price.currency must be "USD"')
+    if price.get("amount") != "0.00":
+        fail('appStore.price.amount must be "0.00" for the free App Store edition')
+    if require_boolean(price.get("free"), "appStore.price.free") is not True:
+        fail("appStore.price.free must be true")
+
+    in_app_purchases = require_mapping(app_store.get("inAppPurchases"), "appStore.inAppPurchases")
+    pro = require_mapping(in_app_purchases.get("pro"), "appStore.inAppPurchases.pro")
+    if pro.get("name") != "Arras Pro":
+        fail('appStore.inAppPurchases.pro.name must be "Arras Pro"')
+    if pro.get("priceUSD") != "9.99":
+        fail('appStore.inAppPurchases.pro.priceUSD must be "9.99"')
+    if require_integer(pro.get("trialDays"), "appStore.inAppPurchases.pro.trialDays") != 14:
+        fail("appStore.inAppPurchases.pro.trialDays must be 14")
+    if pro.get("type") != "one-time":
+        fail('appStore.inAppPurchases.pro.type must be "one-time"')
+
+    custom_pages = require_mapping(app_store.get("customProductPages"), "appStore.customProductPages")
+    for key in ("moveFromDirect", "reddit", "website"):
+        page_url = require_https_url(custom_pages.get(key), f"appStore.customProductPages.{key}")
+        if not page_url.startswith("https://apps.apple.com/app/id6824271927?ppid="):
+            fail(f"appStore.customProductPages.{key} must point to an App Store custom product page for id6824271927")
+
+    if app_store.get("directEditionStatus") != "final-release-no-further-updates":
+        fail('appStore.directEditionStatus must be "final-release-no-further-updates"')
 
 
 def validate(repository_root: Path = ROOT) -> None:
@@ -242,24 +310,14 @@ def validate(repository_root: Path = ROOT) -> None:
     source_build = require_mapping(root.get("sourceBuild"), "sourceBuild")
     if require_https_url(source_build.get("sourceUrl"), "sourceBuild.sourceUrl") != "https://github.com/yashashwi-s/Arras":
         fail("sourceBuild.sourceUrl must be the Arras source repository")
-    intel_supported = require_boolean(source_build.get("intelSupported"), "sourceBuild.intelSupported")
-    intel_workflow = repository_root / ".github" / "workflows" / "build-intel.yml"
-    if intel_supported:
-        if not intel_workflow.is_file():
-            fail("sourceBuild.intelSupported is true but the Intel build workflow is missing")
-        workflow_text = intel_workflow.read_text(encoding="utf-8")
-        if "ARCHS=x86_64" not in workflow_text:
-            fail("the Intel build workflow does not explicitly build x86_64")
+    require_boolean(source_build.get("intelSupported"), "sourceBuild.intelSupported")
 
-    release_workflow = repository_root / ".github" / "workflows" / "release.yml"
-    if not release_workflow.is_file():
-        fail("the release workflow is missing")
-    release_workflow_text = release_workflow.read_text(encoding="utf-8")
-    delegates_build = "run: ./build.sh" in release_workflow_text
     build_script = repository_root / "build.sh"
-    architecture_owner = build_script.read_text(encoding="utf-8") if delegates_build and build_script.is_file() else release_workflow_text
-    if not re.search(r"ARCHS=['\"]arm64 x86_64['\"]", architecture_owner) or "ONLY_ACTIVE_ARCH=NO" not in architecture_owner:
-        fail("the release build must explicitly build the public universal architecture set")
+    if not build_script.is_file():
+        fail("build.sh is missing")
+    build_script_text = build_script.read_text(encoding="utf-8")
+    if not re.search(r"ARCHS=['\"]arm64 x86_64['\"]", build_script_text) or "ONLY_ACTIVE_ARCH=NO" not in build_script_text:
+        fail("build.sh must explicitly build the universal arm64/x86_64 architecture set")
 
     license_data = require_mapping(root.get("license"), "license")
     if license_data.get("spdx") != "MIT":
@@ -294,6 +352,9 @@ def validate(repository_root: Path = ROOT) -> None:
         fail("project.yml deploymentTarget.macOS and MACOSX_DEPLOYMENT_TARGET disagree")
     if root.get("minimumMacOS") != deployment_target:
         fail(f"minimumMacOS must match project.yml ({deployment_target})")
+
+    app_store = require_mapping(root.get("appStore"), "appStore")
+    validate_app_store(app_store, scalars)
     validate_documentation(repository_root)
 
 

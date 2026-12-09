@@ -13,8 +13,8 @@ Source files below live in `Sources/App/`.
 
 | Area | Owners and responsibility |
 | --- | --- |
-| Application | `PhotoWidgetOSXApp.swift` is the entry point. `AppDelegate.swift` owns the status menu, application commands, import panels and one Settings window. |
-| Model and storage | `PhotoItem.swift` owns compatible decoding. `ImageManager.swift` owns `PhotoManager`, persistence, windows, visibility, rotation and display state. |
+| Application | `PhotoWidgetOSXApp.swift` is the entry point. `AppDelegate.swift` owns the status menu, application commands, import panels and one Settings window. `MenuBarIcon.swift` renders the shared Arras three-tile vector template menu bar icon. |
+| Model and storage | `PhotoItem.swift` owns compatible decoding. `FeatureModels.swift` owns backward-compatible Codable models for Googly Eyes, Frame Materials, Hanging Frames, Film Lab and Desktop Decorations. `ImageManager.swift` owns `PhotoManager`, persistence, windows, visibility, rotation and display state. |
 | Desktop rendering | `DesktopPhotoWindow.swift` owns photo panels, dragging, media layers and collage rendering. `FrameStyle.swift` and `PhotoAppearanceControls.swift` own frame types and manager mutations. |
 | Starter examples | `StarterExamples.swift` uses bundled example photos and a generated animation through the ordinary local model and window paths after a durable save. |
 | Import | `PhotoIngest.swift`, `PhotoImport.swift`, `PhotoImportPolicy.swift`, `ImportBatchResult.swift`, `AnimatedImage.swift`, `PDFImport.swift` and `ScreenshotCapture.swift` validate and normalize input. `MediaModel.swift` and `VideoMedia.swift` own rich-media representation. |
@@ -23,9 +23,24 @@ Source files below live in `Sources/App/`.
 | Linked sources | `LiveFolderSpace.swift` and `PhotosLibraryCollection.swift` reconcile bounded managed snapshots. `PhotosLibraryModels.swift` retains compatible metadata and snapshot policy independently of PhotoKit acquisition and observers. |
 | Placement and runtime | `WidgetSelection.swift`, `WidgetInteraction.swift`, `SnapEngine.swift`, `SnapGuideOverlay.swift` and `DisplayManager.swift` own selection, layout and display placement. `RuntimeActivity.swift`, `WindowCoverage.swift` and `PresenceManager.swift` own energy, occlusion and presence policy. |
 | Archives and removal | `LayoutArchive.swift`, `LayoutArchiveImportFlow.swift`, `ArchiveMedia.swift`, `ArchiveZip.swift` and `BackupFormat.swift` own manifests, integrity, staging and portable import/export. `RemovalConfirmation.swift` owns removal confirmation. |
+| Edition migration | `MigrationOfferPolicy.swift` owns the December 25, 2026 discount cutoff and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, creates Documents backups, coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
 | Settings and commands | `MainWindowView.swift`, `ContentView.swift`, `PhotoRowView.swift`, `PhotoToolsView.swift`, `FrameInspector.swift`, `PreferencesView.swift` and `PrivacyView.swift` compose views. `HotKeyManager.swift`, `ArrasIntents.swift` and `MenuBarCustomization.swift` expose external commands. |
-| Updates | `Updater.swift` owns checks, notifications, download validation, installation and rollback. `UpdateStatusView.swift` presents live status. |
-| Telemetry | `TelemetryRuntime.swift` copies only broad type counts after durable saves. `Telemetry.swift` owns actor-isolated identity, queue and transport. The API/storage live in the website repository; [the telemetry reference](SECURITY.md#telemetry-protocol-and-activation) owns their protocol. |
+| Updates (direct only) | `Updater.swift` owns checks, notifications, download validation, installation and rollback for the final direct-download edition. `UpdateStatusView.swift` presents live status. |
+| Telemetry (direct only) | `TelemetryRuntime.swift` copies only broad type counts after durable saves. `Telemetry.swift` owns actor-isolated identity, queue and transport. Excluded from `ArrasAppStore`; [the telemetry reference](SECURITY.md#telemetry-protocol-and-activation) owns the protocol. |
+
+### App Store edition subsystems (`Sources/AppStore/`)
+
+Compiled only in the primary `ArrasAppStore` target (`ARRAS_APP_STORE`):
+
+| Area | Owners and responsibility |
+| --- | --- |
+| Entitlements and StoreKit | `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` purchases, the 14-day local free trial, early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro + 4 credits) and live-preview unlock sheets. |
+| Googly Eyes | `GooglyEyesEngine.swift` owns on-device Apple Vision face and pet detection (`GooglyEyesFaceDetector`), `CALayer` eye overlays (`GooglyEyesOverlayController`) and an active-only cursor tracker. |
+| Pro frames and hanging | `FrameMaterialRenderer.swift` owns bounded-cache procedural rendering and silhouette masks for all 6 frame materials. `HangingFrameOverlay.swift` owns all 5 hanging hardware styles, top clearance, deterministic crooked tilt and damped `CAKeyframeAnimation` release swing. |
+| Film Lab | `FilmLabEngine.swift` owns Core Image stock grading, chemical development progression across all 6 stocks and 3 speeds, drag-shake boost detection and an active-only development scheduler. |
+| Desktop Decorations | `DesktopDecorationsController.swift` and `DesktopDecorationsView.swift` own per-screen click-through overlay panels for all 8 seasonal/festival decorations, live widget-frame collision/settling, cursor brush-off and Preferences controls. |
+| Sandbox migration and system bridges | `EditionMigrationSheet.swift` and `SandboxLibraryImport.swift` own security-scoped direct-library import, per-item validation and linked-source reconnection. `AppStoreUpdates.swift`, `AppStoreReviewPrompt.swift`, `ScreenRegionCapture.swift` and `PrivacyInfo.xcprivacy` own Apple updates, rating prompts, ScreenCaptureKit capture and the **Data Not Collected** privacy manifest. |
+| Planned later-release UI (not live in 2.6.0) | `CreditsConsentSheet.swift` and `SharedFramesView.swift` hold pre-upload consent and Shared Frames UI/models staged for later App Store releases; neither feature performs live uploads or network relay in 2.6.0. |
 
 ## Persistence and compatibility
 
@@ -300,7 +315,16 @@ conferencing/fullscreen detection remains a separate heuristic.
 ## Rendering and resource use
 
 - GIF/APNG uses render-server `CAKeyframeAnimation`; muted video uses
-  `AVPlayerLayer`. Do not introduce a perpetual app-side frame timer or display link.
+  `AVPlayerLayer`. Hanging Frames release swing uses a damped
+  `CAKeyframeAnimation` and disables swing under Reduce Motion. Do not introduce
+  a perpetual app-side frame timer or display link when no interactive effect is
+  active.
+- Googly Eyes pointer tracking runs only while at least one visible googly-eye
+  overlay is attached and Reduce Motion is off. Film Lab's development scheduler
+  ticks only while a visible print is actively developing (`0 < progress < 1`)
+  and stops once complete. Desktop Decorations tear down all per-screen overlay
+  panels and monitors immediately when set to Off, respect Reduce Motion with
+  calm static rendering, and hide alongside widgets during presence suppression.
 - Occlusion, sleep, thermal pressure, Low Power Mode and unplugged battery at
   20% or below feed one playback policy. Partial coverage uses one shared metadata
   sample every half second, only while eligible visible dynamic widgets exist.
@@ -380,30 +404,48 @@ retain their explicit-click route.
 
 `project.yml` owns configuration; XcodeGen regenerates `Arras.xcodeproj`.
 The deployment target is macOS 14 and current Settings appearance needs the macOS
-27 SDK. `Arras` remains unsandboxed for its in-place updater and surviving helper.
-`ArrasAppStore` shares the UI, models and rendering, but excludes `Updater`,
+27 SDK. **`ArrasAppStore` is the primary free distribution** (`com.yashashwi.arras.appstore`,
+with optional `Arras Pro` one-time IAP); `Arras` (`com.yashashwi.tableau`) ships
+version 2.6.0 as its final unsandboxed direct-download release with no further
+updates. `ArrasAppStore` shares `Sources/App` while excluding `Updater`,
 `DownloadTask`, `InstallLocation`, `StorageMigration`, `Telemetry` and
 `TelemetryRuntime` from its source membership. Its `ARRAS_APP_STORE` condition
-selects the Store lifecycle, Preferences and privacy disclosure. Store-only code
-and resources live in `Sources/AppStore`; Store-specific tests in `Tests/AppStore`.
-The Release ID is `com.yashashwi.arras.appstore`; Debug adds `.development` and
-uses a separate visible app name. Both schemes retain the `Arras` Swift module.
+selects the Store lifecycle, Pro entitlements, Googly Eyes/Pro rendering,
+Preferences and privacy disclosure. Store-only code and resources live in
+`Sources/AppStore`; Store-specific tests live in `Tests/AppStore`.
+Debug adds `.development` and uses a separate visible app name. Both schemes
+retain the `Arras` Swift module.
 
-The Store library is container-local. `SandboxLibraryImport` stages only referenced
-media and fonts from a user-selected library, validates decoded models and files,
-strips old folder grants, then commits into an empty destination with rollback.
-It never automatically reads the direct edition's library or copies its telemetry.
+The Store library is container-local. `SandboxLibraryImport` and
+`EditionMigrationSheet` stage referenced media and fonts from a user-selected
+direct library (`~/Library/Application Support/PhotoWidget`), validate every
+decoded item and file atomically, strip old folder grants, list linked folders
+and Photos albums for sandbox reconnection, and broadcast completion only after
+100% of items import. Partial failure leaves the destination untouched and never
+prompts removal of the direct edition. `ArrasAppStore` never reads the direct
+library automatically or copies telemetry state.
 Photo/PDF reads balance security-scoped access; persistent folder grants are read-only.
 Store region capture uses ScreenCaptureKit after transient selection overlays close.
 `AppStoreUpdates` opens Apple's Updates page; no executable download helper is linked.
+In 2.6.0, `PrivacyInfo.xcprivacy` declares `NSPrivacyTracking: false` and
+`NSPrivacyCollectedDataTypes: []` because Vision detection runs on-device and
+StoreKit talks directly to Apple.
+
+CI (`.github/workflows/ci.yml`) is streamlined for the App Store distribution: a
+fast `documentation` job runs product-metadata, release-notes and Python script
+tests, and one focused macOS `app-store` job generates `Arras.xcodeproj`, runs
+`ArrasAppStoreTests` and validates `./build.sh --app-store`. Obsolete
+GitHub-release-only workflows (`build-intel.yml`, `release-audit.yml`) and heavy
+direct/XCUITest CI legs are removed.
 
 Build provenance binds the selected target and distribution as well as source inputs.
 The bundle validator defaults to direct distribution, so the existing GitHub
 packager/notarizer rejects Store bundles. Store validation additionally checks both
 sandbox slices, API-reason privacy declarations, disabled telemetry and absence of
-Debug exceptions. Store builds/archives stay in `build/app-store`; only the direct
-scheme produces public GitHub ZIP/DMG artifacts. TestFlight must be tested before
-App Review, submission uses manual release, and the website badge waits for a live listing.
+Debug exceptions. Store builds/archives stay in `build/app-store`; never upload
+Store apps or archives to GitHub Releases. TestFlight is tested before App Review,
+submission uses manual release, and `tryarras.tech`'s main button links to the
+free Mac App Store website custom product page.
 
 Every app build snapshots application/build inputs before compilation and verifies
 that snapshot before stamping the signed bundle. `build.sh` anchors itself to its
@@ -464,12 +506,13 @@ files already downloaded or referenced by a checksum.
 
 | Document | Maintained responsibility |
 | --- | --- |
-| README.md | Concise overview, official download and starting points |
-| FEATURES.md | Task-based guide for the checkout's version, with unfinished work clearly labeled |
+| README.md | Concise overview, Mac App Store download, open-source/final-direct status and starting points |
+| FEATURES.md | Task-based guide for the checkout's version, with planned work clearly labeled |
+| docs/APP_STORE_METADATA.md | Mac App Store copy, pricing, custom product pages and App Privacy details |
 | ARCHITECTURE.md | Ownership and engineering contracts |
-| SECURITY.md | Distribution trust, local data, networking and disclosure policy |
+| SECURITY.md | Distribution trust, sandboxing, local data, networking and disclosure policy |
 | CONTRIBUTING.md / CLAUDE.md | Contributor/agent guidance and verification |
-| CHANGELOG.md / release-notes/ | Unreleased changes and truthful published history |
+| CHANGELOG.md / release-notes/ | Unreleased plans and truthful published history |
 | product-metadata.json | Stable machine-readable product facts |
 
 GitHub Releases/appcast own release-specific artifacts and digests. The website

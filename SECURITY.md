@@ -8,23 +8,31 @@ vulnerability. The user-facing companion is the official
 
 ## Obtain and verify Arras
 
-Download Arras only from the
-[official GitHub release](https://github.com/yashashwi-s/Arras/releases/latest).
-The release ZIP and DMG are the public artifacts; no Homebrew distribution is
-currently maintained.
+New builds of Arras come from the **Mac App Store** as
+[Arras: Desktop Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
+(free on macOS 14 Sonoma or later, with optional Arras Pro in-app purchase).
+Apple signs, notarizes, sandboxes, and delivers updates for the Mac App Store
+edition (`com.yashashwi.arras.appstore`, Apple ID `6824271927`).
 
-The official direct-download app:
+Older direct-download builds and the final **2.6.0** direct release remain
+archived on [GitHub Releases](https://github.com/yashashwi-s/Arras/releases)
+marked as replaced by the Mac App Store edition. No Homebrew distribution is
+maintained.
+
+The final direct-download app (2.6.0):
 
 - requires macOS 14 or later;
 - uses bundle identifier `com.yashashwi.tableau` for upgrade compatibility;
 - contains a universal executable for Apple Silicon (`arm64`) and Intel (`x86_64`);
-- is signed with a Developer ID Application certificate, team `K28DKAV937`; and
-- is notarized by Apple, with validated app and DMG tickets.
+- is signed with a Developer ID Application certificate, team `K28DKAV937`;
+- is notarized by Apple, with validated app and DMG tickets; and
+- receives no further updates, while continuing to work indefinitely without
+  locks and offering a one-click `Move to App Store…` migration path.
 
 Open the official DMG and drag Arras to **Applications**, then open it. macOS may
-ask to confirm opening an app downloaded from the internet. Versions through
-2.4.9 were ad-hoc signed and unnotarized; their verification warning and
-**Open Anyway** workaround do not describe the 2.5.0 distribution.
+ask to confirm opening an app downloaded from the internet. Historical versions
+through 2.4.9 were ad-hoc signed and unnotarized; their verification warning and
+**Open Anyway** workaround do not describe the 2.5.0–2.6.0 direct distributions.
 
 The release asset digest and the SHA-256 in [appcast.json](appcast.json) let you
 confirm your download matches the published file. Both values come from the
@@ -60,12 +68,15 @@ automated workflow and the verified local publication path.
 ## Local data and permissions
 
 Arras has no account, advertising SDK, or external crash-reporting service.
-The 2.5.0 release enables the limited statistics described below, including weekly
-configuration reports to the first-party endpoint. DEBUG builds default to local
-payload inspection. Photos and layout data are stored locally under
-`~/Library/Application Support/PhotoWidget/`. Imported media is copied there
-and may be downsampled or re-encoded; exported `.arras` files contain those
-stored copies.
+The primary **Mac App Store edition** collects no data (**Data Not Collected**)
+and excludes the direct edition's telemetry engine from compilation. The final
+direct-download edition (2.6.0) retains the limited statistics described below,
+including weekly configuration reports to the first-party endpoint; DEBUG builds
+default to local payload inspection. Photos and layout data stay local on your
+Mac (inside the App Store app container, or under
+`~/Library/Application Support/PhotoWidget/` in the direct edition). Imported
+media is copied there and may be downsampled or re-encoded; exported `.arras`
+files contain those stored copies.
 
 The app requests or uses system capabilities only for the feature that needs
 them:
@@ -90,38 +101,73 @@ AirPlay and HDMI mirroring are not covered. Optional conferencing hiding watches
 for selected running applications, not for actual capture, and cannot detect
 browser calls.
 
-The free direct-download `Arras` target is deliberately not App Sandbox-enabled:
-its in-place updater replaces its own bundle and starts a surviving helper.
-It uses the hardened runtime. The telemetry and updater details below describe
-that distribution.
+The final direct-download `Arras` target (2.6.0) is deliberately not App
+Sandbox-enabled so earlier direct copies can update to 2.6.0 in place. It uses
+the hardened runtime. The telemetry and updater details below describe only that
+direct distribution.
 
-### App Store target (not yet released)
+### Mac App Store edition (primary distribution, live in 2.6.0)
 
-`ArrasAppStore` is sandboxed and uses the separate identifier
-`com.yashashwi.arras.appstore`. It stores photos/layouts in its own container and
-requires explicit user selection to import a direct-download library. Existing
-content is not overwritten; old folder grants and telemetry state are not copied.
-Selected file reads and persistent folder bookmarks use security-scoped access.
-Photos access still requires macOS authorization. Region capture uses
-ScreenCaptureKit and captures the selected region after its selection UI closes.
+`ArrasAppStore` is the primary free distribution (`Arras: Desktop Photo Widgets`,
+bundle identifier `com.yashashwi.arras.appstore`). It runs inside the macOS App
+Sandbox, stores photos and layouts in its own container, and uses Apple-managed
+updates.
 
-The Store target excludes telemetry, the direct updater, self-installer and
-legacy automatic migration from compilation. Its privacy manifest declares no
-tracking or collected data and identifies its UserDefaults/file-timestamp API
-reasons. The public GitHub star-count request remains available, without a
-library or installation identifier. Updates open the Mac App Store. Release
-entitlements reject temporary filesystem and Debug/runtime exceptions; the
-narrow UI-test fixture exception belongs only to Debug.
-
-The distribution-signed 2.5.0 beta was installed through TestFlight and submitted
-to App Review on 19 October 2026 with manual release selected. Apple has not yet
-approved or publicly released it. Its published App Privacy response is **Data
-Not Collected**; Apple separately manages TestFlight feedback and diagnostics.
+- **On-device processing in 2.6.0:** Photo rendering, Apple Vision face and pet
+  detection for Googly Eyes, Core Image Film Lab processing, procedural Frame
+  Materials, Hanging Frames, and Desktop Decorations all run locally on-device.
+  No photos or widget metadata are uploaded in 2.6.0.
+- **Privacy manifest and App Privacy label:** `Sources/AppStore/PrivacyInfo.xcprivacy`
+  declares `NSPrivacyTracking: false`, `NSPrivacyCollectedDataTypes: []`, and
+  required API reasons for UserDefaults (`CA92.1`) and file timestamps
+  (`C617.1`, `3B52.1`). Its App Store Connect privacy label is **Data Not
+  Collected**. Telemetry, the direct updater, self-installer, and automatic
+  legacy storage migration are excluded from compilation.
+- **In-app purchases:** Optional **Arras Pro** (`com.yashashwi.arras.pro.lifetime`)
+  and prior-buyer verification (`AppTransaction.shared`) use StoreKit 2 directly
+  with Apple.
+- **Migration from the direct edition:** Importing from the direct edition
+  requires explicit user authorization of `~/Library/Application Support/PhotoWidget`
+  via a security-scoped open panel. Before switching, the direct edition saves a
+  local backup to `~/Documents/Arras Backup (Previous Version)/`. Migration
+  validates every item before committing, never copies telemetry state or old
+  sandbox-incompatible folder grants, prompts the user to reconnect linked
+  Finder folders and Photos albums, and signals the direct edition via local
+  macOS distributed notifications only after 100% of items move. Removing the
+  old direct app (and optionally its old library folder) always requires
+  explicit confirmation.
+- **Permissions and capture:** Selected file reads and persistent folder
+  bookmarks use security-scoped access. Photos access requires macOS
+  authorization. Interactive region capture uses ScreenCaptureKit after its
+  selection overlay closes. Release entitlements reject temporary filesystem and
+  Debug/runtime exceptions.
+- **Planned later-release features (not live in 2.6.0):** Credits / Living
+  Portrait (opt-in single-photo server processing behind an explicit pre-upload
+  consent sheet naming the processor and confirming single-use deletion) and
+  Shared Frames (opt-in server-relayed shared frames with sender approval,
+  reporting, and blocking) are **not live in 2.6.0**. Before either ships in a
+  later release, App Store Connect privacy responses, `PrivacyInfo.xcprivacy`,
+  and this document will be updated to disclose the exact data flow.
 
 ## Network behavior
 
-Normal widget display, editing, backups, and local imports require no Arras
+Normal widget display, editing, Googly Eyes, Film Lab, Hanging Frames, Frame
+Materials, Desktop Decorations, backups, and local imports require no Arras
 server.
+
+In the **Mac App Store edition (2.6.0)**:
+
+- Updates and StoreKit 2 purchases (`Arras Pro`, restore purchases, and
+  prior-buyer verification) communicate directly with Apple.
+- Photos library picks and linked Photos albums may fetch iCloud assets through
+  Apple's Photos framework.
+- Opening Preferences can read the public repository star count from
+  `https://api.github.com/repos/yashashwi-s/Arras` (cached in memory for an hour,
+  no cookies, credentials, disk cache, or installation UUID; redirects refused,
+  64 KiB cap, 3 s / 5 s timeouts).
+- No Arras telemetry or direct updater requests exist in the Store binary.
+
+In the **final direct-download edition (2.6.0)** only:
 
 Update checks fetch:
 
@@ -133,16 +179,6 @@ immediately before each download Arras adds a fresh random `request` UUID. It
 is request-scoped measurement data, not a persisted installation or device
 identifier. Arras sends no photo, filename, layout, account, or hardware
 identifier with an update request.
-
-Opening Preferences can read the public repository star count from
-`https://api.github.com/repos/yashashwi-s/Arras`. It is cached in memory for an
-hour, including failures, with refresh on Preferences appearance/Settings focus.
-There is no separate launch request or polling timer. This read
-sends no photo-library data or installation UUID and uses no cookies,
-credentials or disk cache. Redirects are refused, responses are limited to
-64 KiB and the request/resource timeouts are three/five seconds. Like other
-network connections, GitHub receives normal connection information. The GitHub
-link works when the count is unavailable.
 
 The updater validates HTTPS, a SemVer version, minimum macOS version, SHA-256,
 the extracted app's Developer ID signature and bundle identifier, its embedded
@@ -161,10 +197,11 @@ Insights. Those website measurements are not embedded in the Arras app.
 
 ## Supported versions
 
-Security fixes are made for the latest published release. Before reporting an
-issue in an older build, reproduce it on the current
-[GitHub release](https://github.com/yashashwi-s/Arras/releases/latest) when it is
-safe to do so.
+Security fixes are published through the **Mac App Store edition**
+(`Arras: Desktop Photo Widgets`). Version 2.6.0 is the final direct-download
+release and will receive no further updates. Before reporting an issue in an
+older build, reproduce it on the latest Mac App Store release when it is safe
+to do so.
 
 ## Report a vulnerability
 
