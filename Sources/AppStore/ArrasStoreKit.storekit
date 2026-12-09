@@ -1,0 +1,221 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : "https://tryarras.tech/security"
+      }
+    ]
+  },
+  "identifier" : "F1A9B320-6D4E-48C2-9E15-2600A77A5001",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : true,
+      "internalID" : "6824271901",
+      "localizations" : [
+        {
+          "description" : "Unlock Desktop Decorations, Film Lab, Hanging Frames, Frame Materials, and Googly Eyes styles.",
+          "displayName" : "Arras Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.pro.lifetime",
+      "referenceName" : "Arras Pro Lifetime",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : false,
+      "internalID" : "6824271902",
+      "localizations" : [
+        {
+          "description" : "10 credits for Living Portrait animations. Failed generations never use a credit.",
+          "displayName" : "10 Credits",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.credits.10",
+      "referenceName" : "Arras Credits 10",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : false,
+      "internalID" : "6824271903",
+      "localizations" : [
+        {
+          "description" : "25 credits for Living Portrait animations. Failed generations never use a credit.",
+          "displayName" : "25 Credits",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.credits.25",
+      "referenceName" : "Arras Credits 25",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6824271927",
+    "_developerTeamID" : "K28DKAV937",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 755481600.0,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "6824271950",
+      "localizations" : [
+        {
+          "description" : "Share private desktop photo frames with family and friends.",
+          "displayName" : "Shared Frames",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "Shared Frames",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "1.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6824271951",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Up to 10 shared frames, 20 senders each, 100-photo history, 10-second clips, quiet hours, and heart reactions.",
+              "displayName" : "Shared Frames Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.yashashwi.arras.shared.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Shared Frames Monthly",
+          "subscriptionGroupID" : "6824271950",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "14.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6824271952",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Annual plan for up to 10 shared frames, 20 senders each, 100-photo history, 10-second clips, quiet hours, and heart reactions.",
+              "displayName" : "Shared Frames Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.yashashwi.arras.shared.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Shared Frames Yearly",
+          "subscriptionGroupID" : "6824271950",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "14.99",
+          "familyShareable" : true,
+          "groupNumber" : 1,
+          "internalID" : "6824271953",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Family Sharing plan covering everyone in your Apple Family group with 10 shared frames, 20 senders each, 100-photo history, 10-second clips, quiet hours, and heart reactions.",
+              "displayName" : "Shared Frames Family Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.yashashwi.arras.shared.family.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Shared Frames Family Yearly",
+          "subscriptionGroupID" : "6824271950",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
