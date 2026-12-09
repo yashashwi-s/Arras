@@ -64,10 +64,12 @@ with 4 credits reserved for a later release.
   - New festival decorations ship free to Pro owners. Turning Decorations Off
     removes all overlay panels and timers; Reduce Motion renders calm static
     overlays, and presence hiding suppresses them alongside widgets.
-- **Film Lab (6 stocks, 3 develop speeds):** Classic Instant, Square Instant,
-  Wide Instant, Half-frame pair, Photo-booth strip, and Expired film. Choose
-  **Instant**, **About 1 minute** (drag-shaking the developing frame speeds up
-  development), or **Tomorrow** (develops at 7:00 AM the next morning).
+- **Film Lab (6 stocks, 3 develop speeds, handwritten chin captions):** Classic
+  Instant, Square Instant, Wide Instant, Half-frame pair, Photo-booth strip, and
+  Expired film. Choose **Instant**, **About 1 minute** (drag-shaking the
+  developing frame speeds up development), or **Tomorrow** (develops at 7:00 AM
+  the next morning), and optionally print a short handwritten-style caption on
+  the lower film border.
 - **Hanging Frames (5 hardware styles):** Nail and string, Washi tape, Pushpin,
   Fridge magnet, and Bulldog clip. Hanging frames swing gently when dragged and
   released (disabled under Reduce Motion) and offer a **Slightly crooked**
@@ -76,6 +78,22 @@ with 4 credits reserved for a later release.
   Film-negative strip, Postage stamp, and Torn paper.
 - **Googly Eyes Pro styles:** Sleepy blink, Cross-eyed, Watch each other,
   adjustable eye scale (0.6×–1.8×), and custom iris colour.
+- **Cutout Stickers & 3D Depth Parallax (on-device Apple Vision):** Lift pets,
+  people, or objects out of a photo into floating desktop stickers with an
+  optional die-cut outline and silhouette drop shadow, or separate foreground
+  and background into subtle pointer-driven 3D depth parallax (disabled under
+  Reduce Motion).
+- **Back-of-Photo Notes:** Right-click any frame (or use Appearance) to flip it
+  over with a smooth 3D card turn (crossfade under Reduce Motion) and read or
+  write a date, place, and memory note across four paper styles (Archival paper,
+  Postcard, Lined note, Dark slate).
+- **Smart Setup Switching:** Automatically switch Saved Setups for macOS Light
+  and Dark appearance, daytime and evening schedules, or macOS Focus Filters
+  configured in System Settings → Focus → Focus Filters → Arras.
+- **Starter credits & Universal Purchase:** Arras Pro includes 4 starter credits
+  for upcoming AI tools (once per purchase; early paid App Store buyers already
+  receive 4 credits) and covers both Mac and the upcoming iOS companion via
+  Universal Purchase.
 
 ## Moving from the direct edition
 
@@ -116,18 +134,25 @@ When you move to the Mac App Store edition:
 The following features are **not live in 2.6.0** and are planned for later Mac
 App Store releases:
 
-- **Credits & Living Portrait (planned, not yet shipped):** Optional
-  server-processed 4-second subtle motion loop from a still photo (2 credits;
-  consumable packs of 10 credits for $4.99 or 25 credits for $9.99). Failed
-  generations will never deduct a credit, and the original photo stays on the
-  Mac. Before any upload occurs, a consent sheet will name the processing
-  company and confirm that the uploaded copy is used once and deleted
-  immediately after generation. Prior paid Mac App Store buyers receive 4
-  credits automatically for when this ships.
+- **Credits & AI Rescue / Motion Tools (planned, not yet shipped):** Optional
+  server-processed tools on consumable packs (10 credits for $4.99 or 25 credits
+  for $9.99): **Living Portrait** (2 credits, 4-second subtle motion loop),
+  **Restore & Colorize** (2 credits, repairs scratches, blur, and fading on old
+  family photos), **Smart Edge Uncrop** (1 credit, extends tight edges to fit
+  frames without cropping), and **Clean Distraction** (1 credit, removes a stray
+  sign, cable, or background object). Failed generations never deduct a credit,
+  and original photos stay on the Mac. Before any upload occurs, a consent sheet
+  names the processing company and confirms single-use deletion. Prior paid App
+  Store buyers and Arras Pro owners receive 4 starter credits automatically for
+  when Credits ship.
 - **Shared Frames (planned, not yet shipped):** Desktop photo frames shared by
-  private link or QR code with one-time sender approval, per-photo reporting,
-  and per-sender blocking. Planned Free tier: 1 shared frame, 2 senders, newest
-  photo only. Planned Shared subscription: $1.99/month or $14.99/year (with
+  private link, QR code, or a dedicated per-frame email address, with one-time
+  sender approval, per-photo reporting, and per-sender blocking. Planned Free
+  tier: 1 shared frame, 2 senders, newest photo only. Planned Shared
+  subscription: $1.99/month or $14.99/year (with family plan and giftable 1-year
+  passes) adding up to 10 frames, 20 senders each, 100-photo history, 10-second
+  clips, quick doodles and 1-line notes, automatic month-end 4-photo film strip
+  recaps, quiet hours, and heart reactions.
   family plan), up to 10 frames, 20 senders each, 100-photo history, 10-second
   clips, quiet hours, and heart reactions.
 

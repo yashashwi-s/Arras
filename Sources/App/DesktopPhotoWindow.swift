@@ -1192,6 +1192,15 @@ class DraggablePhotoView: NSView {
     private var filmPrintLayer: CALayer?
     private var filmExtraImages: [NSImage] = []
     private let filmShakeDetector = FilmShakeDetector()
+    private var subjectEffectSettings: SubjectEffectSettings?
+    private var subjectCutoutResult: SubjectCutoutResult?
+    private var subjectCutoutTask: Task<Void, Never>?
+    private var stickerCutoutLayer: CALayer?
+    private var parallaxContainerLayer: CALayer?
+    private var parallaxController: SubjectParallaxOverlayController?
+    private var backNoteSettings: PhotoBackNote?
+    private var isShowingBackNote = false
+    private var backNoteLayer: CALayer?
     private var lastDragScreenPoint: NSPoint = .zero
     private var lastDragTimestamp: TimeInterval = 0
     private var lastDragVelocity: CGVector = .zero
@@ -1272,6 +1281,8 @@ class DraggablePhotoView: NSView {
         frameMaterialStyle = settings?.resolvedFrameMaterial ?? .none
         hangingFrameSettings = settings?.hangingFrame
         filmLabSettings = settings?.filmLab
+        subjectEffectSettings = settings?.subjectEffect
+        backNoteSettings = settings?.backNote
         #endif
 
         layer?.addSublayer(contentLayer)
@@ -1286,6 +1297,7 @@ class DraggablePhotoView: NSView {
         if !isPreviewMode {
             registerForDraggedTypes([.fileURL])
             scheduleGooglyEyesDetectionIfNeeded()
+            scheduleSubjectCutoutIfNeeded()
         }
         #endif
 
@@ -1379,12 +1391,26 @@ class DraggablePhotoView: NSView {
         allowProPreview || ArrasProStore.shared.hasProAccess
     }
 
+    private var effectiveSubjectEffect: SubjectEffectSettings? {
+        guard hasProAccess, let effect = subjectEffectSettings, effect.isActive else { return nil }
+        return effect
+    }
+
+    private var isCutoutStickerActive: Bool {
+        effectiveSubjectEffect?.mode == .cutoutSticker && !isShowingBackNote
+    }
+
+    private var isDepthParallaxActive: Bool {
+        effectiveSubjectEffect?.mode == .depthParallax && !isShowingBackNote
+    }
+
     private var effectiveFilmLab: FilmLabSettings? {
-        hasProAccess ? filmLabSettings : nil
+        guard hasProAccess, effectiveSubjectEffect?.mode != .cutoutSticker else { return nil }
+        return filmLabSettings
     }
 
     private var effectiveFrameMaterial: FrameMaterialStyle {
-        guard effectiveFilmLab == nil, hasProAccess else { return .none }
+        guard effectiveFilmLab == nil, hasProAccess, effectiveSubjectEffect?.mode != .cutoutSticker else { return .none }
         return frameMaterialStyle
     }
 
@@ -1489,12 +1515,14 @@ class DraggablePhotoView: NSView {
         applyMatLayer(outer: local, cornerRadius: outerRadius)
         applyImageLayer(inner: inner, cornerRadius: innerRadius)
         #if ARRAS_APP_STORE
+        applySubjectEffectLayers(inner: inner, cornerRadius: innerRadius)
         applyFilmPrintLayer(outer: local)
         applyMaterialFrameLayer(outer: local, inner: inner)
         #endif
         applyVignetteLayer(inner: inner, cornerRadius: innerRadius)
         applyBorderLayers(outer: local, cornerRadius: outerRadius)
         #if ARRAS_APP_STORE
+        applyBackNoteLayer(outer: local, cornerRadius: outerRadius)
         applyGooglyEyesLayer(inner: inner)
         applyHangingOverlayLayer(outer: local, inner: inner)
         #endif
@@ -1507,7 +1535,11 @@ class DraggablePhotoView: NSView {
         let img = photoLayer.layer
         img.frame = inner
         #if ARRAS_APP_STORE
-        img.isHidden = effectiveFilmLab != nil
+        let hideBasePhoto = effectiveFilmLab != nil
+            || isShowingBackNote
+            || (isCutoutStickerActive && subjectCutoutResult?.hasDetectedSubject == true)
+            || (isDepthParallaxActive && subjectCutoutResult?.hasDetectedSubject == true)
+        img.isHidden = hideBasePhoto
         if effectiveFrameMaterial != .none || effectiveFilmLab != nil {
             img.mask = nil
             img.cornerRadius = 0
@@ -1553,6 +1585,13 @@ class DraggablePhotoView: NSView {
             contactShadowLayer = nil
             return
         }
+        #if ARRAS_APP_STORE
+        if isCutoutStickerActive && subjectCutoutResult?.hasDetectedSubject == true {
+            ambientShadowLayer = nil
+            contactShadowLayer = nil
+            return
+        }
+        #endif
 
         #if ARRAS_APP_STORE
         let path = outerSilhouettePath(in: outer, cornerRadius: cornerRadius)
@@ -1590,7 +1629,7 @@ class DraggablePhotoView: NSView {
     private func applyMatLayer(outer: NSRect, cornerRadius: CGFloat) {
         matLayer?.removeFromSuperlayer()
         #if ARRAS_APP_STORE
-        if effectiveFilmLab != nil || effectiveFrameMaterial != .none {
+        if effectiveFilmLab != nil || effectiveFrameMaterial != .none || isCutoutStickerActive || isShowingBackNote {
             matLayer = nil
             return
         }
@@ -1613,7 +1652,7 @@ class DraggablePhotoView: NSView {
     private func applyVignetteLayer(inner: NSRect, cornerRadius: CGFloat) {
         vignetteLayer?.removeFromSuperlayer()
         #if ARRAS_APP_STORE
-        if effectiveFilmLab != nil {
+        if effectiveFilmLab != nil || isCutoutStickerActive || isShowingBackNote {
             vignetteLayer = nil
             return
         }
@@ -1647,7 +1686,7 @@ class DraggablePhotoView: NSView {
         borderLayer?.removeFromSuperlayer()
         borderGradientLayer?.removeFromSuperlayer()
         #if ARRAS_APP_STORE
-        if effectiveFilmLab != nil || effectiveFrameMaterial != .none {
+        if effectiveFilmLab != nil || effectiveFrameMaterial != .none || isCutoutStickerActive || isShowingBackNote {
             borderLayer = nil
             borderGradientLayer = nil
             return
@@ -1845,6 +1884,42 @@ class DraggablePhotoView: NSView {
         relayout()
     }
 
+    func setSubjectEffect(_ settings: SubjectEffectSettings?) {
+        let changed = subjectEffectSettings != settings
+        subjectEffectSettings = settings
+        if effectiveSubjectEffect == nil {
+            subjectCutoutTask?.cancel()
+            subjectCutoutTask = nil
+            subjectCutoutResult = nil
+            stickerCutoutLayer?.removeFromSuperlayer()
+            stickerCutoutLayer = nil
+            parallaxController?.detach()
+            parallaxController = nil
+            parallaxContainerLayer?.removeFromSuperlayer()
+            parallaxContainerLayer = nil
+        } else if changed || subjectCutoutResult == nil {
+            scheduleSubjectCutoutIfNeeded()
+        }
+        relayout()
+    }
+
+    func setBackNote(_ note: PhotoBackNote?) {
+        backNoteSettings = note
+        if !hasProAccess {
+            isShowingBackNote = false
+        }
+        relayout()
+    }
+
+    func toggleBackNoteFlip() {
+        guard hasProAccess else { return }
+        PhotoFlipAnimator.performFlip(containerLayer: contentLayer) { [weak self] in
+            guard let self else { return }
+            self.isShowingBackNote.toggle()
+            self.relayout()
+        }
+    }
+
     func setPreviewEyePairs(_ pairs: [DetectedEyePair]) {
         detectedEyePairs = pairs
         relayout()
@@ -1853,18 +1928,22 @@ class DraggablePhotoView: NSView {
     func updateMediaIdentity(filename: String) {
         mediaFilename = filename
         detectedEyePairs = []
+        subjectCutoutResult = nil
         scheduleGooglyEyesDetectionIfNeeded()
+        scheduleSubjectCutoutIfNeeded()
         relayout()
     }
 
     func handleSwappedImageContent() {
         detectedEyePairs = []
+        subjectCutoutResult = nil
         scheduleGooglyEyesDetectionIfNeeded()
+        scheduleSubjectCutoutIfNeeded()
         relayout()
     }
 
     func refreshFilmDevelopmentFrame() {
-        guard effectiveFilmLab != nil else { return }
+        guard effectiveFilmLab != nil, !isShowingBackNote else { return }
         let outer = visualRect
         guard outer.width > 0, outer.height > 0 else { return }
         CATransaction.begin()
@@ -1886,6 +1965,136 @@ class DraggablePhotoView: NSView {
         materialFrameLayer = nil
         filmPrintLayer?.removeFromSuperlayer()
         filmPrintLayer = nil
+        subjectCutoutTask?.cancel()
+        subjectCutoutTask = nil
+        stickerCutoutLayer?.removeFromSuperlayer()
+        stickerCutoutLayer = nil
+        parallaxController?.detach()
+        parallaxController = nil
+        parallaxContainerLayer?.removeFromSuperlayer()
+        parallaxContainerLayer = nil
+        backNoteLayer?.removeFromSuperlayer()
+        backNoteLayer = nil
+    }
+
+    private func scheduleSubjectCutoutIfNeeded() {
+        guard !isPreviewMode,
+              let effect = effectiveSubjectEffect,
+              let image = photoLayer.image else { return }
+        subjectCutoutTask?.cancel()
+        let filenameKey = mediaFilename.isEmpty ? widgetID.uuidString : mediaFilename
+        subjectCutoutTask = Task { @MainActor [weak self] in
+            let result = await SubjectCutoutEngine.shared.extractLayers(
+                from: image,
+                filename: filenameKey,
+                settings: effect
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.subjectCutoutResult = result
+            self.relayout()
+        }
+    }
+
+    private func applySubjectEffectLayers(inner: NSRect, cornerRadius: CGFloat) {
+        stickerCutoutLayer?.removeFromSuperlayer()
+        stickerCutoutLayer = nil
+
+        guard !isShowingBackNote,
+              let effect = effectiveSubjectEffect,
+              let result = subjectCutoutResult,
+              result.hasDetectedSubject,
+              inner.width > 4, inner.height > 4 else {
+            parallaxController?.detach()
+            parallaxController = nil
+            parallaxContainerLayer?.removeFromSuperlayer()
+            parallaxContainerLayer = nil
+            return
+        }
+
+        switch effect.mode {
+        case .none:
+            parallaxController?.detach()
+            parallaxController = nil
+            parallaxContainerLayer?.removeFromSuperlayer()
+            parallaxContainerLayer = nil
+
+        case .cutoutSticker:
+            parallaxController?.detach()
+            parallaxController = nil
+            parallaxContainerLayer?.removeFromSuperlayer()
+            parallaxContainerLayer = nil
+
+            let stickerLayer = CALayer()
+            stickerLayer.frame = inner
+            stickerLayer.contentsGravity = .resizeAspect
+            stickerLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            stickerLayer.contents = result.stickerImage
+            contentLayer.insertSublayer(stickerLayer, above: photoLayer.layer)
+            stickerCutoutLayer = stickerLayer
+
+        case .depthParallax:
+            let container = parallaxContainerLayer ?? CALayer()
+            if container.superlayer !== contentLayer {
+                container.removeFromSuperlayer()
+                contentLayer.insertSublayer(container, above: photoLayer.layer)
+            }
+            container.frame = inner
+            container.masksToBounds = true
+            let localBounds = CGRect(origin: .zero, size: inner.size)
+            if effectiveFrameMaterial != .none || effectiveFilmLab != nil {
+                container.mask = nil
+                container.cornerRadius = 0
+            } else {
+                switch shapeMask {
+                case .roundedRect:
+                    container.mask = nil
+                    container.cornerRadius = cornerRadius
+                    container.cornerCurve = .continuous
+                case .circle, .squircle, .arch:
+                    container.cornerRadius = 0
+                    let maskLayer = CAShapeLayer()
+                    maskLayer.frame = localBounds
+                    maskLayer.path = shapeMask.path(in: localBounds, cornerRadius: cornerRadius)
+                    maskLayer.fillColor = NSColor.black.cgColor
+                    container.mask = maskLayer
+                }
+            }
+            parallaxContainerLayer = container
+
+            let controller = parallaxController ?? SubjectParallaxOverlayController()
+            parallaxController = controller
+            controller.attach(
+                to: container,
+                backgroundImage: result.backgroundImage,
+                foregroundImage: result.cutoutImage,
+                frame: localBounds,
+                strength: effect.parallaxStrength
+            )
+        }
+    }
+
+    private func applyBackNoteLayer(outer: NSRect, cornerRadius: CGFloat) {
+        backNoteLayer?.removeFromSuperlayer()
+        guard isShowingBackNote, hasProAccess, outer.width > 8, outer.height > 8 else {
+            backNoteLayer = nil
+            return
+        }
+        guard let cardImage = PhotoBackNoteRenderer.renderBackCard(
+            note: backNoteSettings,
+            outerSize: outer.size,
+            cornerRadius: cornerRadius,
+            seed: widgetID
+        ) else {
+            backNoteLayer = nil
+            return
+        }
+        let cardLayer = CALayer()
+        cardLayer.frame = outer
+        cardLayer.contentsGravity = .resize
+        cardLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        cardLayer.contents = cardImage
+        contentLayer.addSublayer(cardLayer)
+        backNoteLayer = cardLayer
     }
 
     private func scheduleGooglyEyesDetectionIfNeeded() {
@@ -1904,7 +2113,8 @@ class DraggablePhotoView: NSView {
 
     private func applyFilmPrintLayer(outer: NSRect) {
         filmPrintLayer?.removeFromSuperlayer()
-        guard let film = effectiveFilmLab,
+        guard !isShowingBackNote,
+              let film = effectiveFilmLab,
               let image = photoLayer.image,
               outer.width > 4, outer.height > 4 else {
             filmPrintLayer = nil
@@ -1936,7 +2146,7 @@ class DraggablePhotoView: NSView {
     private func applyMaterialFrameLayer(outer: NSRect, inner: NSRect) {
         materialFrameLayer?.removeFromSuperlayer()
         let material = effectiveFrameMaterial
-        guard material != .none, outer.width > 4, outer.height > 4 else {
+        guard !isShowingBackNote, material != .none, outer.width > 4, outer.height > 4 else {
             materialFrameLayer = nil
             return
         }
@@ -1964,7 +2174,7 @@ class DraggablePhotoView: NSView {
         googlyPreviewLayer?.removeFromSuperlayer()
         googlyPreviewLayer = nil
 
-        guard let settings = googlyEyesSettings, settings.isEnabled else {
+        guard !isShowingBackNote, let settings = googlyEyesSettings, settings.isEnabled else {
             googlyController?.detach()
             googlyController = nil
             return
@@ -2412,6 +2622,18 @@ class DraggablePhotoView: NSView {
         lockItem.target = self
         menu.addItem(lockItem)
 
+        #if ARRAS_APP_STORE
+        if hasProAccess {
+            let flipItem = NSMenuItem(
+                title: isShowingBackNote ? "Flip to Front" : "Flip to Back Note",
+                action: #selector(handleFlipBackNote),
+                keyEquivalent: ""
+            )
+            flipItem.target = self
+            menu.addItem(flipItem)
+        }
+        #endif
+
         menu.addItem(.separator())
 
         // Overlapping photos had no way to be reordered at all short of hiding one.
@@ -2441,6 +2663,9 @@ class DraggablePhotoView: NSView {
     @objc private func handleRemove() { onRemove?() }
     @objc private func handleBringToFront() { onBringToFront?() }
     @objc private func handleSendToBack() { onSendToBack?() }
+    #if ARRAS_APP_STORE
+    @objc private func handleFlipBackNote() { toggleBackNoteFlip() }
+    #endif
 
     // MARK: - Lock flash
 

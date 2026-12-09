@@ -12,6 +12,8 @@ struct PreferencesView: View {
     #if ARRAS_APP_STORE
     @ObservedObject private var proStore = ArrasProStore.shared
     @ObservedObject private var decorations = DesktopDecorationsController.shared
+    @ObservedObject private var setupAutomation = SetupAutomationController.shared
+    @State private var savedSetupsList: [SavedDesktopSetup] = []
     @State private var pendingDecorationPreview: DesktopDecorationKind?
     @State private var showingProSheet = false
     @State private var showingCreditsSheet = false
@@ -48,6 +50,7 @@ struct PreferencesView: View {
                     general
                     #if ARRAS_APP_STORE
                     decorationsSection.id("decorations")
+                    smartSetupsSection.id("smart-setups")
                     proSection.id("arras-pro")
                     #endif
                     positioning
@@ -83,6 +86,9 @@ struct PreferencesView: View {
             }
             .onAppear {
                 isPresented = true
+                #if ARRAS_APP_STORE
+                reloadSavedSetups()
+                #endif
                 revealRequestedSection(using: proxy)
             }
             .onDisappear { isPresented = false }
@@ -115,7 +121,12 @@ struct PreferencesView: View {
         }
         .disclosureGroupStyle(FullRowDisclosureStyle())
         .sheet(isPresented: $showingSetups) {
-            SavedSetupsView(manager: manager, onChange: onMenuUpdate)
+            SavedSetupsView(manager: manager, onChange: {
+                #if ARRAS_APP_STORE
+                reloadSavedSetups()
+                #endif
+                onMenuUpdate?()
+            })
         }
         #if ARRAS_APP_STORE
         .sheet(item: $pendingDecorationPreview) { lockedKind in
@@ -146,6 +157,7 @@ struct PreferencesView: View {
                 store: proStore,
                 onUnlocked: {
                     decorations.reconcileProAccess()
+                    setupAutomation.reconcileProAccess()
                     manager.refreshAllLiveAppearancesForProAccessChange()
                     onMenuUpdate?()
                 }
@@ -210,6 +222,21 @@ struct PreferencesView: View {
         }
     }
 
+    private var smartSetupsSection: some View {
+        section("Smart setup switching", icon: "rectangle.stack.badge.play") {
+            SetupAutomationView(
+                controller: setupAutomation,
+                proStore: proStore,
+                setups: savedSetupsList,
+                onOpenSavedSetups: { showingSetups = true }
+            )
+        }
+    }
+
+    private func reloadSavedSetups() {
+        savedSetupsList = (try? DesktopSetupLibrary.read(in: manager.storageDir).setups) ?? []
+    }
+
     private var proSection: some View {
         section("Arras Pro", icon: "star.square.on.square") {
             if proStore.isEarlyBuyer {
@@ -219,6 +246,9 @@ struct PreferencesView: View {
             } else if proStore.hasPurchasedPro {
                 Text("Arras Pro is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
+                if proStore.creditsBalance > 0 {
+                    caption("Includes \(proStore.creditsBalance) starter credits for upcoming AI tools.")
+                }
             } else if proStore.isTrialActive {
                 Text("Free trial active — \(proStore.trialDaysRemaining) \(proStore.trialDaysRemaining == 1 ? "day" : "days") remaining.")
                     .font(.subheadline.weight(.medium))
@@ -235,13 +265,14 @@ struct PreferencesView: View {
                     }
                 }
             } else {
-                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, and Googly Eyes styles. One-time purchase (\(proStore.proDisplayPrice)) with a 14-day free trial.")
+                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)) with a 14-day free trial and 4 starter credits.")
                 HStack(spacing: 8) {
                     if proStore.canStartFreeTrial {
                         Button("Try Pro free for 14 days") {
                             Task { @MainActor in
                                 if await proStore.startFreeTrialWithStoreKit() {
                                     decorations.reconcileProAccess()
+                                    setupAutomation.reconcileProAccess()
                                     manager.refreshAllLiveAppearancesForProAccessChange()
                                     onMenuUpdate?()
                                 }
@@ -271,9 +302,9 @@ struct PreferencesView: View {
 
             DisclosureGroup("Upcoming in later releases") {
                 VStack(alignment: .leading, spacing: 8) {
-                    caption("Living Portrait (Credits) and Shared Frames are planned for later releases. You can review their privacy and sharing controls here.")
+                    caption("AI rescue & motion Credits (Living Portrait, Restore & Colorize, Smart Edge Uncrop, Clean Distraction) and Shared Frames are planned for later releases. You can review their privacy and sharing controls here.")
                     HStack(spacing: 8) {
-                        Button("Living Portrait & Credits…") {
+                        Button("AI Credits & Tools…") {
                             showingCreditsSheet = true
                         }
                         .controlSize(.small)

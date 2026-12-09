@@ -81,12 +81,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         #if ARRAS_APP_STORE
         if !isUITesting {
             let store = ArrasProStore.shared
+            SetupAutomationController.shared.reconcileProAccess()
             proAccessCancellable = store.$cachedHasProAccess
                 .removeDuplicates()
                 .dropFirst()
                 .sink { [weak self] _ in
                     Task { @MainActor [weak self] in
                         DesktopDecorationsController.shared.reconcileProAccess()
+                        SetupAutomationController.shared.reconcileProAccess()
                         self?.manager.refreshAllLiveAppearancesForProAccessChange()
                         self?.rebuildMenu()
                     }

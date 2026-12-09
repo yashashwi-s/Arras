@@ -163,6 +163,9 @@ targets:
       - path: Tests/AppStore/GooglyAndFrameTests.swift
       - path: Tests/AppStore/FilmAndDecorationsTests.swift
       - path: Tests/AppStore/EditionMigrationTests.swift
+      - path: Tests/AppStore/SubjectCutoutTests.swift
+      - path: Tests/AppStore/BackNoteAndFilmCaptionTests.swift
+      - path: Tests/AppStore/SetupAutomationTests.swift
     dependencies:
       - target: ArrasAppStore
     settings:

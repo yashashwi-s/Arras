@@ -4,13 +4,17 @@
 
 Planned for later Mac App Store releases (not live in 2.6.0):
 
-- **Credits & Living Portrait (planned):** Optional server-processed 4-second
-  subtle motion loops (2 credits each; 10-credit and 25-credit packs) behind an
-  explicit pre-upload consent sheet naming the processing service and confirming
-  single-use deletion. Failed generations never deduct a credit.
-- **Shared Frames (planned):** Private link and QR code sharing with one-time
-  sender approval, per-photo reporting, and sender blocking (planned Free tier
-  and optional Shared subscription).
+- **Credits & AI Rescue / Motion Tools (planned):** Optional server-processed
+  tools (10-credit and 25-credit packs): Living Portrait (2 credits), Restore &
+  Colorize (2 credits), Smart Edge Uncrop (1 credit), and Clean Distraction
+  (1 credit), all behind an explicit pre-upload consent sheet naming the
+  processing service and confirming single-use deletion. Failed generations never
+  deduct a credit.
+- **Shared Frames (planned):** Private link, QR code, and per-frame email
+  sharing with one-time sender approval, per-photo reporting, sender blocking,
+  quick doodles and 1-line notes, month-end 4-photo film strip recaps, and
+  giftable 1-year Shared passes (planned Free tier and optional Shared
+  subscription).
 
 ## 2.6.0
 
@@ -39,8 +43,9 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
     cobwebs, Spring petals, Autumn leaves, and Monsoon rain. Respects Reduce
     Motion and presence hiding, with zero overlay work when Off.
   - **Film Lab:** 6 film stocks (Classic Instant, Square Instant, Wide Instant,
-    Half-frame pair, Photo-booth strip, Expired film) and 3 develop speeds
-    (Instant, About 1 minute with drag-shake acceleration, and Tomorrow morning).
+    Half-frame pair, Photo-booth strip, Expired film), 3 develop speeds
+    (Instant, About 1 minute with drag-shake acceleration, and Tomorrow morning),
+    and optional handwritten-style captions printed on the bottom film border.
   - **Hanging Frames:** 5 hardware styles (nail and string, washi tape, pushpin,
     fridge magnet, bulldog clip) with release swing physics and a slightly
     crooked option.
@@ -48,6 +53,18 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
     film-negative strip, postage stamp, torn paper).
   - **Googly Eyes Pro styles:** Sleepy blink, cross-eyed, watch each other,
     adjustable eye scale, and custom iris colour.
+  - **Cutout Stickers & 3D Depth Parallax:** On-device Apple Vision subject
+    isolation for floating desktop stickers (with optional die-cut outline and
+    silhouette shadow) and subtle pointer-driven 3D depth parallax (disabled
+    under Reduce Motion).
+  - **Back-of-Photo Notes:** Flip any photo frame over (3D flip or Reduce Motion
+    crossfade) to read or write a date, place, and short memory on archival
+    paper, postcard, lined note, or dark slate cardstock.
+  - **Smart Setup Switching:** Automatic Saved Setup switching for Light/Dark
+    appearance, daytime/evening schedules, and macOS Focus Filters (`AppIntents`).
+  - **Starter Credits & Universal Purchase:** Arras Pro includes 4 starter
+    credits for upcoming AI tools (never double-granted to early paid buyers)
+    and Universal Purchase coverage for Mac and the upcoming iOS companion.
 - Add guided two-way migration from the direct-download edition with exact
   widget/collage/slideshow counts, atomic per-item validation, and sandbox
   reconnection for linked Finder folders and Photos albums.

@@ -140,6 +140,8 @@ struct FrameInspector: View {
                 manager.setFrameMaterial(live.id, .none)
                 manager.setHangingFrame(live.id, nil)
                 manager.setFilmLab(live.id, nil)
+                manager.setSubjectEffect(live.id, nil)
+                manager.setBackNote(live.id, nil)
                 #endif
             }
             Button("Cancel", role: .cancel) { }
@@ -436,11 +438,15 @@ struct FrameInspector: View {
     private var appStoreEffectsSection: some View {
         googlyEyesControls
         Divider().padding(.vertical, 2)
+        subjectCutoutControls
+        Divider().padding(.vertical, 2)
         frameMaterialControls
         Divider().padding(.vertical, 2)
         hangingFrameControls
         Divider().padding(.vertical, 2)
         filmLabControls
+        Divider().padding(.vertical, 2)
+        backNoteControls
     }
 
     private var googlyEyesControls: some View {
@@ -766,7 +772,14 @@ struct FrameInspector: View {
                     let isLocked = !proStore.hasProAccess
                     Button {
                         let speed = currentFilm?.developSpeed ?? .oneMinute
-                        let nextFilm = FilmLabSettings(stock: stock, developSpeed: speed, exposureStartedAt: Date(), shakeBoost: 0)
+                        let nextFilm = FilmLabSettings(
+                            stock: stock,
+                            developSpeed: speed,
+                            exposureStartedAt: Date(),
+                            shakeBoost: 0,
+                            stripFilenames: currentFilm?.stripFilenames ?? [],
+                            caption: currentFilm?.caption
+                        )
                         if isLocked {
                             var preview = live
                             preview.frameMaterial = nil
@@ -816,7 +829,9 @@ struct FrameInspector: View {
                                 stock: film.stock,
                                 developSpeed: newSpeed,
                                 exposureStartedAt: Date(),
-                                shakeBoost: 0
+                                shakeBoost: 0,
+                                stripFilenames: film.stripFilenames,
+                                caption: film.caption
                             )
                             manager.setFilmLab(live.id, updated)
                         }
@@ -831,13 +846,35 @@ struct FrameInspector: View {
                     .accessibilityLabel("Film develop speed")
                 }
 
+                SettingRow("Caption") {
+                    TextField("Handwritten caption on bottom border", text: Binding(
+                        get: { film.caption ?? "" },
+                        set: { newCaption in
+                            let updated = FilmLabSettings(
+                                stock: film.stock,
+                                developSpeed: film.developSpeed,
+                                exposureStartedAt: film.exposureStartedAt,
+                                shakeBoost: film.shakeBoost,
+                                stripFilenames: film.stripFilenames,
+                                caption: newCaption
+                            )
+                            manager.setFilmLab(live.id, updated)
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .accessibilityLabel("Film print caption")
+                }
+
                 HStack {
                     Button("Develop Again") {
                         let fresh = FilmLabSettings(
                             stock: film.stock,
                             developSpeed: film.developSpeed,
                             exposureStartedAt: Date(),
-                            shakeBoost: 0
+                            shakeBoost: 0,
+                            stripFilenames: film.stripFilenames,
+                            caption: film.caption
                         )
                         manager.setFilmLab(live.id, fresh)
                     }
@@ -849,6 +886,201 @@ struct FrameInspector: View {
             Text("Drop a photo onto a Film widget to develop it like an instant print. Drag-shaking speeds it up.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var subjectCutoutControls: some View {
+        let current = live.subjectEffect ?? SubjectEffectSettings()
+        let isLocked = !proStore.hasProAccess
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Cutout & 3D Depth")
+                    .font(.subheadline.weight(.semibold))
+                if isLocked { ProBadge() }
+                Spacer()
+            }
+
+            SettingRow("Mode") {
+                Picker("", selection: Binding(
+                    get: { current.mode },
+                    set: { newMode in
+                        var next = current
+                        next.mode = newMode
+                        if newMode.requiresPro && isLocked {
+                            var preview = live
+                            preview.subjectEffect = next
+                            proPreviewRequest = ProPreviewRequest(
+                                feature: .subjectCutoutAndParallax,
+                                previewPhoto: preview
+                            ) {
+                                manager.setSubjectEffect(live.id, next)
+                            }
+                        } else {
+                            manager.setSubjectEffect(live.id, newMode == .none ? nil : next)
+                        }
+                    }
+                )) {
+                    ForEach(SubjectEffectMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Subject cutout and depth mode")
+            }
+
+            if current.mode == .cutoutSticker && !isLocked {
+                Toggle("Die-cut sticker edge", isOn: Binding(
+                    get: { current.stickerOutlineEnabled },
+                    set: { enabled in
+                        var next = current
+                        next.stickerOutlineEnabled = enabled
+                        manager.setSubjectEffect(live.id, next)
+                    }
+                ))
+                .controlSize(.small)
+
+                if current.stickerOutlineEnabled {
+                    SettingRow("Edge width") {
+                        Slider(
+                            value: Binding(
+                                get: { Double(current.stickerOutlineWidth) },
+                                set: { value in
+                                    var next = current
+                                    next.stickerOutlineWidth = CGFloat(value)
+                                    manager.setSubjectEffect(live.id, next)
+                                }
+                            ),
+                            in: 2...14,
+                            step: 1
+                        )
+                        .accessibilityLabel("Sticker edge width")
+                    }
+                }
+            } else if current.mode == .depthParallax && !isLocked {
+                SettingRow("Depth") {
+                    Slider(
+                        value: Binding(
+                            get: { Double(current.parallaxStrength) },
+                            set: { value in
+                                var next = current
+                                next.parallaxStrength = CGFloat(value)
+                                manager.setSubjectEffect(live.id, next)
+                            }
+                        ),
+                        in: 0.25...1.5
+                    )
+                    .accessibilityLabel("3D parallax depth strength")
+                }
+            }
+
+            Text("Separates the subject on device with Apple Vision. 3D depth stays still when Reduce Motion is enabled.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var backNoteControls: some View {
+        let current = live.backNote ?? PhotoBackNote()
+        let isLocked = !proStore.hasProAccess
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Back-of-Photo Note")
+                    .font(.subheadline.weight(.semibold))
+                if isLocked { ProBadge() }
+                Spacer()
+                Button("Flip Frame") {
+                    if isLocked {
+                        var preview = live
+                        preview.backNote = current
+                        proPreviewRequest = ProPreviewRequest(
+                            feature: .backNotes,
+                            previewPhoto: preview
+                        ) {
+                            manager.toggleBackNoteFlip(live.id)
+                        }
+                    } else {
+                        manager.toggleBackNoteFlip(live.id)
+                    }
+                }
+                .controlSize(.small)
+                .accessibilityLabel("Flip photo frame between front and back note")
+            }
+
+            if isLocked {
+                Text("Flip any desktop frame over to read or write a date, place and short memory note on archival paper.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                SettingRow("Paper") {
+                    Picker("", selection: Binding(
+                        get: { current.paperStyle },
+                        set: { style in
+                            var next = current
+                            next.paperStyle = style
+                            manager.setBackNote(live.id, next)
+                        }
+                    )) {
+                        ForEach(BackNotePaperStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("Back note paper style")
+                }
+
+                SettingRow("Date") {
+                    TextField("e.g. October 14, 2026", text: Binding(
+                        get: { current.dateLabel },
+                        set: { value in
+                            var next = current
+                            next.dateLabel = String(value.prefix(64))
+                            manager.setBackNote(live.id, next)
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                }
+
+                SettingRow("Place") {
+                    TextField("e.g. Kyoto", text: Binding(
+                        get: { current.locationLabel },
+                        set: { value in
+                            var next = current
+                            next.locationLabel = String(value.prefix(80))
+                            manager.setBackNote(live.id, next)
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                }
+
+                SettingRow("Note") {
+                    TextField("Write a memory for the back of this photo", text: Binding(
+                        get: { current.text },
+                        set: { value in
+                            var next = current
+                            next.text = String(value.prefix(600))
+                            manager.setBackNote(live.id, next)
+                        }
+                    ), axis: .vertical)
+                    .lineLimit(2...4)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                }
+
+                Toggle("Handwritten style ink", isOn: Binding(
+                    get: { current.useHandwritingFont },
+                    set: { enabled in
+                        var next = current
+                        next.useHandwritingFont = enabled
+                        manager.setBackNote(live.id, next)
+                    }
+                ))
+                .controlSize(.small)
+            }
         }
     }
 

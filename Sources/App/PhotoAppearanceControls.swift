@@ -64,6 +64,9 @@ extension PhotoManager {
             item.frameMaterial = material == .none ? nil : material.rawValue
             if material != .none {
                 item.filmLab = nil
+                if item.subjectEffect?.mode == .cutoutSticker {
+                    item.subjectEffect = nil
+                }
             }
         }
         syncDesktopDecorationsAndFilmScheduler()
@@ -85,9 +88,42 @@ extension PhotoManager {
             item.filmLab = settings
             if settings != nil {
                 item.frameMaterial = nil
+                if item.subjectEffect?.mode == .cutoutSticker {
+                    item.subjectEffect = nil
+                }
             }
         }
         syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func setSubjectEffect(_ id: UUID, _ settings: SubjectEffectSettings?) {
+        editAppearance(id) { item in
+            if let settings, settings.isActive {
+                item.subjectEffect = settings
+                if settings.mode == .cutoutSticker {
+                    item.frameMaterial = nil
+                    item.filmLab = nil
+                }
+            } else {
+                item.subjectEffect = nil
+            }
+        }
+        syncDesktopDecorationsAndFilmScheduler()
+    }
+
+    func setBackNote(_ id: UUID, _ note: PhotoBackNote?) {
+        editAppearance(id) { item in
+            if let note, note.hasContent || note.paperStyle != .archivalCream || !note.useHandwritingFont {
+                item.backNote = note
+            } else {
+                item.backNote = nil
+            }
+        }
+    }
+
+    func toggleBackNoteFlip(_ id: UUID) {
+        guard let view = windows[id]?.contentView as? DraggablePhotoView else { return }
+        view.toggleBackNoteFlip()
     }
 
     private static var lastFilmShakePersistTime: TimeInterval = 0
@@ -198,6 +234,8 @@ extension PhotoManager {
         view.setFrameMaterial(item.resolvedFrameMaterial)
         view.setHangingFrame(item.hangingFrame)
         view.setFilmLab(item.filmLab, extraImages: filmExtraImages(for: item))
+        view.setSubjectEffect(item.subjectEffect)
+        view.setBackNote(item.backNote)
         #endif
         // Mat, shadow and tilt all changed at once; re-derive the padding once at the end.
         window.refreshCanvasInset()
