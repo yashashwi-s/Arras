@@ -44,10 +44,10 @@
     "spdx": "MIT",
     "url": "https://github.com/yashashwi-s/Arras/blob/main/LICENSE"
   },
-  "telemetry": true,
+  "telemetry": false,
   "featureContractPath": "FEATURES.md",
-  "telemetryStatus": "App Store edition collects no data; final direct edition retains limited weekly configuration statistics",
-  "telemetryDisclosure": "The Mac App Store edition collects no data. The final direct edition (2.6.0) retains limited usage and configuration statistics linked by a random installation UUID; no photos, filenames, paths, layouts or personal content.",
+  "telemetryStatus": "App Store edition collects no data; general usage telemetry is removed in 2.6.0",
+  "telemetryDisclosure": "The Mac App Store edition collects no data. General usage and configuration telemetry is removed in 2.6.0; only the final direct-download release sends a single anonymous count (no installation ID or user data) when moving to the Mac App Store.",
   "appStore": {
     "status": "live",
     "primaryDistribution": true,

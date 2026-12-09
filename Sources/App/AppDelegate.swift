@@ -26,7 +26,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     private var dropView: StatusItemDropView?
     private var pasteMonitor: Any?
     #if !ARRAS_APP_STORE
-    private var telemetry: TelemetryRuntime?
     private var directMigrationObserver: DirectMigrationObserver?
     #else
     private var directHandoffObserver: NSObjectProtocol?
@@ -139,6 +138,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         if !isUITesting {
             directMigrationObserver = DirectMigrationObserver(manager: manager) { [weak self] totalItems, backupURL in
                 guard let self else { return }
+                MigrationTelemetry.recordMigrationCompleted()
                 self.rebuildMenu()
                 DirectMigrationPresenter.presentPostMigrationRemoval(
                     totalItems: totalItems,
@@ -191,9 +191,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             Updater.shared.announceInstallResult(expectedVersion: version)
         }
         Updater.shared.start()
-        if let configuration = TelemetryConfiguration.current {
-            telemetry = TelemetryRuntime(manager: manager, configuration: configuration)
-        }
     }
     #endif
 
@@ -902,6 +899,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     @objc func showMoveToAppStoreSheet() {
         DirectMigrationPresenter.presentFarewell(
             manager: manager,
+            source: .menu,
             parentWindow: settingsWindow
         )
     }
@@ -967,7 +965,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             backing: .buffered,
             defer: false
         )
+        #if ARRAS_APP_STORE
         window.title = Constants.appName
+        #else
+        window.title = "\(Constants.appName) (GitHub 2.6 — Final)"
+        #endif
         window.center()
         window.minSize = NSSize(width: Constants.settingsMinimumWidth, height: Constants.settingsMinimumHeight)
         window.contentView = NSHostingView(rootView: contentView)

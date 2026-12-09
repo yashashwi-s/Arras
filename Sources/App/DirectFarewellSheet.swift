@@ -42,6 +42,7 @@ private struct DirectMigrationSheetLayout<Body: View, Footer: View>: View {
 /// One-time first-launch sheet for the final Direct edition (2.6.0).
 struct DirectFarewellSheet: View {
     let libraryDirectory: URL
+    var source: MigrationTelemetry.Source = .farewell
     var now: Date = Date()
     var calendar: Calendar = .current
     var onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil
@@ -53,16 +54,16 @@ struct DirectFarewellSheet: View {
     @State private var errorMessage: String?
     @State private var copiedOfferCode = false
 
-    init(libraryDirectory: URL, now: Date = Date(), calendar: Calendar = .current,
+    init(libraryDirectory: URL, source: MigrationTelemetry.Source = .farewell, now: Date = Date(), calendar: Calendar = .current,
          onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
-        self.libraryDirectory = libraryDirectory; self.now = now; self.calendar = calendar
+        self.libraryDirectory = libraryDirectory; self.source = source; self.now = now; self.calendar = calendar
         self.onMoveCompleted = onMoveCompleted; self.onDismiss = onDismiss
     }
 
     @MainActor
-    init(manager: PhotoManager, now: Date = Date(), calendar: Calendar = .current,
+    init(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, now: Date = Date(), calendar: Calendar = .current,
          onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
-        self.init(libraryDirectory: manager.storageDir, now: now, calendar: calendar,
+        self.init(libraryDirectory: manager.storageDir, source: source, now: now, calendar: calendar,
                   onMoveCompleted: onMoveCompleted, onDismiss: onDismiss)
     }
 
@@ -123,6 +124,7 @@ struct DirectFarewellSheet: View {
         guard !isMoving else { return }
         isMoving = true
         errorMessage = nil
+        MigrationTelemetry.recordMoveClicked(source: source)
         let (sourceDirectory, evaluationDate, evaluationCalendar) = (libraryDirectory, now, calendar)
 
         Task { @MainActor in
@@ -239,10 +241,10 @@ struct DirectPostMigrationRemovalSheet: View {
 enum DirectMigrationPresenter {
     private static let modal = MigrationModalPresenter()
 
-    static func presentFarewell(manager: PhotoManager, parentWindow: NSWindow? = nil, now: Date = Date(),
+    static func presentFarewell(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, parentWindow: NSWindow? = nil, now: Date = Date(),
                                 onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil) {
         present("Move to the Mac App Store", on: parentWindow) {
-            DirectFarewellSheet(manager: manager, now: now, onMoveCompleted: onMoveCompleted, onDismiss: dismissCurrent)
+            DirectFarewellSheet(manager: manager, source: source, now: now, onMoveCompleted: onMoveCompleted, onDismiss: dismissCurrent)
         }
     }
 

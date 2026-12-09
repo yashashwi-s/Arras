@@ -4,14 +4,12 @@
 <dict>
 	<key>ArrasAppStoreBuild</key>
 	<false/>
+	<key>ArrasMigrationCounterURL</key>
+	<string>https://tryarras.tech/api/migration/v1</string>
 	<key>ArrasPrivateTelemetryPilot</key>
 	<false/>
 	<key>ArrasTelemetryEnabled</key>
-	<true/>
-	<key>ArrasTelemetryReportingDays</key>
-	<integer>7</integer>
-	<key>ArrasTelemetryURL</key>
-	<string>https://tryarras.tech/api/telemetry/v1</string>
+	<false/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

@@ -64,8 +64,13 @@ struct PreferencesView: View {
                     backup
                     menuBarSection
                     HStack {
-                        Text("\(Constants.appName) \(Constants.version)").foregroundStyle(.secondary)
+                        #if ARRAS_APP_STORE
+                        Text("\(Constants.appName) \(Constants.version) · Mac App Store").foregroundStyle(.secondary)
                             .accessibilityIdentifier("preferences-version")
+                        #else
+                        Text("\(Constants.appName) \(Constants.version) · GitHub (Final)").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("preferences-version")
+                        #endif
                         Spacer()
                         Link(destination: Constants.repositoryURL) {
                             HStack(spacing: 6) {

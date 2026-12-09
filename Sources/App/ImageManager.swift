@@ -80,10 +80,6 @@ class PhotoManager: ObservableObject {
     /// Bulk duplicate uses the existing single-item path, but turns its per-item saves into
     /// one transaction so a partial selection cannot leave a half-written layout on disk.
     var persistenceSuppressed = false
-#if !ARRAS_APP_STORE
-    var onTelemetryFactsChanged: ((TelemetryFacts) -> Void)?
-    var lastTelemetryFacts: TelemetryFacts?
-#endif
     private(set) var settingsWindowIsActive = false
 
     func setSettingsWindowActive(_ active: Bool) {
@@ -625,15 +621,6 @@ class PhotoManager: ObservableObject {
                 }
             }
             libraryRecoveryRequired = false
-#if !ARRAS_APP_STORE
-            if let onTelemetryFactsChanged {
-                let facts = telemetryFacts
-                if facts != lastTelemetryFacts {
-                    lastTelemetryFacts = facts
-                    onTelemetryFactsChanged(facts)
-                }
-            }
-#endif
             return true
         } catch {
             // `.atomic` leaves the previous file in place when its replacement fails, so a

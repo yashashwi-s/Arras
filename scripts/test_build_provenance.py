@@ -114,7 +114,7 @@ class BuildProvenanceTests(unittest.TestCase):
     def build_store(self):
         path = self.bundle / 'Contents/Info.plist'
         info = plistlib.loads(path.read_bytes())
-        for key in ('ArrasTelemetryURL', 'ArrasTelemetryReportingDays'):
+        for key in ('ArrasTelemetryURL', 'ArrasTelemetryReportingDays', 'ArrasMigrationCounterURL'):
             info.pop(key, None)
         info.update(ArrasAppStoreBuild=True, ArrasTelemetryEnabled=False,
                     CFBundleIdentifier='com.yashashwi.arras.appstore',
@@ -176,8 +176,8 @@ class BuildProvenanceTests(unittest.TestCase):
     def test_store_cannot_configure_telemetry_endpoint(self):
         self.build_store()
         path = self.bundle / 'Contents/Info.plist'; info = plistlib.loads(path.read_bytes())
-        info['ArrasTelemetryURL'] = 'https://example.invalid/telemetry'; path.write_bytes(plistlib.dumps(info))
-        with self.assertRaisesRegex(ValueError, 'must not configure a telemetry'):
+        info['ArrasMigrationCounterURL'] = 'https://example.invalid/migration'; path.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(ValueError, 'must not configure a telemetry or migration'):
             validate(self.bundle, self.root / 'project.yml', distribution='app-store')
 
     def test_store_privacy_manifest_requires_api_reasons(self):

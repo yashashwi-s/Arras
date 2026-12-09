@@ -83,6 +83,10 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   App Store edition or store page, hides direct windows once full import is
   confirmed, and asks before moving the old app (and optionally old library) to
   the Trash.
+- Remove the general usage and configuration telemetry engine (`Telemetry.swift`,
+  `TelemetryRuntime.swift`). Only the final direct-download build sends a single
+  anonymous counter ping (no installation ID or user data) when moving to the
+  Mac App Store or completing a migration.
 - No new desktop features and no further updates; existing copies keep working
   indefinitely and are never locked.
 

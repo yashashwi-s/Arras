@@ -66,8 +66,8 @@ def validate(bundle: Path, project: Path, pilot_build: str | None = None, distri
         if provenance.get(key) != value:
             raise ValueError(f"Build provenance {key} disagrees with app metadata")
     if app_store:
-        if "ArrasTelemetryURL" in info or "ArrasTelemetryReportingDays" in info:
-            raise ValueError("App Store bundle must not configure a telemetry endpoint or reporting cadence")
+        if "ArrasTelemetryURL" in info or "ArrasTelemetryReportingDays" in info or "ArrasMigrationCounterURL" in info:
+            raise ValueError("App Store bundle must not configure a telemetry or migration endpoint")
         if not str(info.get("NSScreenCaptureUsageDescription", "")).strip():
             raise ValueError("Missing screen capture permission description")
         privacy = plistlib.loads((bundle / "Contents/Resources/PrivacyInfo.xcprivacy").read_bytes())
@@ -82,10 +82,8 @@ def validate(bundle: Path, project: Path, pilot_build: str | None = None, distri
             if not reasons.issubset(declared.get(category, set())):
                 raise ValueError(f"Privacy manifest is missing required API reasons for {category}")
     else:
-        if info.get("ArrasTelemetryReportingDays") != int(setting("ArrasTelemetryReportingDays")):
-            raise ValueError("Telemetry reporting cadence differs from project configuration")
-        if info.get("ArrasTelemetryURL") != setting("ArrasTelemetryURL"):
-            raise ValueError("Unexpected production telemetry endpoint")
+        if info.get("ArrasMigrationCounterURL") != setting("ArrasMigrationCounterURL"):
+            raise ValueError("Unexpected migration counter endpoint")
     if not str(info.get("NSPhotoLibraryUsageDescription", "")).strip():
         raise ValueError("Missing Photos library permission description")
     executable = bundle / "Contents/MacOS/Arras"

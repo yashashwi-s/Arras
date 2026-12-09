@@ -83,9 +83,8 @@ targets:
       properties:
         ArrasAppStoreBuild: false
         ArrasPrivateTelemetryPilot: false
-        ArrasTelemetryEnabled: true
-        ArrasTelemetryReportingDays: 7
-        ArrasTelemetryURL: https://tryarras.tech/api/telemetry/v1
+        ArrasTelemetryEnabled: false
+        ArrasMigrationCounterURL: https://tryarras.tech/api/migration/v1
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.tableau
@@ -110,8 +109,7 @@ targets:
           - DownloadTask.swift
           - InstallLocation.swift
           - StorageMigration.swift
-          - Telemetry.swift
-          - TelemetryRuntime.swift
+          - MigrationTelemetry.swift
       - path: Sources/AppStore
         excludes: ["*.entitlements", "*.storekit", Info.plist]
     info:

@@ -107,18 +107,7 @@ struct PrivacyView: View {
         #if ARRAS_APP_STORE
         return "This App Store build does not collect or send usage statistics. Photos, filenames, paths, captions and personal content stay local."
         #else
-        let localContent = " Photos, filenames, paths, captions and personal content stay local."
-        guard let configuration = TelemetryConfiguration.current else {
-            return "Usage statistics are disabled in this build." + localContent
-        }
-        if configuration.dryRun {
-            return "This development build inspects usage statistics locally without uploading them." + localContent
-        }
-        if configuration.environment == .development {
-            return "This development build sends test statistics to a local test server." + localContent
-        }
-        let cadence = configuration.cadence == .weekly ? "weekly" : "daily"
-        return "This build sends limited usage and \(cadence) configuration statistics linked by a random installation ID to improve Arras." + localContent
+        return "General usage statistics have been removed in this final direct-download release. Only clicking Move to App Store or completing a migration sends a single anonymous count (no installation ID). Photos, filenames, paths, captions and personal content stay local."
         #endif
     }
 
@@ -130,15 +119,12 @@ struct PrivacyView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             #if !ARRAS_APP_STORE
-            Link("What is collected and how long it is kept →", destination: URL(string: "https://tryarras.tech/security")!)
+            Link("Security and privacy details →", destination: URL(string: "https://tryarras.tech/security")!)
                 .font(.caption)
-            Text("To use Arras without usage statistics, switch to the paid App Store edition. This link opens its purchase page; it does not change reporting in this copy.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Link("Use without usage statistics", destination: Constants.supportPurchaseURL)
+            Link("Get Arras, free on the Mac App Store", destination: Constants.appStoreMoveCPPURL)
                 .buttonStyle(.bordered).controlSize(.small)
                 .accessibilityIdentifier("privacy-app-store-no-statistics")
-                .accessibilityHint("Opens the paid App Store edition, which does not send Arras usage statistics")
+                .accessibilityHint("Opens the free Mac App Store edition, which collects no data")
             #endif
             caption("Preferences can read the public GitHub star count. This request contains no photo library or installation ID.")
         }
