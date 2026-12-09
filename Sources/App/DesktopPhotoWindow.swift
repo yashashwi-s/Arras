@@ -2188,19 +2188,7 @@ class DraggablePhotoView: NSView {
             ) ?? settings
             let pairs = detectedEyePairs.isEmpty ? [DetectedEyePair.fallbackPreviewPair] : detectedEyePairs
             let scale: CGFloat = 2.0
-            let pw = max(2, Int((inner.width * scale).rounded()))
-            let ph = max(2, Int((inner.height * scale).rounded()))
-            if let cs = CGColorSpace(name: CGColorSpace.sRGB),
-               let ctx = CGContext(
-                   data: nil,
-                   width: pw,
-                   height: ph,
-                   bitsPerComponent: 8,
-                   bytesPerRow: 0,
-                   space: cs,
-                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-               ) {
-                ctx.scaleBy(x: scale, y: scale)
+            if let ctx = AppStoreGraphics.makeBitmapContext(size: inner.size, scale: scale) {
                 GooglyEyesOverlayController.renderPreviewEyes(
                     in: ctx,
                     rect: CGRect(origin: .zero, size: inner.size),
@@ -2575,7 +2563,7 @@ class DraggablePhotoView: NSView {
         let path = URL(fileURLWithPath: root).appendingPathComponent("pointer-trace.txt")
         let message = "\(stage) id=\(window.photoId?.uuidString ?? "nil") event=\(event.locationInWindow) screen=\(window.convertPoint(toScreen: event.locationInWindow)) global=\(NSEvent.mouseLocation) frame=\(window.photoFrame)\n"
         if !FileManager.default.fileExists(atPath: path.path) { FileManager.default.createFile(atPath: path.path, contents: nil) }
-        if let handle = try? FileHandle(forWritingTo: path) { defer { try? handle.close() }; try? handle.seekToEnd(); try? handle.write(contentsOf: Data(message.utf8)) }
+        if let handle = try? FileHandle(forWritingTo: path) { defer { try? handle.close() }; _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(message.utf8)) }
         #endif
     }
 
