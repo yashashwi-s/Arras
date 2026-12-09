@@ -13,7 +13,6 @@ final class EditionMigrationTests: XCTestCase {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ArrasEditionMigrationTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-
         calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
     }
@@ -24,53 +23,35 @@ final class EditionMigrationTests: XCTestCase {
         }
     }
 
-    // MARK: - Helpers
-
-    private func makeDate(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int = 0) -> Date {
-        calendar.date(
-            from: DateComponents(
-                year: year,
-                month: month,
-                day: day,
-                hour: hour,
-                minute: minute,
-                second: second
-            )
-        )!
+    private func makeDate(_ year: Int, _ month: Int, _ day: Int, hour: Int, minute: Int = 0, second: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second))!
     }
 
     private func writeLibrary(_ name: String, items: [PhotoItem]) throws -> URL {
-        let directory = root.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(items)
-        try data.write(to: directory.appendingPathComponent("photos.json"), options: .atomic)
-        return directory
+        let dir = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(items).write(to: dir.appendingPathComponent("photos.json"), options: .atomic)
+        return dir
     }
 
     // MARK: - Discount Cutoff & Farewell Copy
 
     func testDiscountCutoffAndFarewellCopyBeforeAndAfterDecember25() {
-        let beforeCutoff = makeDate(year: 2026, month: 12, day: 25, hour: 23, minute: 59, second: 59)
-        let afterCutoff = makeDate(year: 2026, month: 12, day: 26, hour: 0, minute: 0, second: 0)
+        let beforeCutoff = makeDate(2026, 12, 25, hour: 23, minute: 59, second: 59)
+        let afterCutoff = makeDate(2026, 12, 26, hour: 0, minute: 0, second: 0)
 
         XCTAssertTrue(MigrationOfferPolicy.isDiscountActive(now: beforeCutoff, calendar: calendar))
         XCTAssertFalse(MigrationOfferPolicy.isDiscountActive(now: afterCutoff, calendar: calendar))
 
-        // Active offer copy on December 25, 2026 23:59
         XCTAssertEqual(
             MigrationOfferPolicy.farewellBody(now: beforeCutoff, calendar: calendar),
             "Arras has moved to the Mac App Store, and it's free there.\nThis version won't get any more updates. Your widgets come with you in one click.\nThank you for using Arras early: 20% off Arras Pro, until December 25 only."
         )
-        XCTAssertEqual(
-            MigrationOfferPolicy.farewellPrimaryButtonTitle(now: beforeCutoff, calendar: calendar),
-            "Move & get 20% off"
-        )
-        XCTAssertEqual(
-            MigrationOfferPolicy.migrationDestinationURL(now: beforeCutoff, calendar: calendar),
-            Constants.appStoreMoveCPPURL
-        )
+        XCTAssertEqual(MigrationOfferPolicy.farewellPrimaryButtonTitle(now: beforeCutoff, calendar: calendar), "Move & get 20% off")
+        XCTAssertEqual(MigrationOfferPolicy.migrationDestinationURL(now: beforeCutoff, calendar: calendar), Constants.appStoreMoveCPPURL)
+        XCTAssertEqual(MigrationOfferPolicy.activeOfferCode(now: beforeCutoff, calendar: calendar), "ARRASEARLY20")
+        XCTAssertTrue(MigrationOfferPolicy.offerRedeemURL(now: beforeCutoff, calendar: calendar).absoluteString.contains("ARRASEARLY20"))
 
-        // Post-cutoff copy on December 26, 2026 00:00 — zero mention of any discount
         let expiredBody = MigrationOfferPolicy.farewellBody(now: afterCutoff, calendar: calendar)
         let expiredButton = MigrationOfferPolicy.farewellPrimaryButtonTitle(now: afterCutoff, calendar: calendar)
         XCTAssertEqual(
@@ -82,19 +63,17 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("December 25"))
         XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("discount"))
         XCTAssertFalse(expiredButton.localizedCaseInsensitiveContains("20%"))
-        XCTAssertEqual(
-            MigrationOfferPolicy.migrationDestinationURL(now: afterCutoff, calendar: calendar),
-            Constants.appStoreBaseURL
-        )
+        XCTAssertEqual(MigrationOfferPolicy.migrationDestinationURL(now: afterCutoff, calendar: calendar), Constants.appStoreBaseURL)
+        XCTAssertNil(MigrationOfferPolicy.activeOfferCode(now: afterCutoff, calendar: calendar))
+        XCTAssertFalse(MigrationOfferPolicy.offerRedeemURL(now: afterCutoff, calendar: calendar).absoluteString.contains("ARRASEARLY20"))
 
-        // Permanent menu item never mentions an offer
         XCTAssertEqual(MigrationOfferPolicy.moveMenuItemTitle, "Move to App Store…")
         XCTAssertFalse(MigrationOfferPolicy.moveMenuItemTitle.localizedCaseInsensitiveContains("20%"))
     }
 
     // MARK: - Prompt Formatting
 
-    func testMigrationSummaryPromptFormatting() {
+    func testMigrationSummaryAndRemovalPromptFormatting() {
         XCTAssertEqual(
             MigrationOfferPolicy.migrationSummaryPrompt(widgets: 14, collages: 2, slideshows: 1),
             "Bring over 14 widgets, 2 collages and 1 slideshow from your previous Arras?"
@@ -115,9 +94,7 @@ final class EditionMigrationTests: XCTestCase {
             MigrationOfferPolicy.migrationSummaryPrompt(widgets: 0, collages: 0, slideshows: 0),
             "Bring over your library from your previous Arras?"
         )
-    }
 
-    func testDirectRemovalPromptFormatting() {
         XCTAssertEqual(
             MigrationOfferPolicy.directRemovalPrompt(totalItems: 17),
             "All 17 items are now in Arras from the App Store. Remove the old version? A backup of your old library is saved in Documents."
@@ -130,17 +107,12 @@ final class EditionMigrationTests: XCTestCase {
 
     // MARK: - Library Inspection
 
-    func testInspectLibraryCountsItemsAndDetectsReconnectableSources() throws {
-        var items: [PhotoItem] = []
-
-        // 14 standalone widgets
-        for i in 1...14 {
-            var widget = PhotoItem(filename: "widget-\(i).png")
-            widget.customName = "Widget \(i)"
-            items.append(widget)
+    func testInspectLibraryCountsItemsDetectsSourcesAndRejectsInvalidManifests() throws {
+        var items: [PhotoItem] = (1...14).map { i in
+            var item = PhotoItem(filename: "widget-\(i).png")
+            item.customName = "Widget \(i)"
+            return item
         }
-
-        // 2 desktop collages
         for i in 1...2 {
             var collage = PhotoItem(filename: "")
             collage.customName = "Collage \(i)"
@@ -148,7 +120,6 @@ final class EditionMigrationTests: XCTestCase {
             items.append(collage)
         }
 
-        // 1 slideshow backed by a live Finder folder
         var folderSlideshow = PhotoItem(filename: "slide-1.png")
         folderSlideshow.customName = "Summer Trip"
         folderSlideshow.spaceImageFilenames = ["slide-1.png", "slide-2.png"]
@@ -159,7 +130,6 @@ final class EditionMigrationTests: XCTestCase {
         )
         items.append(folderSlideshow)
 
-        // 1 slideshow backed by a Photos album
         var photosSlideshow = PhotoItem(filename: "album-1.png")
         photosSlideshow.customName = "Family Favorites"
         photosSlideshow.spaceImageFilenames = ["album-1.png"]
@@ -172,41 +142,41 @@ final class EditionMigrationTests: XCTestCase {
 
         let sourceDir = try writeLibrary("inspect-source", items: items)
         let summary = try XCTUnwrap(EditionMigrationCoordinator.inspectLibrary(at: sourceDir))
-
         XCTAssertEqual(summary.widgetCount, 14)
         XCTAssertEqual(summary.collageCount, 2)
         XCTAssertEqual(summary.slideshowCount, 2)
         XCTAssertEqual(summary.totalItems, 18)
-
-        XCTAssertEqual(summary.linkedFolders.count, 1)
-        XCTAssertEqual(summary.linkedFolders[0].id, folderSlideshow.id)
-        XCTAssertEqual(summary.linkedFolders[0].name, "Summer Trip")
-        XCTAssertEqual(summary.linkedFolders[0].kind, .folder)
-        XCTAssertEqual(summary.linkedFolders[0].detail, "/Users/example/Pictures/Summer Trip")
-
-        XCTAssertEqual(summary.photosAlbums.count, 1)
-        XCTAssertEqual(summary.photosAlbums[0].id, photosSlideshow.id)
-        XCTAssertEqual(summary.photosAlbums[0].name, "Family Favorites")
-        XCTAssertEqual(summary.photosAlbums[0].kind, .photosAlbum)
-        XCTAssertEqual(summary.photosAlbums[0].detail, "Album · Favorites")
+        XCTAssertEqual(summary.linkedFolders, [
+            ReconnectableSource(id: folderSlideshow.id, name: "Summer Trip", kind: .folder, detail: "/Users/example/Pictures/Summer Trip")
+        ])
+        XCTAssertEqual(summary.photosAlbums, [
+            ReconnectableSource(id: photosSlideshow.id, name: "Family Favorites", kind: .photosAlbum, detail: "Album · Favorites")
+        ])
         XCTAssertTrue(summary.needsReconnection)
+
+        let emptyDir = root.appendingPathComponent("no-manifest", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        XCTAssertNil(EditionMigrationCoordinator.inspectLibrary(at: emptyDir))
+
+        let corruptDir = root.appendingPathComponent("corrupt-manifest", isDirectory: true)
+        try FileManager.default.createDirectory(at: corruptDir, withIntermediateDirectories: true)
+        try Data("{not json".utf8).write(to: corruptDir.appendingPathComponent("photos.json"))
+        XCTAssertNil(EditionMigrationCoordinator.inspectLibrary(at: corruptDir))
     }
 
     // MARK: - Partial Failure Guard & Full Import
 
-    func testPartialFailureReportsExactItemNameAndLeavesDestinationUntouched() throws {
+    func testPartialFailureReportsExactItemsAndLeavesDestinationUntouched() throws {
         var validWidget = PhotoItem(filename: "ok.png")
         validWidget.customName = "Desk Portrait"
-
         var brokenWidget = PhotoItem(filename: "missing-sunset.png")
         brokenWidget.customName = "Kyoto Sunset"
 
         let source = try writeLibrary("partial-source", items: [validWidget, brokenWidget])
         try png.write(to: source.appendingPathComponent("ok.png"))
-        // Deliberately omit missing-sunset.png
 
         let destination = try writeLibrary("partial-destination", items: [])
-        let originalDestinationManifest = try Data(contentsOf: destination.appendingPathComponent("photos.json"))
+        let originalManifest = try Data(contentsOf: destination.appendingPathComponent("photos.json"))
 
         var broadcastCalled = false
         let result = EditionMigrationImporter.importLibrary(
@@ -217,61 +187,34 @@ final class EditionMigrationTests: XCTestCase {
         )
 
         guard case .failed(let headline, let failures) = result else {
-            XCTFail("Expected partial failure when media file is missing, got \(result)")
-            return
+            return XCTFail("Expected partial failure, got \(result)")
         }
-
         XCTAssertEqual(headline, "Some items didn't move. Nothing was removed.")
-        XCTAssertEqual(failures.count, 1)
-        XCTAssertEqual(failures[0].itemName, "Kyoto Sunset")
+        XCTAssertEqual(failures.map(\.itemName), ["Kyoto Sunset"])
         XCTAssertTrue(failures[0].reason.contains("missing-sunset.png"))
-        XCTAssertFalse(broadcastCalled, "Completion must not broadcast when any item fails")
-
-        // Destination must remain completely untouched
-        XCTAssertEqual(
-            try Data(contentsOf: destination.appendingPathComponent("photos.json")),
-            originalDestinationManifest
-        )
+        XCTAssertFalse(broadcastCalled)
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("photos.json")), originalManifest)
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("ok.png").path))
-    }
 
-    func testPartialFailureCollectsMultipleMissingAndCorruptItems() throws {
+        // Multiple missing + corrupt files all reported together.
         var missingItem = PhotoItem(filename: "missing.png")
         missingItem.customName = "Missing Postcard"
-
         var corruptItem = PhotoItem(filename: "corrupt.png")
         corruptItem.customName = "Damaged Polaroid"
+        let multiSource = try writeLibrary("multi-fail-source", items: [missingItem, corruptItem])
+        try Data("not-an-image".utf8).write(to: multiSource.appendingPathComponent("corrupt.png"))
+        let multiDest = try writeLibrary("multi-fail-dest", items: [])
 
-        let source = try writeLibrary("multi-fail-source", items: [missingItem, corruptItem])
-        try Data("not-an-image".utf8).write(to: source.appendingPathComponent("corrupt.png"))
-
-        let destination = try writeLibrary("multi-fail-destination", items: [])
-
-        let result = EditionMigrationImporter.importLibrary(
-            from: source,
-            to: destination,
+        guard case .failed(let multiHeadline, let multiFailures) = EditionMigrationImporter.importLibrary(
+            from: multiSource,
+            to: multiDest,
             stagingParent: root
-        )
-
-        guard case .failed(let headline, let failures) = result else {
-            XCTFail("Expected failure for missing and corrupt items, got \(result)")
-            return
+        ) else {
+            return XCTFail("Expected failure for missing and corrupt items")
         }
-
-        XCTAssertEqual(headline, "Some items didn't move. Nothing was removed.")
-        XCTAssertEqual(failures.map(\.itemName), ["Missing Postcard", "Damaged Polaroid"])
-        XCTAssertTrue(SandboxLibraryImport.destinationIsEmpty(destination))
-    }
-
-    func testInspectLibraryReturnsNilForMissingOrCorruptManifest() throws {
-        let emptyDir = root.appendingPathComponent("no-manifest", isDirectory: true)
-        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
-        XCTAssertNil(EditionMigrationCoordinator.inspectLibrary(at: emptyDir))
-
-        let corruptDir = root.appendingPathComponent("corrupt-manifest", isDirectory: true)
-        try FileManager.default.createDirectory(at: corruptDir, withIntermediateDirectories: true)
-        try Data("{not json".utf8).write(to: corruptDir.appendingPathComponent("photos.json"))
-        XCTAssertNil(EditionMigrationCoordinator.inspectLibrary(at: corruptDir))
+        XCTAssertEqual(multiHeadline, "Some items didn't move. Nothing was removed.")
+        XCTAssertEqual(multiFailures.map(\.itemName), ["Missing Postcard", "Damaged Polaroid"])
+        XCTAssertTrue(SandboxLibraryImport.destinationIsEmpty(multiDest))
     }
 
     @MainActor
@@ -309,10 +252,8 @@ final class EditionMigrationTests: XCTestCase {
         )
 
         guard case .succeeded(let summary) = result else {
-            XCTFail("Expected validated import to succeed, got \(result)")
-            return
+            return XCTFail("Expected validated import to succeed, got \(result)")
         }
-
         XCTAssertEqual(summary.widgetCount, 1)
         XCTAssertEqual(summary.collageCount, 1)
         XCTAssertEqual(summary.slideshowCount, 1)
@@ -320,34 +261,26 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertEqual(summary.linkedFolders.map(\.name), ["Studio Folder"])
         XCTAssertEqual(broadcastedTotal, 3)
         XCTAssertEqual(Set(manager.photos.map(\.id)), Set([widget.id, collage.id, liveFolder.id]))
-        XCTAssertEqual(
-            manager.photos.first(where: { $0.id == liveFolder.id })?.liveFolderSource?.status,
-            .needsRelink
-        )
+        XCTAssertEqual(manager.photos.first(where: { $0.id == liveFolder.id })?.liveFolderSource?.status, .needsRelink)
     }
 
-    // MARK: - Handoff Payload & URL Helpers
+    // MARK: - Handoff Payload, URL & Dismissal Persistence
 
-    func testNotificationPayloadAndMigrationURLParsing() {
+    func testNotificationPayloadMigrationURLAndStartEmptyDismissal() {
         let payload = EditionMigrationCoordinator.encodeCompletedPayload(totalItems: 17)
-        let note = Notification(
-            name: EditionMigrationCoordinator.migrationCompletedNotification,
-            object: payload,
-            userInfo: nil
-        )
+        let note = Notification(name: EditionMigrationCoordinator.migrationCompletedNotification, object: payload, userInfo: nil)
         XCTAssertEqual(EditionMigrationCoordinator.parseCompletedTotalItems(from: note), 17)
 
         XCTAssertTrue(EditionMigrationCoordinator.isMigrationURL(URL(string: "arras-store://migrate")!))
         XCTAssertFalse(EditionMigrationCoordinator.isMigrationURL(URL(string: "https://tryarras.tech/")!))
         XCTAssertFalse(EditionMigrationCoordinator.isMigrationURL(URL(string: "arras-store://settings")!))
 
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = TimeZone(secondsFromGMT: 0)!
-        let dec25 = utc.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 12))!
-        let dec26 = utc.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 0))!
-        XCTAssertEqual(MigrationOfferPolicy.activeOfferCode(now: dec25, calendar: utc), MigrationOfferPolicy.earlyUserOfferCode)
-        XCTAssertTrue(MigrationOfferPolicy.offerRedeemURL(now: dec25, calendar: utc).absoluteString.contains(MigrationOfferPolicy.earlyUserOfferCode))
-        XCTAssertNil(MigrationOfferPolicy.activeOfferCode(now: dec26, calendar: utc))
-        XCTAssertFalse(MigrationOfferPolicy.offerRedeemURL(now: dec26, calendar: utc).absoluteString.contains(MigrationOfferPolicy.earlyUserOfferCode))
+        let suiteName = "com.yashashwi.arras.migrationDismissal.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertTrue(EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(defaults: defaults))
+        EditionMigrationCoordinator.markFirstLaunchMigrationDismissed(defaults: defaults)
+        XCTAssertFalse(EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(defaults: defaults))
     }
 }
