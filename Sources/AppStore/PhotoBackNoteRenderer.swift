@@ -11,124 +11,46 @@ enum PhotoBackNoteRenderer {
 
     // MARK: - Public API
 
-    /// Renders a crisp archival card image for the back of a desktop photo.
-    /// Uses @2x pixel density up to 1200pt on the longest edge and @1x above to keep memory bounded.
-    static func renderBackCard(
-        note: PhotoBackNote?,
-        outerSize: CGSize,
-        cornerRadius: CGFloat,
-        seed: UUID
-    ) -> NSImage? {
-        guard outerSize.width >= 2, outerSize.height >= 2,
-              outerSize.width.isFinite, outerSize.height.isFinite else {
-            return nil
+    /// Renders an archival card image (@2x up to 1200pt longest edge, @1x above).
+    static func renderBackCard(note: PhotoBackNote?, outerSize: CGSize, cornerRadius: CGFloat, seed: UUID) -> NSImage? {
+        AppStoreGraphics.renderImage(size: outerSize) { ctx in
+            ctx.setAllowsFontSmoothing(true)
+            ctx.setShouldSmoothFonts(true)
+
+            let outer = CGRect(origin: .zero, size: outerSize)
+            let radius = AppStoreGraphics.clampFinite(cornerRadius, min: 0, max: min(outerSize.width, outerSize.height) * 0.5, fallback: 0)
+            let style = note?.paperStyle ?? .archivalCream
+            let palette = PaperPalette.palette(for: style)
+            let hasContent = note?.hasContent ?? false
+            let layout = CardLayout.make(for: style, in: outer, hasContent: hasContent)
+
+            ctx.saveGState()
+            if radius > 0.1 { ctx.addPath(cardPath(rect: outer, radius: radius)); ctx.clip() } else { ctx.clip(to: outer) }
+            drawPaperBase(in: ctx, outer: outer, style: style, palette: palette, seed: seed)
+            drawPaperDetails(in: ctx, outer: outer, cornerRadius: radius, style: style, palette: palette, layout: layout, hasContent: hasContent)
+            if let note, hasContent {
+                drawPopulatedNote(note, in: ctx, outer: outer, style: style, palette: palette, layout: layout)
+            } else {
+                drawEmptyState(in: ctx, outer: outer, palette: palette)
+            }
+            ctx.restoreGState()
+
+            let hairline = outer.insetBy(dx: 0.5, dy: 0.5)
+            if hairline.width > 0, hairline.height > 0 {
+                ctx.addPath(cardPath(rect: hairline, radius: max(0, radius - 0.5)))
+                ctx.setStrokeColor(palette.hairlineColor); ctx.setLineWidth(1.0); ctx.strokePath()
+            }
         }
-
-        let maxSide = max(outerSize.width, outerSize.height)
-        let scale: CGFloat = maxSide > 1200 ? 1.0 : 2.0
-        let pixelWidth = max(2, Int((outerSize.width * scale).rounded()))
-        let pixelHeight = max(2, Int((outerSize.height * scale).rounded()))
-
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: pixelWidth,
-                  height: pixelHeight,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else {
-            return nil
-        }
-
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.interpolationQuality = .high
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(true)
-        ctx.setShouldSmoothFonts(true)
-
-        let outerRect = CGRect(origin: .zero, size: outerSize)
-        let safeRadius = clamp(
-            cornerRadius.isFinite ? cornerRadius : 0,
-            min: 0,
-            max: min(outerSize.width, outerSize.height) * 0.5
-        )
-        let paperStyle = note?.paperStyle ?? .archivalCream
-        let palette = PaperPalette.palette(for: paperStyle)
-        let hasContent = note?.hasContent ?? false
-
-        ctx.saveGState()
-        clipToCard(in: ctx, rect: outerRect, cornerRadius: safeRadius)
-
-        drawPaperBase(
-            in: ctx,
-            outerRect: outerRect,
-            cornerRadius: safeRadius,
-            style: paperStyle,
-            palette: palette,
-            seed: seed
-        )
-
-        let layout = cardLayout(
-            for: paperStyle,
-            outerRect: outerRect,
-            hasContent: hasContent
-        )
-
-        drawPaperDetails(
-            in: ctx,
-            outerRect: outerRect,
-            cornerRadius: safeRadius,
-            style: paperStyle,
-            palette: palette,
-            layout: layout,
-            hasContent: hasContent
-        )
-
-        if let note, hasContent {
-            drawPopulatedNote(
-                note,
-                in: ctx,
-                outerRect: outerRect,
-                style: paperStyle,
-                palette: palette,
-                layout: layout
-            )
-        } else {
-            drawEmptyState(
-                in: ctx,
-                outerRect: outerRect,
-                palette: palette
-            )
-        }
-
-        ctx.restoreGState()
-
-        drawOuterHairline(in: ctx, outerRect: outerRect, cornerRadius: safeRadius, palette: palette)
-
-        guard let outputCG = ctx.makeImage() else { return nil }
-        return NSImage(cgImage: outputCG, size: outerSize)
     }
 
     /// Preferred built-in macOS handwriting font with italic serif fallback.
     static func handwritingFont(size: CGFloat) -> NSFont {
-        if let bradley = NSFont(name: "Bradley Hand", size: size) {
-            return bradley
+        for name in ["Bradley Hand", "Noteworthy", "Georgia-Italic"] {
+            if let font = NSFont(name: name, size: size) { return font }
         }
-        if let noteworthy = NSFont(name: "Noteworthy", size: size) {
-            return noteworthy
-        }
-        if let georgiaItalic = NSFont(name: "Georgia-Italic", size: size) {
-            return georgiaItalic
-        }
-        let serifDescriptor = NSFont.systemFont(ofSize: size)
-            .fontDescriptor
-            .withDesign(.serif)?
-            .withSymbolicTraits(.italic)
-        if let serifDescriptor, let italicSerif = NSFont(descriptor: serifDescriptor, size: size) {
-            return italicSerif
+        if let desc = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif)?.withSymbolicTraits(.italic),
+           let serif = NSFont(descriptor: desc, size: size) {
+            return serif
         }
         return NSFontManager.shared.convert(NSFont.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
     }
@@ -136,83 +58,37 @@ enum PhotoBackNoteRenderer {
     // MARK: - Paper Palettes
 
     private struct PaperPalette {
-        let topColor: CGColor
-        let bottomColor: CGColor
-        let grainLightColor: CGColor
-        let grainDarkColor: CGColor
-        let ruleColor: CGColor
-        let secondaryRuleColor: CGColor
-        let hairlineColor: CGColor
-        let primaryInk: NSColor
-        let metadataInk: NSColor
-        let emptyTitleInk: NSColor
-        let emptyCaptionInk: NSColor
+        let top, bottom, grainLight, grainDark, rule, secondaryRule, hairlineColor: CGColor
+        let primaryInk, metadataInk, emptyTitleInk, emptyCaptionInk: NSColor
 
         static func palette(for style: BackNotePaperStyle) -> PaperPalette {
+            let c = AppStoreGraphics.sRGBColor
+            func ink(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
             switch style {
             case .archivalCream:
-                // Warm museum cardstock centered on #F7F3EA.
-                return PaperPalette(
-                    topColor: sRGB(0.978, 0.963, 0.929),
-                    bottomColor: sRGB(0.958, 0.941, 0.904),
-                    grainLightColor: sRGB(1.0, 0.992, 0.975, alpha: 0.30),
-                    grainDarkColor: sRGB(0.58, 0.51, 0.41, alpha: 0.045),
-                    ruleColor: sRGB(0.55, 0.49, 0.40, alpha: 0.22),
-                    secondaryRuleColor: sRGB(0.55, 0.49, 0.40, alpha: 0.14),
-                    hairlineColor: sRGB(0.18, 0.15, 0.12, alpha: 0.13),
-                    primaryInk: NSColor(srgbRed: 0.19, green: 0.17, blue: 0.15, alpha: 0.92),
-                    metadataInk: NSColor(srgbRed: 0.42, green: 0.38, blue: 0.32, alpha: 0.80),
-                    emptyTitleInk: NSColor(srgbRed: 0.33, green: 0.30, blue: 0.26, alpha: 0.78),
-                    emptyCaptionInk: NSColor(srgbRed: 0.46, green: 0.42, blue: 0.37, alpha: 0.72)
-                )
-
+                return PaperPalette(top: c(0.978, 0.963, 0.929, 1), bottom: c(0.958, 0.941, 0.904, 1),
+                                    grainLight: c(1.0, 0.992, 0.975, 0.30), grainDark: c(0.58, 0.51, 0.41, 0.045),
+                                    rule: c(0.55, 0.49, 0.40, 0.22), secondaryRule: c(0.55, 0.49, 0.40, 0.14), hairlineColor: c(0.18, 0.15, 0.12, 0.13),
+                                    primaryInk: ink(0.19, 0.17, 0.15, 0.92), metadataInk: ink(0.42, 0.38, 0.32, 0.80),
+                                    emptyTitleInk: ink(0.33, 0.30, 0.26, 0.78), emptyCaptionInk: ink(0.46, 0.42, 0.37, 0.72))
             case .postcard:
-                // Classic matte postcard back centered on #F8F5EE.
-                return PaperPalette(
-                    topColor: sRGB(0.980, 0.969, 0.945),
-                    bottomColor: sRGB(0.962, 0.949, 0.919),
-                    grainLightColor: sRGB(1.0, 0.995, 0.985, alpha: 0.26),
-                    grainDarkColor: sRGB(0.52, 0.47, 0.40, alpha: 0.038),
-                    ruleColor: sRGB(0.46, 0.43, 0.38, alpha: 0.24),
-                    secondaryRuleColor: sRGB(0.46, 0.43, 0.38, alpha: 0.16),
-                    hairlineColor: sRGB(0.16, 0.14, 0.12, alpha: 0.13),
-                    primaryInk: NSColor(srgbRed: 0.18, green: 0.17, blue: 0.16, alpha: 0.92),
-                    metadataInk: NSColor(srgbRed: 0.40, green: 0.37, blue: 0.33, alpha: 0.78),
-                    emptyTitleInk: NSColor(srgbRed: 0.32, green: 0.30, blue: 0.27, alpha: 0.78),
-                    emptyCaptionInk: NSColor(srgbRed: 0.45, green: 0.42, blue: 0.38, alpha: 0.72)
-                )
-
+                return PaperPalette(top: c(0.980, 0.969, 0.945, 1), bottom: c(0.962, 0.949, 0.919, 1),
+                                    grainLight: c(1.0, 0.995, 0.985, 0.26), grainDark: c(0.52, 0.47, 0.40, 0.038),
+                                    rule: c(0.46, 0.43, 0.38, 0.24), secondaryRule: c(0.46, 0.43, 0.38, 0.16), hairlineColor: c(0.16, 0.14, 0.12, 0.13),
+                                    primaryInk: ink(0.18, 0.17, 0.16, 0.92), metadataInk: ink(0.40, 0.37, 0.33, 0.78),
+                                    emptyTitleInk: ink(0.32, 0.30, 0.27, 0.78), emptyCaptionInk: ink(0.45, 0.42, 0.38, 0.72))
             case .linedNotebook:
-                // Warm off-white notebook paper centered on #FAF9F5.
-                return PaperPalette(
-                    topColor: sRGB(0.986, 0.982, 0.969),
-                    bottomColor: sRGB(0.973, 0.969, 0.951),
-                    grainLightColor: sRGB(1.0, 1.0, 0.99, alpha: 0.22),
-                    grainDarkColor: sRGB(0.50, 0.48, 0.44, alpha: 0.028),
-                    ruleColor: sRGB(0.44, 0.64, 0.82, alpha: 0.25),
-                    secondaryRuleColor: sRGB(0.81, 0.45, 0.47, alpha: 0.23),
-                    hairlineColor: sRGB(0.16, 0.16, 0.16, alpha: 0.12),
-                    primaryInk: NSColor(srgbRed: 0.16, green: 0.19, blue: 0.25, alpha: 0.92),
-                    metadataInk: NSColor(srgbRed: 0.36, green: 0.40, blue: 0.48, alpha: 0.80),
-                    emptyTitleInk: NSColor(srgbRed: 0.30, green: 0.33, blue: 0.39, alpha: 0.78),
-                    emptyCaptionInk: NSColor(srgbRed: 0.43, green: 0.46, blue: 0.52, alpha: 0.72)
-                )
-
+                return PaperPalette(top: c(0.986, 0.982, 0.969, 1), bottom: c(0.973, 0.969, 0.951, 1),
+                                    grainLight: c(1.0, 1.0, 0.99, 0.22), grainDark: c(0.50, 0.48, 0.44, 0.028),
+                                    rule: c(0.44, 0.64, 0.82, 0.25), secondaryRule: c(0.81, 0.45, 0.47, 0.23), hairlineColor: c(0.16, 0.16, 0.16, 0.12),
+                                    primaryInk: ink(0.16, 0.19, 0.25, 0.92), metadataInk: ink(0.36, 0.40, 0.48, 0.80),
+                                    emptyTitleInk: ink(0.30, 0.33, 0.39, 0.78), emptyCaptionInk: ink(0.43, 0.46, 0.52, 0.72))
             case .darkSlate:
-                // Matte dark archival paper centered on #202226 with soft warm-white ink.
-                return PaperPalette(
-                    topColor: sRGB(0.137, 0.145, 0.161),
-                    bottomColor: sRGB(0.114, 0.122, 0.137),
-                    grainLightColor: sRGB(0.94, 0.92, 0.88, alpha: 0.032),
-                    grainDarkColor: sRGB(0.0, 0.0, 0.0, alpha: 0.10),
-                    ruleColor: sRGB(0.94, 0.92, 0.88, alpha: 0.11),
-                    secondaryRuleColor: sRGB(0.94, 0.92, 0.88, alpha: 0.08),
-                    hairlineColor: sRGB(1.0, 1.0, 1.0, alpha: 0.12),
-                    primaryInk: NSColor(srgbRed: 0.93, green: 0.91, blue: 0.87, alpha: 0.92),
-                    metadataInk: NSColor(srgbRed: 0.75, green: 0.73, blue: 0.69, alpha: 0.80),
-                    emptyTitleInk: NSColor(srgbRed: 0.84, green: 0.82, blue: 0.78, alpha: 0.80),
-                    emptyCaptionInk: NSColor(srgbRed: 0.68, green: 0.66, blue: 0.62, alpha: 0.72)
-                )
+                return PaperPalette(top: c(0.137, 0.145, 0.161, 1), bottom: c(0.114, 0.122, 0.137, 1),
+                                    grainLight: c(0.94, 0.92, 0.88, 0.032), grainDark: c(0, 0, 0, 0.10),
+                                    rule: c(0.94, 0.92, 0.88, 0.11), secondaryRule: c(0.94, 0.92, 0.88, 0.08), hairlineColor: c(1, 1, 1, 0.12),
+                                    primaryInk: ink(0.93, 0.91, 0.87, 0.92), metadataInk: ink(0.75, 0.73, 0.69, 0.80),
+                                    emptyTitleInk: ink(0.84, 0.82, 0.78, 0.80), emptyCaptionInk: ink(0.68, 0.66, 0.62, 0.72))
             }
         }
     }
@@ -221,672 +97,261 @@ enum PhotoBackNoteRenderer {
 
     private struct CardLayout {
         let contentRect: CGRect
-        let innerRuleInset: CGFloat
-        let notebookMarginX: CGFloat?
-        let notebookFirstRuleY: CGFloat?
-        let notebookLinePitch: CGFloat
-        let postcardDividerX: CGFloat?
-        let postcardStampRect: CGRect?
-        let postcardAddressZone: CGRect?
-    }
+        let innerRuleInset, notebookPitch: CGFloat
+        var notebookMarginX, notebookFirstRuleY, postcardDividerX: CGFloat?
+        var postcardStampRect, postcardAddressZone: CGRect?
 
-    private static func cardLayout(
-        for style: BackNotePaperStyle,
-        outerRect: CGRect,
-        hasContent: Bool
-    ) -> CardLayout {
-        let shortSide = min(outerRect.width, outerRect.height)
-        let basePadX = clamp(outerRect.width * 0.09, min: 12, max: 32)
-        let basePadY = clamp(outerRect.height * 0.09, min: 12, max: 30)
-        let innerRuleInset = clamp(shortSide * 0.048, min: 7, max: 16)
-        let notebookLinePitch = clamp(shortSide * 0.088, min: 15, max: 24)
+        static func make(for style: BackNotePaperStyle, in r: CGRect, hasContent: Bool) -> CardLayout {
+            let short = min(r.width, r.height)
+            let padX = AppStoreGraphics.clamp(r.width * 0.09, min: 12, max: 32)
+            let padY = AppStoreGraphics.clamp(r.height * 0.09, min: 12, max: 30)
+            let ruleInset = AppStoreGraphics.clamp(short * 0.048, min: 7, max: 16)
+            let pitch = AppStoreGraphics.clamp(short * 0.088, min: 15, max: 24)
 
-        switch style {
-        case .archivalCream, .darkSlate:
-            let contentInsetX = max(basePadX, innerRuleInset + clamp(shortSide * 0.042, min: 6, max: 16))
-            let contentInsetY = max(basePadY, innerRuleInset + clamp(shortSide * 0.042, min: 6, max: 16))
-            let contentRect = outerRect.insetBy(
-                dx: min(contentInsetX, outerRect.width * 0.25),
-                dy: min(contentInsetY, outerRect.height * 0.25)
-            )
-            return CardLayout(
-                contentRect: contentRect,
-                innerRuleInset: innerRuleInset,
-                notebookMarginX: nil,
-                notebookFirstRuleY: nil,
-                notebookLinePitch: notebookLinePitch,
-                postcardDividerX: nil,
-                postcardStampRect: nil,
-                postcardAddressZone: nil
-            )
-
-        case .linedNotebook:
-            let marginX: CGFloat? = outerRect.width >= 110
-                ? outerRect.minX + clamp(outerRect.width * 0.125, min: 20, max: 38)
-                : nil
-            let headerZoneHeight = clamp(outerRect.height * 0.15, min: 22, max: 38)
-            let firstRuleY = outerRect.maxY - headerZoneHeight
-            let leftX = marginX.map { $0 + clamp(outerRect.width * 0.032, min: 7, max: 14) } ?? basePadX
-            let rightX = outerRect.maxX - basePadX
-            let topPad = clamp(outerRect.height * 0.045, min: 6, max: 12)
-            let contentRect = CGRect(
-                x: min(leftX, outerRect.midX),
-                y: outerRect.minY + basePadY,
-                width: max(8, rightX - min(leftX, outerRect.midX)),
-                height: max(8, outerRect.height - basePadY - topPad)
-            )
-            return CardLayout(
-                contentRect: contentRect,
-                innerRuleInset: innerRuleInset,
-                notebookMarginX: marginX,
-                notebookFirstRuleY: firstRuleY,
-                notebookLinePitch: notebookLinePitch,
-                postcardDividerX: nil,
-                postcardStampRect: nil,
-                postcardAddressZone: nil
-            )
-
-        case .postcard:
-            let showSplit = outerRect.width >= 190 && outerRect.height >= 120
-            let showStamp = outerRect.width >= 145 && outerRect.height >= 96
-            let dividerX: CGFloat? = showSplit ? (outerRect.minX + outerRect.width * 0.56) : nil
-
-            let stampRect: CGRect?
-            if showStamp {
-                let stampWidth = clamp(outerRect.width * 0.145, min: 24, max: 46)
-                let stampHeight = min(outerRect.height * 0.36, clamp(stampWidth * 1.22, min: 28, max: 56))
-                stampRect = CGRect(
-                    x: outerRect.maxX - basePadX - stampWidth,
-                    y: outerRect.maxY - basePadY - stampHeight,
-                    width: stampWidth,
-                    height: stampHeight
-                )
-            } else {
-                stampRect = nil
-            }
-
-            let addressZone: CGRect?
-            if let dividerX, let stampRect, outerRect.height >= 125 {
-                let gap = clamp(outerRect.width * 0.038, min: 8, max: 16)
-                let addrLeft = dividerX + gap
-                let addrRight = outerRect.maxX - basePadX
-                let addrTop = stampRect.minY - clamp(outerRect.height * 0.06, min: 8, max: 16)
-                let addrBottom = outerRect.minY + basePadY + clamp(outerRect.height * 0.04, min: 4, max: 12)
-                if addrRight - addrLeft >= 40, addrTop - addrBottom >= 28 {
-                    addressZone = CGRect(
-                        x: addrLeft,
-                        y: addrBottom,
-                        width: addrRight - addrLeft,
-                        height: addrTop - addrBottom
-                    )
-                } else {
-                    addressZone = nil
+            switch style {
+            case .archivalCream, .darkSlate:
+                let extra = AppStoreGraphics.clamp(short * 0.042, min: 6, max: 16)
+                let content = r.insetBy(dx: min(max(padX, ruleInset + extra), r.width * 0.25), dy: min(max(padY, ruleInset + extra), r.height * 0.25))
+                return CardLayout(contentRect: content, innerRuleInset: ruleInset, notebookPitch: pitch)
+            case .linedNotebook:
+                let marginX: CGFloat? = r.width >= 110 ? r.minX + AppStoreGraphics.clamp(r.width * 0.125, min: 20, max: 38) : nil
+                let firstRuleY = r.maxY - AppStoreGraphics.clamp(r.height * 0.15, min: 22, max: 38)
+                let leftX = min(marginX.map { $0 + AppStoreGraphics.clamp(r.width * 0.032, min: 7, max: 14) } ?? padX, r.midX)
+                let topPad = AppStoreGraphics.clamp(r.height * 0.045, min: 6, max: 12)
+                return CardLayout(contentRect: CGRect(x: leftX, y: r.minY + padY, width: max(8, r.maxX - padX - leftX), height: max(8, r.height - padY - topPad)),
+                                  innerRuleInset: ruleInset, notebookPitch: pitch, notebookMarginX: marginX, notebookFirstRuleY: firstRuleY)
+            case .postcard:
+                let dividerX: CGFloat? = (r.width >= 190 && r.height >= 120) ? (r.minX + r.width * 0.56) : nil
+                var stamp: CGRect?, address: CGRect?
+                if r.width >= 145 && r.height >= 96 {
+                    let sw = AppStoreGraphics.clamp(r.width * 0.145, min: 24, max: 46)
+                    let sh = min(r.height * 0.36, AppStoreGraphics.clamp(sw * 1.22, min: 28, max: 56))
+                    stamp = CGRect(x: r.maxX - padX - sw, y: r.maxY - padY - sh, width: sw, height: sh)
                 }
-            } else {
-                addressZone = nil
+                if let dividerX, let stamp, r.height >= 125 {
+                    let left = dividerX + AppStoreGraphics.clamp(r.width * 0.038, min: 8, max: 16), right = r.maxX - padX
+                    let top = stamp.minY - AppStoreGraphics.clamp(r.height * 0.06, min: 8, max: 16)
+                    let bottom = r.minY + padY + AppStoreGraphics.clamp(r.height * 0.04, min: 4, max: 12)
+                    if right - left >= 40, top - bottom >= 28 { address = CGRect(x: left, y: bottom, width: right - left, height: top - bottom) }
+                }
+                let content = (dividerX != nil && hasContent)
+                    ? CGRect(x: r.minX + padX, y: r.minY + padY,
+                             width: max(12, (dividerX! - AppStoreGraphics.clamp(r.width * 0.035, min: 8, max: 14)) - (r.minX + padX)),
+                             height: max(12, r.height - padY * 2))
+                    : r.insetBy(dx: min(padX, r.width * 0.25), dy: min(padY, r.height * 0.25))
+                return CardLayout(contentRect: content, innerRuleInset: ruleInset, notebookPitch: pitch,
+                                  postcardDividerX: dividerX, postcardStampRect: stamp, postcardAddressZone: address)
             }
+        }
+    }
 
-            let contentRect: CGRect
-            if let dividerX, hasContent {
-                let gap = clamp(outerRect.width * 0.035, min: 8, max: 14)
-                let width = max(12, (dividerX - gap) - (outerRect.minX + basePadX))
-                contentRect = CGRect(
-                    x: outerRect.minX + basePadX,
-                    y: outerRect.minY + basePadY,
-                    width: width,
-                    height: max(12, outerRect.height - basePadY * 2)
-                )
-            } else {
-                contentRect = outerRect.insetBy(
-                    dx: min(basePadX, outerRect.width * 0.25),
-                    dy: min(basePadY, outerRect.height * 0.25)
-                )
+    // MARK: - Paper & Detail Rendering
+
+    private static func cardPath(rect: CGRect, radius: CGFloat) -> CGPath {
+        radius > 0.1 ? CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil) : CGPath(rect: rect, transform: nil)
+    }
+
+    private static func drawPaperBase(in ctx: CGContext, outer: CGRect, style: BackNotePaperStyle, palette: PaperPalette, seed: UUID) {
+        if let grad = CGGradient(colorsSpace: AppStoreGraphics.sRGBColorSpace, colors: [palette.top, palette.bottom] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: outer.midX, y: outer.maxY), end: CGPoint(x: outer.midX, y: outer.minY), options: [])
+        } else {
+            ctx.setFillColor(palette.top); ctx.fill(outer)
+        }
+
+        ctx.saveGState(); defer { ctx.restoreGState() }
+        var rng = DeterministicRNG(uuid: seed)
+        let area = outer.width * outer.height
+        let density: CGFloat = (style == .archivalCream || style == .darkSlate) ? 1.0 : 0.65
+        let halfFlecks = Int(AppStoreGraphics.clamp((area / 280.0) * density, min: 45, max: 420)) / 2
+
+        for color in [palette.grainDark, palette.grainLight] {
+            ctx.setFillColor(color)
+            for _ in 0..<halfFlecks {
+                let s = 0.6 + rng.nextUnit() * 1.15
+                ctx.fill(CGRect(x: outer.minX + rng.nextUnit() * outer.width, y: outer.minY + rng.nextUnit() * outer.height, width: s, height: s))
             }
-
-            return CardLayout(
-                contentRect: contentRect,
-                innerRuleInset: innerRuleInset,
-                notebookMarginX: nil,
-                notebookFirstRuleY: nil,
-                notebookLinePitch: notebookLinePitch,
-                postcardDividerX: dividerX,
-                postcardStampRect: stampRect,
-                postcardAddressZone: addressZone
-            )
         }
-    }
-
-    // MARK: - Paper Rendering
-
-    private static func clipToCard(in ctx: CGContext, rect: CGRect, cornerRadius: CGFloat) {
-        if cornerRadius > 0.1 {
-            let path = CGPath(
-                roundedRect: rect,
-                cornerWidth: cornerRadius,
-                cornerHeight: cornerRadius,
-                transform: nil
-            )
-            ctx.addPath(path)
-            ctx.clip()
-        } else {
-            ctx.clip(to: rect)
-        }
-    }
-
-    private static func drawPaperBase(
-        in ctx: CGContext,
-        outerRect: CGRect,
-        cornerRadius: CGFloat,
-        style: BackNotePaperStyle,
-        palette: PaperPalette,
-        seed: UUID
-    ) {
-        _ = cornerRadius
-        if let gradient = CGGradient(
-            colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-            colors: [palette.topColor, palette.bottomColor] as CFArray,
-            locations: [0.0, 1.0]
-        ) {
-            ctx.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: outerRect.midX, y: outerRect.maxY),
-                end: CGPoint(x: outerRect.midX, y: outerRect.minY),
-                options: []
-            )
-        } else {
-            ctx.setFillColor(palette.topColor)
-            ctx.fill(outerRect)
-        }
-
-        drawOrganicPaperGrain(in: ctx, outerRect: outerRect, style: style, palette: palette, seed: seed)
-    }
-
-    private static func drawOrganicPaperGrain(
-        in ctx: CGContext,
-        outerRect: CGRect,
-        style: BackNotePaperStyle,
-        palette: PaperPalette,
-        seed: UUID
-    ) {
-        ctx.saveGState()
-        defer { ctx.restoreGState() }
-
-        var rng = SeededGenerator(seed: seed)
-        let area = outerRect.width * outerRect.height
-        let densityFactor: CGFloat = (style == .archivalCream || style == .darkSlate) ? 1.0 : 0.65
-        let fleckCount = Int(clamp((area / 280.0) * densityFactor, min: 45, max: 420))
-
-        // Tiny tactile paper pores / mineral flecks.
-        for index in 0..<fleckCount {
-            let x = outerRect.minX + rng.nextUnit() * outerRect.width
-            let y = outerRect.minY + rng.nextUnit() * outerRect.height
-            let size = 0.6 + rng.nextUnit() * 1.15
-            ctx.setFillColor((index & 1) == 0 ? palette.grainDarkColor : palette.grainLightColor)
-            ctx.fill(CGRect(x: x, y: y, width: size, height: size))
-        }
-
-        // Subtle short cotton rag fibers on museum cardstock and matte slate.
-        if style == .archivalCream || style == .darkSlate || style == .postcard {
-            let fiberCount = Int(clamp((area / 2400.0) * densityFactor, min: 10, max: 56))
-            ctx.setStrokeColor(palette.grainDarkColor)
-            ctx.setLineWidth(0.6)
-            for _ in 0..<fiberCount {
-                let x = outerRect.minX + rng.nextUnit() * outerRect.width
-                let y = outerRect.minY + rng.nextUnit() * outerRect.height
-                let length = 3.0 + rng.nextUnit() * 6.5
-                let angle = rng.nextUnit() * .pi
-                let dx = cos(angle) * length
-                let dy = sin(angle) * length
-                ctx.move(to: CGPoint(x: x, y: y))
-                ctx.addLine(to: CGPoint(x: x + dx, y: y + dy))
+        if style != .linedNotebook {
+            ctx.setStrokeColor(palette.grainDark); ctx.setLineWidth(0.6)
+            for _ in 0..<Int(AppStoreGraphics.clamp((area / 2400.0) * density, min: 10, max: 56)) {
+                let x = outer.minX + rng.nextUnit() * outer.width, y = outer.minY + rng.nextUnit() * outer.height
+                let len = 3.0 + rng.nextUnit() * 6.5, angle = rng.nextUnit() * .pi
+                ctx.move(to: CGPoint(x: x, y: y)); ctx.addLine(to: CGPoint(x: x + cos(angle) * len, y: y + sin(angle) * len))
             }
             ctx.strokePath()
         }
     }
 
     private static func drawPaperDetails(
-        in ctx: CGContext,
-        outerRect: CGRect,
-        cornerRadius: CGFloat,
-        style: BackNotePaperStyle,
-        palette: PaperPalette,
-        layout: CardLayout,
-        hasContent: Bool
+        in ctx: CGContext, outer: CGRect, cornerRadius: CGFloat, style: BackNotePaperStyle,
+        palette: PaperPalette, layout: CardLayout, hasContent: Bool
     ) {
-        ctx.saveGState()
-        defer { ctx.restoreGState() }
-
+        ctx.saveGState(); defer { ctx.restoreGState() }
         switch style {
         case .archivalCream, .darkSlate:
             let inset = layout.innerRuleInset
-            guard outerRect.width > inset * 2 + 12, outerRect.height > inset * 2 + 12 else { return }
-            let ruleRect = outerRect.insetBy(dx: inset, dy: inset)
-            let innerRadius = max(0, cornerRadius - inset * 0.55)
-            let path = innerRadius > 0.5
-                ? CGPath(roundedRect: ruleRect, cornerWidth: innerRadius, cornerHeight: innerRadius, transform: nil)
-                : CGPath(rect: ruleRect, transform: nil)
-            ctx.addPath(path)
-            ctx.setStrokeColor(palette.ruleColor)
-            ctx.setLineWidth(0.75)
-            ctx.strokePath()
+            guard outer.width > inset * 2 + 12, outer.height > inset * 2 + 12 else { return }
+            ctx.addPath(cardPath(rect: outer.insetBy(dx: inset, dy: inset), radius: max(0, cornerRadius - inset * 0.55)))
+            ctx.setStrokeColor(palette.rule); ctx.setLineWidth(0.75); ctx.strokePath()
 
         case .postcard:
-            let alphaScale: CGFloat = hasContent ? 1.0 : 0.65
-            if let dividerX = layout.postcardDividerX {
-                let vInset = clamp(outerRect.height * 0.11, min: 12, max: 28)
-                ctx.setStrokeColor(palette.ruleColor.copy(alpha: palette.ruleColor.alpha * alphaScale) ?? palette.ruleColor)
-                ctx.setLineWidth(0.75)
-                ctx.move(to: CGPoint(x: dividerX, y: outerRect.minY + vInset))
-                ctx.addLine(to: CGPoint(x: dividerX, y: outerRect.maxY - vInset))
-                ctx.strokePath()
+            let scale: CGFloat = hasContent ? 1.0 : 0.65
+            let primary = palette.rule.copy(alpha: palette.rule.alpha * scale) ?? palette.rule
+            let secondary = palette.secondaryRule.copy(alpha: palette.secondaryRule.alpha * scale) ?? palette.secondaryRule
+            if let x = layout.postcardDividerX {
+                let vInset = AppStoreGraphics.clamp(outer.height * 0.11, min: 12, max: 28)
+                ctx.setStrokeColor(primary); ctx.setLineWidth(0.75)
+                ctx.move(to: CGPoint(x: x, y: outer.minY + vInset)); ctx.addLine(to: CGPoint(x: x, y: outer.maxY - vInset)); ctx.strokePath()
             }
-
-            if let stampRect = layout.postcardStampRect {
-                let stampStroke = palette.ruleColor.copy(alpha: palette.ruleColor.alpha * alphaScale) ?? palette.ruleColor
-                let innerStampStroke = palette.secondaryRuleColor.copy(alpha: palette.secondaryRuleColor.alpha * alphaScale) ?? palette.secondaryRuleColor
-
-                ctx.setStrokeColor(stampStroke)
-                ctx.setLineWidth(0.75)
-                ctx.stroke(stampRect)
-
-                let innerBox = stampRect.insetBy(dx: 2.5, dy: 2.5)
-                if innerBox.width > 6, innerBox.height > 6 {
-                    ctx.setStrokeColor(innerStampStroke)
-                    ctx.setLineWidth(0.5)
-                    ctx.setLineDash(phase: 0, lengths: [2.0, 2.0])
-                    ctx.stroke(innerBox)
-                    ctx.setLineDash(phase: 0, lengths: [])
+            if let stamp = layout.postcardStampRect {
+                ctx.setStrokeColor(primary); ctx.setLineWidth(0.75); ctx.stroke(stamp)
+                let inner = stamp.insetBy(dx: 2.5, dy: 2.5)
+                if inner.width > 6, inner.height > 6 {
+                    ctx.setStrokeColor(secondary); ctx.setLineWidth(0.5); ctx.setLineDash(phase: 0, lengths: [2, 2])
+                    ctx.stroke(inner); ctx.setLineDash(phase: 0, lengths: [])
                 }
             }
-
-            if let addressZone = layout.postcardAddressZone {
-                let lineCount = addressZone.height >= 74 ? 4 : 3
-                let step = addressZone.height / CGFloat(lineCount)
-                let lineStroke = palette.secondaryRuleColor.copy(alpha: palette.secondaryRuleColor.alpha * alphaScale) ?? palette.secondaryRuleColor
-                ctx.setStrokeColor(lineStroke)
-                ctx.setLineWidth(0.75)
-                for row in 0..<lineCount {
-                    let y = addressZone.maxY - CGFloat(row + 1) * step + step * 0.25
-                    ctx.move(to: CGPoint(x: addressZone.minX, y: y))
-                    ctx.addLine(to: CGPoint(x: addressZone.maxX, y: y))
+            if let zone = layout.postcardAddressZone {
+                let rows = zone.height >= 74 ? 4 : 3, step = zone.height / CGFloat(rows)
+                ctx.setStrokeColor(secondary); ctx.setLineWidth(0.75)
+                for row in 0..<rows {
+                    let y = zone.maxY - CGFloat(row + 1) * step + step * 0.25
+                    ctx.move(to: CGPoint(x: zone.minX, y: y)); ctx.addLine(to: CGPoint(x: zone.maxX, y: y))
                 }
                 ctx.strokePath()
             }
 
         case .linedNotebook:
-            let pitch = layout.notebookLinePitch
-            let bottomMargin = clamp(outerRect.height * 0.08, min: 10, max: 24)
-            let firstRuleY = layout.notebookFirstRuleY ?? (outerRect.maxY - clamp(outerRect.height * 0.15, min: 22, max: 38))
-
-            ctx.setStrokeColor(palette.ruleColor)
-            ctx.setLineWidth(0.75)
-            var y = firstRuleY
-            while y >= outerRect.minY + bottomMargin {
+            let bottomMargin = AppStoreGraphics.clamp(outer.height * 0.08, min: 10, max: 24)
+            var y = layout.notebookFirstRuleY ?? (outer.maxY - 26)
+            ctx.setStrokeColor(palette.rule); ctx.setLineWidth(0.75)
+            while y >= outer.minY + bottomMargin {
                 let alignedY = floor(y) + 0.5
-                ctx.move(to: CGPoint(x: outerRect.minX, y: alignedY))
-                ctx.addLine(to: CGPoint(x: outerRect.maxX, y: alignedY))
-                y -= pitch
+                ctx.move(to: CGPoint(x: outer.minX, y: alignedY)); ctx.addLine(to: CGPoint(x: outer.maxX, y: alignedY))
+                y -= layout.notebookPitch
             }
             ctx.strokePath()
-
             if let marginX = layout.notebookMarginX {
-                let alignedX = floor(marginX) + 0.5
-                ctx.setStrokeColor(palette.secondaryRuleColor)
-                ctx.setLineWidth(0.8)
-                ctx.move(to: CGPoint(x: alignedX, y: outerRect.minY))
-                ctx.addLine(to: CGPoint(x: alignedX, y: outerRect.maxY))
-                ctx.strokePath()
+                let x = floor(marginX) + 0.5
+                ctx.setStrokeColor(palette.secondaryRule); ctx.setLineWidth(0.8)
+                ctx.move(to: CGPoint(x: x, y: outer.minY)); ctx.addLine(to: CGPoint(x: x, y: outer.maxY)); ctx.strokePath()
             }
         }
-    }
-
-    private static func drawOuterHairline(
-        in ctx: CGContext,
-        outerRect: CGRect,
-        cornerRadius: CGFloat,
-        palette: PaperPalette
-    ) {
-        let insetRect = outerRect.insetBy(dx: 0.5, dy: 0.5)
-        guard insetRect.width > 0, insetRect.height > 0 else { return }
-        let radius = max(0, cornerRadius - 0.5)
-        let path = radius > 0.1
-            ? CGPath(roundedRect: insetRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            : CGPath(rect: insetRect, transform: nil)
-        ctx.addPath(path)
-        ctx.setStrokeColor(palette.hairlineColor)
-        ctx.setLineWidth(1.0)
-        ctx.strokePath()
     }
 
     // MARK: - Typography & Content Drawing
 
     private static func drawPopulatedNote(
-        _ note: PhotoBackNote,
-        in ctx: CGContext,
-        outerRect: CGRect,
-        style: BackNotePaperStyle,
-        palette: PaperPalette,
-        layout: CardLayout
+        _ note: PhotoBackNote, in ctx: CGContext, outer: CGRect, style: BackNotePaperStyle, palette: PaperPalette, layout: CardLayout
     ) {
-        let shortSide = min(outerRect.width, outerRect.height)
-        let contentRect = layout.contentRect
-        guard contentRect.width >= 16, contentRect.height >= 16 else { return }
+        let short = min(outer.width, outer.height), content = layout.contentRect
+        guard content.width >= 16, content.height >= 16 else { return }
 
-        let datePart = note.dateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let locationPart = note.locationLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let metadataText = [datePart, locationPart].filter { !$0.isEmpty }.joined(separator: " · ")
+        let metadata = [note.dateLabel, note.locationLabel].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
         let bodyText = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var bodyTopY = (style == .linedNotebook ? layout.notebookFirstRuleY.map { $0 - 2 } : nil) ?? content.maxY
 
-        var bodyTopY = (style == .linedNotebook ? layout.notebookFirstRuleY.map { $0 - 2 } : nil) ?? contentRect.maxY
+        if !metadata.isEmpty {
+            let metaSize = AppStoreGraphics.clamp(short * 0.042, min: 8.5, max: 11.5)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: metaSize, weight: .medium),
+                                                        .foregroundColor: palette.metadataInk, .kern: max(0.8, metaSize * 0.11)]
+            let raw = CTLineCreateWithAttributedString(NSAttributedString(string: metadata.localizedUppercase, attributes: attrs))
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attrs))
+            let line = CTLineCreateTruncatedLine(raw, Double(content.width), .end, ellipsis) ?? raw
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
 
-        // 1. Header metadata row in small uppercase tracking ink.
-        if !metadataText.isEmpty {
-            let metaFontSize = clamp(shortSide * 0.042, min: 8.5, max: 11.5)
-            let metaFont = NSFont.systemFont(ofSize: metaFontSize, weight: .medium)
-            let metaAttrs: [NSAttributedString.Key: Any] = [
-                .font: metaFont,
-                .foregroundColor: palette.metadataInk,
-                .kern: max(0.8, metaFontSize * 0.11),
-            ]
-            let attributedMeta = NSAttributedString(
-                string: metadataText.localizedUppercase,
-                attributes: metaAttrs
-            )
-            let rawLine = CTLineCreateWithAttributedString(attributedMeta)
-            let ellipsisToken = CTLineCreateWithAttributedString(
-                NSAttributedString(string: "…", attributes: metaAttrs)
-            )
-            let drawnLine = CTLineCreateTruncatedLine(
-                rawLine,
-                Double(contentRect.width),
-                .end,
-                ellipsisToken
-            ) ?? rawLine
+            let baselineY = (style == .linedNotebook && layout.notebookFirstRuleY != nil)
+                ? max(layout.notebookFirstRuleY! + descent + 4, (outer.maxY + layout.notebookFirstRuleY!) * 0.5 - (ascent - descent) * 0.5)
+                : content.maxY - ascent
 
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            _ = CTLineGetTypographicBounds(drawnLine, &ascent, &descent, nil)
-
-            let baselineY: CGFloat
-            if style == .linedNotebook, let firstRuleY = layout.notebookFirstRuleY {
-                // Rest metadata cleanly in the top notebook header margin above the first rule.
-                baselineY = max(firstRuleY + descent + 4, (outerRect.maxY + firstRuleY) * 0.5 - (ascent - descent) * 0.5)
-            } else {
-                baselineY = contentRect.maxY - ascent
-            }
-
-            ctx.saveGState()
-            ctx.clip(to: contentRect)
-            ctx.textMatrix = .identity
-            ctx.textPosition = CGPoint(x: contentRect.minX, y: baselineY)
-            CTLineDraw(drawnLine, ctx)
-            ctx.restoreGState()
+            ctx.saveGState(); ctx.clip(to: content); ctx.textMatrix = .identity
+            ctx.textPosition = CGPoint(x: content.minX, y: baselineY); CTLineDraw(line, ctx); ctx.restoreGState()
 
             if style != .linedNotebook {
-                let headerBottomY = baselineY - descent
-                let separatorGap = clamp(shortSide * 0.028, min: 5, max: 9)
-                let separatorY = headerBottomY - separatorGap
-
-                if !bodyText.isEmpty && separatorY > contentRect.minY + 12 {
-                    ctx.saveGState()
-                    ctx.setStrokeColor(palette.secondaryRuleColor)
-                    ctx.setLineWidth(0.65)
-                    let alignedY = floor(separatorY) + 0.5
-                    ctx.move(to: CGPoint(x: contentRect.minX, y: alignedY))
-                    ctx.addLine(to: CGPoint(x: contentRect.maxX, y: alignedY))
-                    ctx.strokePath()
-                    ctx.restoreGState()
+                let sepY = baselineY - descent - AppStoreGraphics.clamp(short * 0.028, min: 5, max: 9)
+                if !bodyText.isEmpty && sepY > content.minY + 12 {
+                    ctx.saveGState(); ctx.setStrokeColor(palette.secondaryRule); ctx.setLineWidth(0.65)
+                    let y = floor(sepY) + 0.5
+                    ctx.move(to: CGPoint(x: content.minX, y: y)); ctx.addLine(to: CGPoint(x: content.maxX, y: y)); ctx.strokePath(); ctx.restoreGState()
                 }
-
-                bodyTopY = separatorY - clamp(shortSide * 0.036, min: 6, max: 12)
+                bodyTopY = sepY - AppStoreGraphics.clamp(short * 0.036, min: 6, max: 12)
             }
         }
 
-        // 2. Body note rendered via Core Text CTFramesetter with safe clipping and graceful fitting.
         guard !bodyText.isEmpty else { return }
-
-        let bodyRect = CGRect(
-            x: contentRect.minX,
-            y: contentRect.minY,
-            width: contentRect.width,
-            height: bodyTopY - contentRect.minY
-        )
+        let bodyRect = CGRect(x: content.minX, y: content.minY, width: content.width, height: bodyTopY - content.minY)
         guard bodyRect.width >= 16, bodyRect.height >= 12 else { return }
 
-        var baseBodySize: CGFloat = note.useHandwritingFont
-            ? clamp(shortSide * 0.066, min: 11.5, max: 18.5)
-            : clamp(shortSide * 0.052, min: 10.5, max: 15.5)
-        if style == .linedNotebook {
-            // Keep line height aligned to the horizontal notebook rules.
-            baseBodySize = min(baseBodySize, max(10.0, layout.notebookLinePitch * 0.76))
-        }
+        var baseSize = note.useHandwritingFont
+            ? AppStoreGraphics.clamp(short * 0.066, min: 11.5, max: 18.5)
+            : AppStoreGraphics.clamp(short * 0.052, min: 10.5, max: 15.5)
+        if style == .linedNotebook { baseSize = min(baseSize, max(10.0, layout.notebookPitch * 0.76)) }
 
-        let attributedBody = makeFittedBodyAttributedString(
-            text: bodyText,
-            baseSize: baseBodySize,
-            useHandwriting: note.useHandwritingFont,
-            style: style,
-            notebookPitch: layout.notebookLinePitch,
-            inkColor: palette.primaryInk,
-            targetRect: bodyRect
-        )
-
-        let framesetter = CTFramesetterCreateWithAttributedString(attributedBody)
-        let framePath = CGPath(rect: bodyRect, transform: nil)
-        let frame = CTFramesetterCreateFrame(
-            framesetter,
-            CFRange(location: 0, length: 0),
-            framePath,
-            nil
-        )
-
-        ctx.saveGState()
-        ctx.clip(to: bodyRect)
-        ctx.textMatrix = .identity
-        CTFrameDraw(frame, ctx)
-        ctx.restoreGState()
+        let framesetter = makeFittedBodyFramesetter(text: bodyText, baseSize: baseSize, useHandwriting: note.useHandwritingFont,
+                                                    style: style, pitch: layout.notebookPitch, ink: palette.primaryInk, target: bodyRect)
+        drawTextFrame(framesetter, in: bodyRect, clipRect: bodyRect, ctx: ctx)
     }
 
-    private static func makeFittedBodyAttributedString(
-        text: String,
-        baseSize: CGFloat,
-        useHandwriting: Bool,
-        style: BackNotePaperStyle,
-        notebookPitch: CGFloat,
-        inkColor: NSColor,
-        targetRect: CGRect
-    ) -> NSAttributedString {
+    private static func makeFittedBodyFramesetter(
+        text: String, baseSize: CGFloat, useHandwriting: Bool, style: BackNotePaperStyle, pitch: CGFloat, ink: NSColor, target: CGRect
+    ) -> CTFramesetter {
         let minSize: CGFloat = useHandwriting ? 10.0 : 9.5
-        let candidateFactors: [CGFloat] = [1.0, 0.88, 0.78]
-
-        var chosen = buildBodyAttributedString(
-            text: text,
-            fontSize: baseSize,
-            useHandwriting: useHandwriting,
-            style: style,
-            notebookPitch: notebookPitch,
-            inkColor: inkColor
-        )
-
-        for factor in candidateFactors {
-            let candidateSize = max(minSize, (baseSize * factor).rounded(.toNearestOrAwayFromZero))
-            let candidate = buildBodyAttributedString(
-                text: text,
-                fontSize: candidateSize,
-                useHandwriting: useHandwriting,
-                style: style,
-                notebookPitch: notebookPitch,
-                inkColor: inkColor
-            )
-            chosen = candidate
-
-            let framesetter = CTFramesetterCreateWithAttributedString(candidate)
-            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-                framesetter,
-                CFRange(location: 0, length: 0),
-                nil,
-                CGSize(width: targetRect.width, height: CGFloat.greatestFiniteMagnitude),
-                nil
-            )
-            if suggested.height <= targetRect.height + 1.0 {
-                break
+        var lastFramesetter: CTFramesetter!
+        for factor in [CGFloat(1.0), 0.88, 0.78] {
+            let size = max(minSize, (baseSize * factor).rounded(.toNearestOrAwayFromZero))
+            let para = NSMutableParagraphStyle()
+            para.alignment = .left; para.lineBreakMode = .byWordWrapping; para.paragraphSpacing = size * 0.45
+            if style == .linedNotebook {
+                let linePitch = max(size * 1.25, pitch)
+                para.minimumLineHeight = linePitch; para.maximumLineHeight = linePitch
+            } else {
+                para.lineSpacing = size * 0.28
             }
+            let font = useHandwriting ? handwritingFont(size: size) : NSFont.systemFont(ofSize: size, weight: .regular)
+            let fs = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: para]))
+            lastFramesetter = fs
+            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: 0), nil, CGSize(width: target.width, height: .greatestFiniteMagnitude), nil)
+            if suggested.height <= target.height + 1.0 { return fs }
         }
-
-        return chosen
+        return lastFramesetter
     }
 
-    private static func buildBodyAttributedString(
-        text: String,
-        fontSize: CGFloat,
-        useHandwriting: Bool,
-        style: BackNotePaperStyle,
-        notebookPitch: CGFloat,
-        inkColor: NSColor
-    ) -> NSAttributedString {
-        let font = useHandwriting
-            ? handwritingFont(size: fontSize)
-            : NSFont.systemFont(ofSize: fontSize, weight: .regular)
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .left
-        paragraph.lineBreakMode = .byWordWrapping
-        if style == .linedNotebook {
-            // Match line advance to the ruled pitch so lines sit cleanly along the paper rules.
-            let targetPitch = max(fontSize * 1.25, notebookPitch)
-            paragraph.minimumLineHeight = targetPitch
-            paragraph.maximumLineHeight = targetPitch
-        } else {
-            paragraph.lineSpacing = fontSize * 0.28
-        }
-        paragraph.paragraphSpacing = fontSize * 0.45
-
-        return NSAttributedString(
-            string: text,
-            attributes: [
-                .font: font,
-                .foregroundColor: inkColor,
-                .paragraphStyle: paragraph,
-            ]
-        )
-    }
-
-    private static func drawEmptyState(
-        in ctx: CGContext,
-        outerRect: CGRect,
-        palette: PaperPalette
-    ) {
-        let shortSide = min(outerRect.width, outerRect.height)
-        let padX = clamp(outerRect.width * 0.12, min: 12, max: 36)
-        let padY = clamp(outerRect.height * 0.12, min: 12, max: 32)
-        let bounds = outerRect.insetBy(
-            dx: min(padX, outerRect.width * 0.25),
-            dy: min(padY, outerRect.height * 0.25)
-        )
+    private static func drawEmptyState(in ctx: CGContext, outer: CGRect, palette: PaperPalette) {
+        let short = min(outer.width, outer.height)
+        let bounds = outer.insetBy(dx: min(AppStoreGraphics.clamp(outer.width * 0.12, min: 12, max: 36), outer.width * 0.25),
+                                   dy: min(AppStoreGraphics.clamp(outer.height * 0.12, min: 12, max: 32), outer.height * 0.25))
         guard bounds.width >= 20, bounds.height >= 16 else { return }
 
-        let titleSize = clamp(shortSide * 0.056, min: 10.0, max: 14.0)
-        let captionSize = clamp(shortSide * 0.045, min: 8.5, max: 11.5)
+        let titlePara = NSMutableParagraphStyle()
+        titlePara.alignment = .center; titlePara.lineBreakMode = .byWordWrapping
+        titlePara.paragraphSpacing = AppStoreGraphics.clamp(short * 0.025, min: 4, max: 8)
+        let captionPara = NSMutableParagraphStyle()
+        captionPara.alignment = .center; captionPara.lineBreakMode = .byWordWrapping; captionPara.lineSpacing = 2.0
 
-        let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.alignment = .center
-        titleParagraph.lineBreakMode = .byWordWrapping
-        titleParagraph.paragraphSpacing = clamp(shortSide * 0.025, min: 4, max: 8)
+        let combined = NSMutableAttributedString(string: "No note on the back yet.", attributes: [
+            .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(short * 0.056, min: 10, max: 14), weight: .medium),
+            .foregroundColor: palette.emptyTitleInk, .paragraphStyle: titlePara,
+        ])
+        combined.append(NSAttributedString(string: "\nOpen Frame Inspector to add a date, place or memory.", attributes: [
+            .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(short * 0.045, min: 8.5, max: 11.5), weight: .regular),
+            .foregroundColor: palette.emptyCaptionInk, .paragraphStyle: captionPara,
+        ]))
 
-        let captionParagraph = NSMutableParagraphStyle()
-        captionParagraph.alignment = .center
-        captionParagraph.lineBreakMode = .byWordWrapping
-        captionParagraph.lineSpacing = 2.0
-
-        let combined = NSMutableAttributedString(
-            string: "No note on the back yet.",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: titleSize, weight: .medium),
-                .foregroundColor: palette.emptyTitleInk,
-                .paragraphStyle: titleParagraph,
-            ]
-        )
-        combined.append(
-            NSAttributedString(
-                string: "\nOpen Frame Inspector to add a date, place or memory.",
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: captionSize, weight: .regular),
-                    .foregroundColor: palette.emptyCaptionInk,
-                    .paragraphStyle: captionParagraph,
-                ]
-            )
-        )
-
-        let framesetter = CTFramesetterCreateWithAttributedString(combined)
-        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-            framesetter,
-            CFRange(location: 0, length: 0),
-            nil,
-            CGSize(width: bounds.width, height: bounds.height),
-            nil
-        )
-
-        let drawHeight = min(bounds.height, ceil(suggested.height) + 4)
-        let centeredRect = CGRect(
-            x: bounds.minX,
-            y: bounds.midY - drawHeight * 0.5,
-            width: bounds.width,
-            height: drawHeight
-        )
-
-        let frame = CTFramesetterCreateFrame(
-            framesetter,
-            CFRange(location: 0, length: 0),
-            CGPath(rect: centeredRect, transform: nil),
-            nil
-        )
-
-        ctx.saveGState()
-        ctx.clip(to: bounds)
-        ctx.textMatrix = .identity
-        CTFrameDraw(frame, ctx)
-        ctx.restoreGState()
+        let fs = CTFramesetterCreateWithAttributedString(combined)
+        let drawH = min(bounds.height, ceil(CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: 0), nil, bounds.size, nil).height) + 4)
+        drawTextFrame(fs, in: CGRect(x: bounds.minX, y: bounds.midY - drawH * 0.5, width: bounds.width, height: drawH), clipRect: bounds, ctx: ctx)
     }
 
-    // MARK: - Helpers
-
-    private struct SeededGenerator {
-        private var state: UInt64
-
-        init(seed: UUID) {
-            let bytes = withUnsafeBytes(of: seed.uuid) { Array($0) }
-            var acc: UInt64 = 0x9E3779B97F4A7C15
-            for byte in bytes {
-                acc = (acc ^ UInt64(byte)) &* 0x100000001B3
-            }
-            state = acc == 0 ? 0xD1B54A32D192ED03 : acc
-        }
-
-        mutating func nextUInt64() -> UInt64 {
-            state &+= 0x9E3779B97F4A7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func nextUnit() -> CGFloat {
-            CGFloat(nextUInt64() & 0xFFFFFF) / CGFloat(0xFFFFFF)
-        }
-    }
-
-    private static func sRGB(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, alpha: CGFloat = 1.0) -> CGColor {
-        CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [r, g, b, alpha])!
-    }
-
-    private static func clamp<T: Comparable>(_ value: T, min lower: T, max upper: T) -> T {
-        Swift.min(upper, Swift.max(lower, value))
+    private static func drawTextFrame(_ fs: CTFramesetter, in rect: CGRect, clipRect: CGRect, ctx: CGContext) {
+        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), CGPath(rect: rect, transform: nil), nil)
+        ctx.saveGState(); ctx.clip(to: clipRect); ctx.textMatrix = .identity; CTFrameDraw(frame, ctx); ctx.restoreGState()
     }
 }
 
 // MARK: - 3D Photo Flip Animator
 
-/// Drives flip-over transitions between a desktop photo's front image and back note card.
+/// Drives 3D Y-flip (or Reduce Motion crossfade) between a photo's front image and back note card.
 @MainActor
 enum PhotoFlipAnimator {
     static let flipAnimationKey = "photoBackNoteFlip3D"
@@ -896,16 +361,9 @@ enum PhotoFlipAnimator {
     static let secondHalfDuration: CFTimeInterval = 0.19
     static let reduceMotionFadeDuration: CFTimeInterval = 0.12
 
-    private struct ActiveFlip {
-        let token: UInt64
-        let baseTransform: CATransform3D
-    }
-
     private static var nextToken: UInt64 = 0
-    private static var activeFlips: [ObjectIdentifier: ActiveFlip] = [:]
+    private static var activeFlips: [ObjectIdentifier: (token: UInt64, baseTransform: CATransform3D)] = [:]
 
-    /// Animates a flip on `containerLayer` and invokes `midpointSwap` at the edge-on midpoint
-    /// (or immediately with a gentle opacity fade when `reduceMotion` is enabled).
     static func performFlip(
         containerLayer: CALayer,
         midpointSwap: @escaping @MainActor () -> Void,
@@ -914,31 +372,21 @@ enum PhotoFlipAnimator {
         let layerID = ObjectIdentifier(containerLayer)
         nextToken &+= 1
         let token = nextToken
-
-        // Preserve any non-perspective base transform (e.g. saved frame tilt) across rapid re-flips.
-        let baseTransform: CATransform3D
-        if let existing = activeFlips[layerID] {
-            baseTransform = existing.baseTransform
-        } else {
-            var clean = containerLayer.transform
-            clean.m34 = 0
-            baseTransform = clean
-        }
+        let baseTransform: CATransform3D = activeFlips[layerID]?.baseTransform ?? {
+            var clean = containerLayer.transform; clean.m34 = 0; return clean
+        }()
 
         if reduceMotion {
             activeFlips.removeValue(forKey: layerID)
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            containerLayer.removeAnimation(forKey: flipAnimationKey)
-            containerLayer.removeAnimation(forKey: fadeAnimationKey)
-            containerLayer.transform = baseTransform
-            midpointSwap()
-            CATransaction.commit()
-
+            withoutActions {
+                containerLayer.removeAnimation(forKey: flipAnimationKey)
+                containerLayer.removeAnimation(forKey: fadeAnimationKey)
+                containerLayer.transform = baseTransform
+                midpointSwap()
+            }
             let targetOpacity = containerLayer.opacity
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = Float(max(0.0, targetOpacity * 0.25))
+            fade.fromValue = Float(max(0, targetOpacity * 0.25))
             fade.toValue = targetOpacity
             fade.duration = reduceMotionFadeDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -947,77 +395,58 @@ enum PhotoFlipAnimator {
             return
         }
 
-        activeFlips[layerID] = ActiveFlip(token: token, baseTransform: baseTransform)
+        activeFlips[layerID] = (token, baseTransform)
+        var perspective = baseTransform
+        perspective.m34 = perspectiveM34
 
-        var perspectiveTransform = baseTransform
-        perspectiveTransform.m34 = perspectiveM34
-
-        // First half: rotate 0 -> pi/2 with easeIn and hold at edge-on until swap.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         containerLayer.removeAnimation(forKey: fadeAnimationKey)
         containerLayer.removeAnimation(forKey: flipAnimationKey)
-        containerLayer.transform = perspectiveTransform
-
+        containerLayer.transform = perspective
         CATransaction.setCompletionBlock { [weak containerLayer] in
-            let runSecondHalf: @MainActor () -> Void = {
+            runOnMain {
                 guard activeFlips[layerID]?.token == token else { return }
-                guard let containerLayer else {
-                    activeFlips.removeValue(forKey: layerID)
-                    return
-                }
+                guard let containerLayer else { activeFlips.removeValue(forKey: layerID); return }
 
-                // Atomic midpoint swap + second half (-pi/2 -> 0, easeOut).
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 containerLayer.removeAnimation(forKey: flipAnimationKey)
                 midpointSwap()
-                containerLayer.transform = perspectiveTransform
-
+                containerLayer.transform = perspective
                 CATransaction.setCompletionBlock { [weak containerLayer] in
-                    let finishFlip: @MainActor () -> Void = {
+                    runOnMain {
                         guard activeFlips[layerID]?.token == token else { return }
                         activeFlips.removeValue(forKey: layerID)
                         guard let containerLayer else { return }
-
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
-                        containerLayer.removeAnimation(forKey: flipAnimationKey)
-                        containerLayer.transform = baseTransform
-                        CATransaction.commit()
-                    }
-                    if Thread.isMainThread {
-                        MainActor.assumeIsolated(finishFlip)
-                    } else {
-                        Task { @MainActor in finishFlip() }
+                        withoutActions {
+                            containerLayer.removeAnimation(forKey: flipAnimationKey)
+                            containerLayer.transform = baseTransform
+                        }
                     }
                 }
-
-                let secondHalf = CABasicAnimation(keyPath: "transform.rotation.y")
-                secondHalf.fromValue = -CGFloat.pi / 2
-                secondHalf.toValue = CGFloat(0)
-                secondHalf.duration = secondHalfDuration
-                secondHalf.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                secondHalf.isRemovedOnCompletion = true
-                containerLayer.add(secondHalf, forKey: flipAnimationKey)
+                containerLayer.add(makeRotation(from: -.pi / 2, to: 0, duration: secondHalfDuration, timing: .easeOut, hold: false), forKey: flipAnimationKey)
                 CATransaction.commit()
             }
-
-            if Thread.isMainThread {
-                MainActor.assumeIsolated(runSecondHalf)
-            } else {
-                Task { @MainActor in runSecondHalf() }
-            }
         }
-
-        let firstHalf = CABasicAnimation(keyPath: "transform.rotation.y")
-        firstHalf.fromValue = CGFloat(0)
-        firstHalf.toValue = CGFloat.pi / 2
-        firstHalf.duration = firstHalfDuration
-        firstHalf.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        firstHalf.fillMode = .forwards
-        firstHalf.isRemovedOnCompletion = false
-        containerLayer.add(firstHalf, forKey: flipAnimationKey)
+        containerLayer.add(makeRotation(from: 0, to: .pi / 2, duration: firstHalfDuration, timing: .easeIn, hold: true), forKey: flipAnimationKey)
         CATransaction.commit()
+    }
+
+    private static func withoutActions(_ body: () -> Void) {
+        CATransaction.begin(); CATransaction.setDisableActions(true); body(); CATransaction.commit()
+    }
+
+    private static func makeRotation(from: CGFloat, to: CGFloat, duration: CFTimeInterval, timing: CAMediaTimingFunctionName, hold: Bool) -> CABasicAnimation {
+        let anim = CABasicAnimation(keyPath: "transform.rotation.y")
+        anim.fromValue = from; anim.toValue = to; anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(name: timing)
+        anim.isRemovedOnCompletion = !hold
+        if hold { anim.fillMode = .forwards }
+        return anim
+    }
+
+    private nonisolated static func runOnMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated(work) } else { Task { @MainActor in work() } }
     }
 }
