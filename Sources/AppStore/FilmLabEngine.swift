@@ -54,7 +54,8 @@ enum FilmLabEngine {
     // MARK: - Frame rendering
 
     /// Renders the complete analog film print — paper border, multi-frame layout, per-stock
-    /// color grade, chemical development emulsion curve, and quiet next-morning chin label.
+    /// color grade, chemical development emulsion curve, quiet next-morning chin label,
+    /// and optional handwritten chin caption.
     static func renderFilmFrame(
         image: NSImage,
         extraImages: [NSImage] = [],
@@ -134,12 +135,24 @@ enum FilmLabEngine {
             drawHalfFrameFilmAccents(in: ctx, outerRect: outerRect, innerRect: innerRect, seed: seed)
         }
 
+        let isShowingTomorrowBlank = settings.developSpeed == .tomorrow && clampedProgress < 0.05
         if settings.developSpeed == .tomorrow && clampedProgress <= 0.0001 {
             drawTomorrowChinLabel(
                 in: ctx,
                 outerRect: outerRect,
                 chinHeight: insets.bottom,
                 stock: settings.stock
+            )
+        } else if !isShowingTomorrowBlank,
+                  insets.bottom >= 18,
+                  let caption = FilmLabSettings.sanitizeCaption(settings.caption) {
+            drawChinCaption(
+                caption,
+                in: ctx,
+                outerRect: outerRect,
+                chinHeight: insets.bottom,
+                stock: settings.stock,
+                progress: clampedProgress
             )
         }
 
@@ -445,6 +458,89 @@ enum FilmLabEngine {
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: x, y: y)
         CTLineDraw(line, ctx)
+    }
+
+    private static func drawChinCaption(
+        _ caption: String,
+        in ctx: CGContext,
+        outerRect: CGRect,
+        chinHeight: CGFloat,
+        stock: FilmStockKind,
+        progress: Double
+    ) {
+        guard chinHeight >= 18, outerRect.width >= 60 else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+
+        let horizontalPadding = clamp(outerRect.width * 0.08, min: 8, max: 24)
+        let maxWidth = max(20, outerRect.width - horizontalPadding * 2)
+        let progressAlpha = CGFloat(min(1.0, max(0.25, progress)))
+        let inkAlpha = 0.80 * progressAlpha
+        let textColor: NSColor = (stock == .halfFramePair)
+            ? NSColor(srgbRed: 0.88, green: 0.85, blue: 0.79, alpha: inkAlpha)
+            : NSColor(srgbRed: 0.25, green: 0.24, blue: 0.22, alpha: inkAlpha)
+
+        let baseFontSize = clamp(min(chinHeight * 0.42, outerRect.width * 0.072), min: 9.5, max: 18.0)
+        var chosenSize = baseFontSize
+        var rawLine = makeChinCaptionLine(caption, fontSize: chosenSize, color: textColor)
+        var lineWidth = CGFloat(CTLineGetTypographicBounds(rawLine, nil, nil, nil))
+
+        if lineWidth > maxWidth, lineWidth > 0 {
+            let scaled = max(8.5, (chosenSize * (maxWidth / lineWidth)).rounded(.down))
+            if scaled < chosenSize {
+                chosenSize = scaled
+                rawLine = makeChinCaptionLine(caption, fontSize: chosenSize, color: textColor)
+                lineWidth = CGFloat(CTLineGetTypographicBounds(rawLine, nil, nil, nil))
+            }
+        }
+
+        let drawLine: CTLine
+        if lineWidth > maxWidth {
+            let ellipsis = makeChinCaptionLine("…", fontSize: chosenSize, color: textColor)
+            drawLine = CTLineCreateTruncatedLine(rawLine, Double(maxWidth), .end, ellipsis) ?? rawLine
+        } else {
+            drawLine = rawLine
+        }
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        let finalWidth = CGFloat(CTLineGetTypographicBounds(drawLine, &ascent, &descent, nil))
+
+        let chinClipRect = CGRect(
+            x: outerRect.minX + horizontalPadding * 0.5,
+            y: outerRect.minY + 1,
+            width: max(1, outerRect.width - horizontalPadding),
+            height: max(1, chinHeight - 2)
+        )
+        ctx.clip(to: chinClipRect)
+
+        let x = outerRect.midX - finalWidth * 0.5
+        let y = outerRect.minY + (chinHeight - (ascent + descent)) * 0.5 + descent
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: x, y: y)
+        CTLineDraw(drawLine, ctx)
+    }
+
+    private static func makeChinCaptionLine(_ text: String, fontSize: CGFloat, color: NSColor) -> CTLine {
+        let font = chinHandwritingFont(size: fontSize)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color,
+        ]
+        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+    }
+
+    private static func chinHandwritingFont(size: CGFloat) -> NSFont {
+        if let bradley = NSFont(name: "Bradley Hand", size: size) {
+            return bradley
+        }
+        if let noteworthy = NSFont(name: "Noteworthy", size: size) {
+            return noteworthy
+        }
+        if let georgiaItalic = NSFont(name: "Georgia-Italic", size: size) {
+            return georgiaItalic
+        }
+        return NSFont.systemFont(ofSize: size, weight: .regular)
     }
 
     // MARK: - Core Image photo grading & chemical development
