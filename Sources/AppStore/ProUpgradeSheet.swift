@@ -386,6 +386,9 @@ struct ProUpgradeSheet<Preview: View>: View {
         case .hangingFrames: return "pin"
         case .frameMaterials: return "square.on.square"
         case .googlyEyesStyles: return "eye"
+        case .subjectCutoutAndParallax: return "scissors"
+        case .backNotes: return "note.text"
+        case .smartSetups: return "rectangle.stack.badge.play"
         }
     }
 }
@@ -525,6 +528,45 @@ struct ProFeatureDefaultPreview: View {
                     .frame(width: 34, height: 34)
                 }
             }
+        case .subjectCutoutAndParallax:
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.secondary.opacity(0.14))
+                    .frame(width: 78, height: 68)
+                    .offset(x: -4, y: 4)
+                Image(systemName: "person.crop.rectangle")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Color.accentColor)
+                    .offset(x: 4, y: -3)
+            }
+        case .backNotes:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Oct 14 · Kyoto")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.22)).frame(height: 2)
+                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.16)).frame(width: 56, height: 2)
+                RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.16)).frame(width: 44, height: 2)
+            }
+            .padding(10)
+            .frame(width: 88, height: 74, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(red: 0.98, green: 0.96, blue: 0.91))
+                    .shadow(color: .black.opacity(0.1), radius: 2, y: 1)
+            )
+        case .smartSetups:
+            HStack(spacing: 8) {
+                Image(systemName: "sun.max")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.orange)
+                Image(systemName: "arrow.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "moon.stars")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Color.accentColor)
+            }
         }
     }
 
@@ -540,6 +582,12 @@ struct ProFeatureDefaultPreview: View {
             return "Walnut, brass, gallery white, 35mm film strip, postage stamp and torn paper edges."
         case .googlyEyesStyles:
             return "Sleepy blink, cross-eyed, eyes that watch each other, plus custom size and iris colour."
+        case .subjectCutoutAndParallax:
+            return "Lift foreground subjects into floating stickers with die-cut edges, or enable pointer-driven 3D depth parallax."
+        case .backNotes:
+            return "Flip any photo frame over to read or write a date, place and short memory note on archival paper."
+        case .smartSetups:
+            return "Switch saved setups automatically with Light and Dark appearance, daytime and evening hours, or macOS Focus filters."
         }
     }
 }

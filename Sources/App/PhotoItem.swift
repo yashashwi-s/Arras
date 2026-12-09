@@ -92,6 +92,8 @@ struct PhotoItem: Identifiable, Codable {
     var frameMaterial: String?       // FrameMaterialStyle rawValue ("walnut", "brass", etc.); nil or "none" = standard
     var hangingFrame: HangingFrameSettings?
     var filmLab: FilmLabSettings?
+    var subjectEffect: SubjectEffectSettings?
+    var backNote: PhotoBackNote?
 
     // Smart Canvas (Spaces)
     var spaceImageFilenames: [String]
@@ -186,6 +188,8 @@ struct PhotoItem: Identifiable, Codable {
         self.frameMaterial = nil
         self.hangingFrame = nil
         self.filmLab = nil
+        self.subjectEffect = nil
+        self.backNote = nil
 
         self.spaceImageFilenames = []
         self.folderSizeMode = "dynamic"
@@ -234,7 +238,7 @@ struct PhotoItem: Identifiable, Codable {
         case borderWidth, borderColorHex, vignetteEnabled
         case matWidth, matColorHex, shapeMask, borderStyle
         case borderGradientEnabled, borderGradientColorHex, tiltDegrees, stylePreset
-        case googlyEyes, frameMaterial, hangingFrame, filmLab
+        case googlyEyes, frameMaterial, hangingFrame, filmLab, subjectEffect, backNote
         case spaceImageFilenames, folderSizeMode, rotationInterval, folderImageIndex
         case customRotationSeconds, folderImageConfigs
         case liveFolderSource, liveFolderEntries
@@ -298,6 +302,8 @@ struct PhotoItem: Identifiable, Codable {
         frameMaterial = try c.decodeIfPresent(String.self, forKey: .frameMaterial)
         hangingFrame = try c.decodeIfPresent(HangingFrameSettings.self, forKey: .hangingFrame)
         filmLab = try c.decodeIfPresent(FilmLabSettings.self, forKey: .filmLab)
+        subjectEffect = try c.decodeIfPresent(SubjectEffectSettings.self, forKey: .subjectEffect)
+        backNote = try c.decodeIfPresent(PhotoBackNote.self, forKey: .backNote)
 
         spaceImageFilenames = try c.decodeIfPresent([String].self, forKey: .spaceImageFilenames) ?? []
         // Migration: If they had a folderPath, we just ignore it since it's broken in Sandbox anyway
