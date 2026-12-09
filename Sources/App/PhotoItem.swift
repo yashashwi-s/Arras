@@ -87,6 +87,12 @@ struct PhotoItem: Identifiable, Codable {
     var tiltDegrees: Double           // small rotation for a scattered-pile look
     var stylePreset: String?         // last-applied named preset, for the picker's selection; nil once hand-tuned away from any preset
 
+    // App Store features (optional, backward-compatible defaults; direct edition preserves them untouched on decode)
+    var googlyEyes: GooglyEyesSettings?
+    var frameMaterial: String?       // FrameMaterialStyle rawValue ("walnut", "brass", etc.); nil or "none" = standard
+    var hangingFrame: HangingFrameSettings?
+    var filmLab: FilmLabSettings?
+
     // Smart Canvas (Spaces)
     var spaceImageFilenames: [String]
     var folderSizeMode: String         // "dynamic" or "fixed"
@@ -176,6 +182,10 @@ struct PhotoItem: Identifiable, Codable {
         self.borderGradientColorHex = "#000000"
         self.tiltDegrees = 0
         self.stylePreset = nil
+        self.googlyEyes = nil
+        self.frameMaterial = nil
+        self.hangingFrame = nil
+        self.filmLab = nil
 
         self.spaceImageFilenames = []
         self.folderSizeMode = "dynamic"
@@ -224,6 +234,7 @@ struct PhotoItem: Identifiable, Codable {
         case borderWidth, borderColorHex, vignetteEnabled
         case matWidth, matColorHex, shapeMask, borderStyle
         case borderGradientEnabled, borderGradientColorHex, tiltDegrees, stylePreset
+        case googlyEyes, frameMaterial, hangingFrame, filmLab
         case spaceImageFilenames, folderSizeMode, rotationInterval, folderImageIndex
         case customRotationSeconds, folderImageConfigs
         case liveFolderSource, liveFolderEntries
@@ -283,6 +294,10 @@ struct PhotoItem: Identifiable, Codable {
         borderGradientColorHex = try c.decodeIfPresent(String.self, forKey: .borderGradientColorHex) ?? "#000000"
         tiltDegrees = try c.decodeIfPresent(Double.self, forKey: .tiltDegrees) ?? 0
         stylePreset = try c.decodeIfPresent(String.self, forKey: .stylePreset)
+        googlyEyes = try c.decodeIfPresent(GooglyEyesSettings.self, forKey: .googlyEyes)
+        frameMaterial = try c.decodeIfPresent(String.self, forKey: .frameMaterial)
+        hangingFrame = try c.decodeIfPresent(HangingFrameSettings.self, forKey: .hangingFrame)
+        filmLab = try c.decodeIfPresent(FilmLabSettings.self, forKey: .filmLab)
 
         spaceImageFilenames = try c.decodeIfPresent([String].self, forKey: .spaceImageFilenames) ?? []
         // Migration: If they had a folderPath, we just ignore it since it's broken in Sandbox anyway
@@ -367,6 +382,10 @@ struct PhotoItem: Identifiable, Codable {
 
     var borderGradientColor: NSColor {
         NSColor.fromHex(borderGradientColorHex) ?? .black
+    }
+
+    var resolvedFrameMaterial: FrameMaterialStyle {
+        frameMaterial.flatMap(FrameMaterialStyle.init(rawValue:)) ?? .none
     }
 }
 

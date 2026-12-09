@@ -2,14 +2,26 @@ import AppKit
 
 struct Constants {
     static let appName = "Arras"
+    static let appStoreListingName = "Arras: Desktop Photo Widgets"
+    static let appStoreSubtitle = "Collages, slideshows & frames"
     static let websiteURL = URL(string: "https://tryarras.tech/")!
     static let developerWebsiteURL = URL(string: "https://yashashwi.me/")!
     static let repositoryURL = URL(string: "https://github.com/yashashwi-s/Arras")!
 
+    static let directBundleIdentifier = "com.yashashwi.tableau"
+    static let appStoreBundleIdentifier = "com.yashashwi.arras.appstore"
+    static let appStoreMigrationURLScheme = "arras-store"
+
+    /// Custom App Store Product Page URLs (App Store Connect CPP identifiers configured per campaign).
+    static let appStoreBaseURL = URL(string: "https://apps.apple.com/app/id6824271927")!
+    static let appStoreMoveCPPURL = URL(string: "https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12")!
+    static let appStoreRedditCPPURL = URL(string: "https://apps.apple.com/app/id6824271927?ppid=reddit-googly-snow&pt=129614402&ct=reddit&mt=12")!
+    static let appStoreWebsiteCPPURL = URL(string: "https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12")!
+
     #if ARRAS_APP_STORE
     static let appStoreReviewURL = URL(string: "https://apps.apple.com/app/id6824271927?action=write-review")!
     #else
-    static let supportPurchaseURL = URL(string: "https://apps.apple.com/app/id6824271927")!
+    static let supportPurchaseURL = appStoreMoveCPPURL
     #endif
 
     /// Keep the SwiftUI root, its tab content, and the AppKit window constraint aligned so the

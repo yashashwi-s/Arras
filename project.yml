@@ -23,8 +23,8 @@ targetTemplates:
         INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.photography"
         INFOPLIST_KEY_CFBundleDisplayName: "Arras"
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 2214
-        MARKETING_VERSION: 2.5.3
+        CURRENT_PROJECT_VERSION: 2215
+        MARKETING_VERSION: 2.6.0
         INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Arras needs access to your Photos library so you can pick images to display on your desktop."
         ENABLE_HARDENED_RUNTIME: YES
@@ -122,11 +122,15 @@ targets:
         ArrasTelemetryEnabled: false
         NSScreenCaptureUsageDescription: "Arras captures only the screen region you select to create a desktop widget."
         ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.yashashwi.arras.appstore.url
+            CFBundleURLSchemes:
+              - arras-store
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore
-        MARKETING_VERSION: 2.5.3
-        CURRENT_PROJECT_VERSION: 2214
+        MARKETING_VERSION: 2.6.0
+        CURRENT_PROJECT_VERSION: 2215
         CONFIGURATION_BUILD_DIR: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE"
         ENABLE_APP_SANDBOX: YES
