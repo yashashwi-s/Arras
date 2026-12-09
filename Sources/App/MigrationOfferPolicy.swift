@@ -9,6 +9,10 @@ enum MigrationOfferPolicy {
     static let moveMenuItemTitle = "Move to App Store…"
     static let partialFailureHeadline = "Some items didn't move. Nothing was removed."
 
+    /// Single Mac App Store offer code for early direct-edition users (20% off Arras Pro,
+    /// configured in App Store Connect to expire at the end of December 25, 2026).
+    static let earlyUserOfferCode = "ARRASEARLY20"
+
     /// Local handoff URL handled by the Mac App Store edition to open its import sheet directly.
     static let appStoreMigrateURL = URL(string: "\(Constants.appStoreMigrationURLScheme)://migrate")!
 
@@ -28,6 +32,20 @@ enum MigrationOfferPolicy {
             discountCutoffComponents.month,
             discountCutoffComponents.day
         )
+    }
+
+    /// Returns the offer code strictly while the discount is active, and `nil` from December 26, 2026 onward.
+    static func activeOfferCode(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        isDiscountActive(now: now, calendar: calendar) ? earlyUserOfferCode : nil
+    }
+
+    /// Opens the Mac App Store code redemption page, pre-filling the offer code while active.
+    static func offerRedeemURL(now: Date = Date(), calendar: Calendar = .current) -> URL {
+        if let code = activeOfferCode(now: now, calendar: calendar),
+           let url = URL(string: "macappstores://apps.apple.com/redeem?code=\(code)") {
+            return url
+        }
+        return URL(string: "macappstores://apps.apple.com/redeem")!
     }
 
     // MARK: - Direct Farewell Copy

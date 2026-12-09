@@ -15,6 +15,21 @@
   ],
   "products" : [
     {
+      "displayPrice" : "0.00",
+      "familyShareable" : false,
+      "internalID" : "6824271900",
+      "localizations" : [
+        {
+          "description" : "Try all Arras Pro features free for 14 days with no automatic charge.",
+          "displayName" : "Arras Pro 14-Day Free Trial",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.pro.trial14",
+      "referenceName" : "Arras Pro 14-Day Trial",
+      "type" : "NonConsumable"
+    },
+    {
       "displayPrice" : "9.99",
       "familyShareable" : true,
       "internalID" : "6824271901",

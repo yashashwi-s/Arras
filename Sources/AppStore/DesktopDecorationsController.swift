@@ -296,6 +296,7 @@ final class DesktopDecorationsController: ObservableObject {
 
     private let defaults: UserDefaults
     private let managesWindows: Bool
+    private let hasProAccessProvider: @MainActor () -> Bool
     private var overlayPanels: [DecorationOverlayPanel] = []
     private var animationTimer: Timer?
     private var lastTickTime: TimeInterval = 0
@@ -312,11 +313,13 @@ final class DesktopDecorationsController: ObservableObject {
 
     init(
         defaults: UserDefaults = .standard,
-        managesWindows: Bool? = nil
+        managesWindows: Bool? = nil,
+        hasProAccessProvider: (@MainActor () -> Bool)? = nil
     ) {
         self.defaults = defaults
         let resolvedManagesWindows = managesWindows ?? !PhotoManager.isUnitTestHost
         self.managesWindows = resolvedManagesWindows
+        self.hasProAccessProvider = hasProAccessProvider ?? { ArrasProStore.shared.hasProAccess }
 
         let savedKind = defaults.string(forKey: Self.activeDecorationKey)
             .flatMap(DesktopDecorationKind.init(rawValue:)) ?? .none
@@ -384,6 +387,11 @@ final class DesktopDecorationsController: ObservableObject {
         activeDecoration = kind
     }
 
+    /// Re-evaluates overlay visibility when Pro entitlement or trial state changes.
+    func reconcileProAccess() {
+        reconcileRuntime()
+    }
+
     /// Immediately tears down all overlay panels, animation timers, and mouse monitors.
     func teardown() {
         stopTimer()
@@ -405,6 +413,7 @@ final class DesktopDecorationsController: ObservableObject {
 
     private var shouldHideOverlays: Bool {
         activeDecoration == .none
+            || !hasProAccessProvider()
             || isPresenceHidden
             || runtimeEnvironment.isPresenceSuppressed
             || !managesWindows
@@ -516,9 +525,9 @@ final class DesktopDecorationsController: ObservableObject {
 
         if activeDecoration == .stringLights,
            stringLightsMode == .warm || stringLightsMode == .multicolour {
-            return lowPower ? (1.0 / 8.0) : (1.0 / 12.0)
+            return lowPower ? (1.0 / 6.0) : (1.0 / 8.0)
         }
-        return lowPower ? (1.0 / 15.0) : (1.0 / 30.0)
+        return lowPower ? (1.0 / 10.0) : (1.0 / 16.0)
     }
 
     private func stopTimer() {

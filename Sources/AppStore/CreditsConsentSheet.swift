@@ -151,7 +151,9 @@ struct CreditsConsentSheet: View {
                     balanceSection
                     howItWorksSection
                     packsSection
-                    consentSection
+                    if isBackendAvailable {
+                        consentSection
+                    }
                     feedbackSection
                 }
                 .padding(20)

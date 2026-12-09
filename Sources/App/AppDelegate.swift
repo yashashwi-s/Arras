@@ -81,17 +81,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         #if ARRAS_APP_STORE
         if !isUITesting {
             let store = ArrasProStore.shared
-            store.startObservingStoreKit()
-            proAccessCancellable = store.objectWillChange.sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.manager.refreshAllLiveAppearancesForProAccessChange()
-                    self?.rebuildMenu()
+            proAccessCancellable = store.$cachedHasProAccess
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        DesktopDecorationsController.shared.reconcileProAccess()
+                        self?.manager.refreshAllLiveAppearancesForProAccessChange()
+                        self?.rebuildMenu()
+                    }
                 }
-            }
-            Task { @MainActor in
-                await store.refreshEntitlements()
-                await store.loadProducts()
-            }
             directHandoffObserver = EditionMigrationCoordinator.observeDirectHandoffRequest { [weak self] in
                 self?.presentAppStoreMigrationSheet(openedFromHandoff: true)
             }
@@ -101,8 +100,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             presentUITestPreflightIfRequested()
         } else if manager.photos.isEmpty {
             showSettingsWindow()
-            if EditionMigrationCoordinator.isDirectEditionInstalled() != nil
-                || FileManager.default.fileExists(atPath: EditionMigrationCoordinator.directLibraryHintURL().appendingPathComponent("photos.json").path) {
+            if EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(),
+               (EditionMigrationCoordinator.isDirectEditionInstalled() != nil
+                || FileManager.default.fileExists(atPath: EditionMigrationCoordinator.directLibraryHintURL().appendingPathComponent("photos.json").path)) {
                 DispatchQueue.main.async { [weak self] in
                     self?.presentAppStoreMigrationSheet(openedFromHandoff: false)
                 }
@@ -147,7 +147,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             }
             DispatchQueue.main.async { [weak self] in
                 self?.finishDirectStartup(updateReceipt: updateReceipt, relocatedRecovery: relocatedRecovery)
-                if let self, EditionMigrationCoordinator.shouldShowDirectFarewellOnLaunch() {
+                guard let self else { return }
+                if EditionMigrationCoordinator.didCompleteMigrationToAppStore() {
+                    // Already migrated to the Mac App Store edition: keep old desktop widgets
+                    // hidden so nothing ever shows twice, and offer removal again.
+                    self.manager.hideAllDesktopWindowsForMigration()
+                    self.rebuildMenu()
+                    DirectMigrationPresenter.presentPostMigrationRemoval(
+                        totalItems: EditionMigrationCoordinator.migratedItemCount(),
+                        manager: self.manager,
+                        backupURL: EditionMigrationCoordinator.sessionDocumentsBackupURL,
+                        parentWindow: self.settingsWindow
+                    )
+                } else if EditionMigrationCoordinator.shouldShowDirectFarewellOnLaunch() {
                     EditionMigrationCoordinator.markDirectFarewellShown()
                     DirectMigrationPresenter.presentFarewell(
                         manager: self.manager,

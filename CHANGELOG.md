@@ -27,7 +27,7 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 - Grant lifetime **Arras Pro** access automatically to everyone who bought Arras
   on the Mac App Store before the free transition, plus 4 credits reserved for
   when Credits ship in a later release.
-- Replace the menu bar icon with a crisp template vector version of the Arras
+- Replace the menu bar icon with a template vector version of the Arras
   three-tile logo in both editions.
 - Add free **Googly Eyes** (classic style) using on-device Apple Vision human
   face and pet detection, smooth pointer tracking, and drag/drop wobble.

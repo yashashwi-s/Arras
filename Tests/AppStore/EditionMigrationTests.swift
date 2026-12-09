@@ -340,5 +340,14 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertTrue(EditionMigrationCoordinator.isMigrationURL(URL(string: "arras-store://migrate")!))
         XCTAssertFalse(EditionMigrationCoordinator.isMigrationURL(URL(string: "https://tryarras.tech/")!))
         XCTAssertFalse(EditionMigrationCoordinator.isMigrationURL(URL(string: "arras-store://settings")!))
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec25 = utc.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 12))!
+        let dec26 = utc.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 0))!
+        XCTAssertEqual(MigrationOfferPolicy.activeOfferCode(now: dec25, calendar: utc), MigrationOfferPolicy.earlyUserOfferCode)
+        XCTAssertTrue(MigrationOfferPolicy.offerRedeemURL(now: dec25, calendar: utc).absoluteString.contains(MigrationOfferPolicy.earlyUserOfferCode))
+        XCTAssertNil(MigrationOfferPolicy.activeOfferCode(now: dec26, calendar: utc))
+        XCTAssertFalse(MigrationOfferPolicy.offerRedeemURL(now: dec26, calendar: utc).absoluteString.contains(MigrationOfferPolicy.earlyUserOfferCode))
     }
 }

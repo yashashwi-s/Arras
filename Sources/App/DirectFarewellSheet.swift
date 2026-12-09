@@ -19,6 +19,7 @@ struct DirectFarewellSheet: View {
 
     @State private var isMoving = false
     @State private var errorMessage: String?
+    @State private var copiedOfferCode = false
 
     init(
         libraryDirectory: URL,
@@ -74,6 +75,29 @@ struct DirectFarewellSheet: View {
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("direct-farewell-body")
+
+                    if let offerCode = MigrationOfferPolicy.activeOfferCode(now: now, calendar: calendar) {
+                        HStack(spacing: 8) {
+                            Text("Offer code:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(offerCode)
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("direct-farewell-offer-code")
+                            Button(copiedOfferCode ? "Copied" : "Copy Code") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(offerCode, forType: .string)
+                                copiedOfferCode = true
+                            }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("direct-farewell-copy-code-button")
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    }
 
                     Text("You can also move anytime from “\(MigrationOfferPolicy.moveMenuItemTitle)” in the menu bar.")
                         .font(.caption)
@@ -320,6 +344,8 @@ struct DirectPostMigrationRemovalSheet: View {
     }
 
     private func keepOldVersion() {
+        // Prevent the old copy from relaunching duplicate desktop widgets at the next login.
+        disableLaunchAtLogin()
         onKeep?()
         dismiss()
     }

@@ -449,4 +449,22 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertFalse(restored.isAnimating)
         XCTAssertFalse(restored.hasMouseMonitor)
     }
+
+    @MainActor
+    func testDecorationsControllerHidesOverlaysWhenProAccessExpires() {
+        var hasPro = true
+        let controller = DesktopDecorationsController(
+            defaults: defaults,
+            managesWindows: false,
+            hasProAccessProvider: { hasPro }
+        )
+        controller.activeDecoration = .snow
+        XCTAssertEqual(controller.activeDecoration, .snow)
+
+        hasPro = false
+        controller.reconcileProAccess()
+        XCTAssertFalse(controller.hasActiveOverlays)
+        XCTAssertFalse(controller.isAnimating)
+        XCTAssertFalse(controller.hasMouseMonitor)
+    }
 }

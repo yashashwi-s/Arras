@@ -137,7 +137,7 @@ The Store footer shows **Star**, **Rate**, and a red heart that opens the Arras
 website. **Rate** opens Apple’s review page on request, and the Store edition
 requests an optional native macOS rating after three active days with saved
 widgets. The status menu includes **Rate Arras…** (Store) or **Move to App
-Store…** / **Support Arras…** (final direct edition) above **Quit**. Version
+Store…** (final direct edition) above **Quit**. Version
 information stays in Preferences, and both editions link to the developer’s
 portfolio from the credit in Privacy. The support contact is
 **yashashwisinghania@gmail.com**.

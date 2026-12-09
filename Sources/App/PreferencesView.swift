@@ -124,16 +124,28 @@ struct PreferencesView: View {
                 store: proStore,
                 onUnlocked: {
                     decorations.setActiveDecoration(lockedKind)
+                    decorations.reconcileProAccess()
                     manager.syncDesktopDecorationsAndFilmScheduler()
                     onMenuUpdate?()
                 }
-            )
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(lockedKind.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text(lockedKind.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ProFeatureDefaultPreview(feature: .decorations)
+                }
+            }
         }
         .sheet(isPresented: $showingProSheet) {
             ProUpgradeSheet(
                 feature: .decorations,
                 store: proStore,
                 onUnlocked: {
+                    decorations.reconcileProAccess()
                     manager.refreshAllLiveAppearancesForProAccessChange()
                     onMenuUpdate?()
                 }
@@ -227,9 +239,12 @@ struct PreferencesView: View {
                 HStack(spacing: 8) {
                     if proStore.canStartFreeTrial {
                         Button("Try Pro free for 14 days") {
-                            if proStore.startFreeTrial() {
-                                manager.refreshAllLiveAppearancesForProAccessChange()
-                                onMenuUpdate?()
+                            Task { @MainActor in
+                                if await proStore.startFreeTrialWithStoreKit() {
+                                    decorations.reconcileProAccess()
+                                    manager.refreshAllLiveAppearancesForProAccessChange()
+                                    onMenuUpdate?()
+                                }
                             }
                         }
                         .controlSize(.small)

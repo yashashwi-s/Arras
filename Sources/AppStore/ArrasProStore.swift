@@ -22,6 +22,7 @@ final class ArrasProStore: ObservableObject {
     // MARK: - Product Identifiers
 
     nonisolated static let proLifetimeProductID = "com.yashashwi.arras.pro.lifetime"
+    nonisolated static let proTrialProductID = "com.yashashwi.arras.pro.trial14"
     nonisolated static let credits10ProductID = "com.yashashwi.arras.credits.10"
     nonisolated static let credits25ProductID = "com.yashashwi.arras.credits.25"
     nonisolated static let sharedMonthlyProductID = "com.yashashwi.arras.shared.monthly"
@@ -30,6 +31,7 @@ final class ArrasProStore: ObservableObject {
 
     nonisolated static let allProductIDs: [String] = [
         proLifetimeProductID,
+        proTrialProductID,
         credits10ProductID,
         credits25ProductID,
         sharedMonthlyProductID,
@@ -108,6 +110,8 @@ final class ArrasProStore: ObservableObject {
     @Published private(set) var isEarlyBuyer: Bool
     @Published private(set) var creditsBalance: Int
     @Published private(set) var trialStartDate: Date?
+    /// Published mirror of `hasProAccess` updated on entitlement transitions, trial expiry timer, and system wake.
+    @Published private(set) var cachedHasProAccess: Bool = false
     @Published private(set) var statusMessage: String?
     @Published private(set) var errorMessage: String?
 
@@ -118,6 +122,8 @@ final class ArrasProStore: ObservableObject {
     private let calendar: Calendar
     private let openURL: @MainActor (URL) -> Bool
     private var transactionListenerTask: Task<Void, Never>?
+    private var trialExpiryTimer: Timer?
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
 
     // MARK: - Initialization
 
@@ -137,10 +143,16 @@ final class ArrasProStore: ObservableObject {
         self.isEarlyBuyer = defaults.bool(forKey: DefaultsKey.isEarlyBuyer)
         self.creditsBalance = max(0, defaults.integer(forKey: DefaultsKey.creditsBalance))
         self.trialStartDate = defaults.object(forKey: DefaultsKey.trialStartDate) as? Date
+        self.cachedHasProAccess = hasPurchasedPro || isEarlyBuyer || isTrialActive
+        scheduleTrialExpiryCheckIfNeeded()
     }
 
     deinit {
         transactionListenerTask?.cancel()
+        trialExpiryTimer?.invalidate()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
     }
 
     // MARK: - Derived Entitlements
@@ -191,6 +203,54 @@ final class ArrasProStore: ObservableObject {
         hasPurchasedPro || isEarlyBuyer || isTrialActive
     }
 
+    private func recomputeProAccess() {
+        let next = hasProAccess
+        if cachedHasProAccess != next {
+            cachedHasProAccess = next
+        }
+        scheduleTrialExpiryCheckIfNeeded()
+    }
+
+    /// Re-evaluates live trial expiry (called by the one-shot expiry timer, on wake, or in tests).
+    func refreshTrialExpirationState() {
+        recomputeProAccess()
+    }
+
+    private func scheduleTrialExpiryCheckIfNeeded() {
+        trialExpiryTimer?.invalidate()
+        trialExpiryTimer = nil
+
+        guard !hasPurchasedPro && !isEarlyBuyer, isTrialActive, let end = trialEndDate else {
+            if let wakeObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+                self.wakeObserver = nil
+            }
+            return
+        }
+
+        let delay = max(1.0, end.timeIntervalSince(now()))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshTrialExpirationState()
+            }
+        }
+        timer.tolerance = min(60.0, delay * 0.05)
+        RunLoop.main.add(timer, forMode: .common)
+        trialExpiryTimer = timer
+
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshTrialExpirationState()
+                }
+            }
+        }
+    }
+
     var isTwentyPercentDiscountActive: Bool {
         Self.isTwentyPercentDiscountActive(at: now(), calendar: calendar)
     }
@@ -198,36 +258,63 @@ final class ArrasProStore: ObservableObject {
     // MARK: - Offer Deadline
 
     /// Returns `true` strictly through the end of December 25, 2026 in the given calendar,
-    /// and `false` from December 26, 2026 onward.
+    /// and `false` from December 26, 2026 onward. Delegates to `MigrationOfferPolicy`.
     nonisolated static func isTwentyPercentDiscountActive(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
-        let comps = calendar.dateComponents([.year, .month, .day], from: date)
-        guard let year = comps.year, let month = comps.month, let day = comps.day else {
-            return false
-        }
-        return (year, month, day) <= (2026, 12, 25)
+        MigrationOfferPolicy.isDiscountActive(now: date, calendar: calendar)
     }
 
     // MARK: - 14-Day Free Trial
 
-    /// Activates the one-time 14-day Pro trial. Never resets once used.
+    /// Activates the one-time 14-day Pro trial using the $0 non-consumable StoreKit 2 IAP
+    /// (`com.yashashwi.arras.pro.trial14`) when StoreKit products are available, falling back
+    /// cleanly to local start only in unsigned development/test builds.
+    @discardableResult
+    func startFreeTrialWithStoreKit() async -> Bool {
+        guard canStartFreeTrial else { return false }
+        if productsByID[Self.proTrialProductID] == nil {
+            await loadProducts()
+        }
+        if productsByID[Self.proTrialProductID] != nil {
+            let outcome = await purchaseProduct(id: Self.proTrialProductID)
+            return outcome == .purchased
+        }
+        return startFreeTrial()
+    }
+
+    /// Activates the one-time 14-day Pro trial locally (used by unit tests and unsigned local builds).
+    /// When a verified StoreKit `proTrialProductID` transaction exists, its `purchaseDate` overrides this cache.
     @discardableResult
     func startFreeTrial() -> Bool {
         guard canStartFreeTrial else { return false }
         let started = now()
-        trialStartDate = started
-        defaults.set(started, forKey: DefaultsKey.trialStartDate)
+        recordTrialStartDate(started)
         errorMessage = nil
         statusMessage = "Your 14-day Pro trial is active."
         return true
     }
 
+    private func recordTrialStartDate(_ date: Date) {
+        if trialStartDate != date {
+            trialStartDate = date
+            defaults.set(date, forKey: DefaultsKey.trialStartDate)
+        }
+        recomputeProAccess()
+    }
+
     // MARK: - Early-Buyer Detection
 
     /// Evaluates an original App Store purchase date and version against the 2.6.0 free transition.
-    /// Customers who bought Arras before 2.6.0 or before 2026-12-10T00:00:00Z receive lifetime Pro
-    /// and a one-time grant of 4 Living Portrait credits.
+    /// In StoreKit, only `.production` app transactions qualify so App Review and sandbox accounts
+    /// can test the free/Pro paywall without being treated as early paid buyers.
     @discardableResult
-    func evaluateOriginalPurchase(originalPurchaseDate: Date?, originalAppVersion: String?) -> Bool {
+    func evaluateOriginalPurchase(
+        originalPurchaseDate: Date?,
+        originalAppVersion: String?,
+        isProductionEnvironment: Bool = true
+    ) -> Bool {
+        guard isProductionEnvironment else {
+            return isEarlyBuyer
+        }
         let qualifiesByDate = originalPurchaseDate.map { $0 < Self.freeTransitionCutoffDate } ?? false
         let qualifiesByVersion = originalAppVersion.map {
             Self.isVersion($0, olderThan: Self.freeTransitionVersion)
@@ -248,18 +335,22 @@ final class ArrasProStore: ObservableObject {
             defaults.set(true, forKey: DefaultsKey.earlyBuyerCreditsGranted)
         }
 
+        recomputeProAccess()
         return true
     }
 
     /// Checks Apple's signed `AppTransaction` to recognize early paid App Store customers.
+    /// Sandbox and Xcode test transactions are ignored so reviewers can exercise the standard paywall.
     func checkAppTransaction() async {
         do {
             let result = try await AppTransaction.shared
             switch result {
             case .verified(let appTransaction):
+                let isProduction = appTransaction.environment == .production
                 evaluateOriginalPurchase(
                     originalPurchaseDate: appTransaction.originalPurchaseDate,
-                    originalAppVersion: appTransaction.originalAppVersion
+                    originalAppVersion: appTransaction.originalAppVersion,
+                    isProductionEnvironment: isProduction
                 )
             case .unverified:
                 break
@@ -421,6 +512,7 @@ final class ArrasProStore: ObservableObject {
     func refreshEntitlements() async {
         var foundProPurchase = false
         var foundSharedSubscription = false
+        var verifiedTrialDate: Date?
 
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result else { continue }
@@ -428,6 +520,12 @@ final class ArrasProStore: ObservableObject {
 
             if transaction.productID == Self.proLifetimeProductID {
                 foundProPurchase = true
+            } else if transaction.productID == Self.proTrialProductID {
+                if let existing = verifiedTrialDate {
+                    verifiedTrialDate = min(existing, transaction.purchaseDate)
+                } else {
+                    verifiedTrialDate = transaction.purchaseDate
+                }
             } else if Self.sharedSubscriptionProductIDs.contains(transaction.productID) {
                 foundSharedSubscription = true
             }
@@ -441,15 +539,19 @@ final class ArrasProStore: ObservableObject {
             hasSharedFramesSubscription = foundSharedSubscription
             defaults.set(foundSharedSubscription, forKey: DefaultsKey.hasSharedSubscription)
         }
+        if let verifiedTrialDate {
+            recordTrialStartDate(verifiedTrialDate)
+        }
 
         await checkAppTransaction()
+        recomputeProAccess()
     }
 
-    /// Opens the Mac App Store code redemption flow. StoreKit 2's in-app offer code
-    /// sheet is iOS-only, so macOS routes directly to the Mac App Store redeem URL.
+    /// Opens the Mac App Store code redemption flow, pre-filling the active offer code through December 25, 2026.
     @discardableResult
     func presentOfferCodeRedeemSheet() -> Bool {
-        if openURL(Self.offerCodeRedeemURL) {
+        let primaryURL = MigrationOfferPolicy.offerRedeemURL(now: now(), calendar: calendar)
+        if openURL(primaryURL) {
             return true
         }
         if openURL(Self.offerCodeRedeemFallbackURL) {
@@ -471,6 +573,9 @@ final class ArrasProStore: ObservableObject {
         case Self.proLifetimeProductID:
             hasPurchasedPro = isActive
             defaults.set(isActive, forKey: DefaultsKey.hasPurchasedPro)
+            recomputeProAccess()
+        case Self.proTrialProductID where isActive:
+            recordTrialStartDate(transaction.purchaseDate)
         case Self.credits10ProductID where isActive:
             addCredits(10)
         case Self.credits25ProductID where isActive:
@@ -487,6 +592,8 @@ final class ArrasProStore: ObservableObject {
         switch productID {
         case Self.proLifetimeProductID:
             return "Arras Pro is unlocked."
+        case Self.proTrialProductID:
+            return "Your 14-day Pro trial is active."
         case Self.credits10ProductID:
             return "Added 10 credits."
         case Self.credits25ProductID:

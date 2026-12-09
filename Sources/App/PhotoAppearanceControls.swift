@@ -90,6 +90,8 @@ extension PhotoManager {
         syncDesktopDecorationsAndFilmScheduler()
     }
 
+    private static var lastFilmShakePersistTime: TimeInterval = 0
+
     func applyFilmShakeBoost(_ id: UUID, delta: Double) {
         guard delta.isFinite, delta > 0,
               let index = photos.firstIndex(where: { $0.id == id }),
@@ -98,12 +100,21 @@ extension PhotoManager {
         guard updated > film.shakeBoost else { return }
         film.shakeBoost = updated
         photos[index].filmLab = film
-        persist()
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let completed = film.developmentProgress() >= 1.0
+        if completed || (now - Self.lastFilmShakePersistTime) >= 1.5 {
+            Self.lastFilmShakePersistTime = now
+            persist()
+        }
+
         if let view = windows[id]?.contentView as? DraggablePhotoView {
             view.setFilmLab(film, extraImages: filmExtraImages(for: photos[index]))
             view.refreshFilmDevelopmentFrame()
         }
-        syncDesktopDecorationsAndFilmScheduler()
+        if completed {
+            syncDesktopDecorationsAndFilmScheduler()
+        }
     }
 
     func dropPhotoIntoFilmWidget(_ id: UUID, url: URL) async {

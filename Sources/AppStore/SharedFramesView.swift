@@ -262,19 +262,19 @@ final class LocalSharedFramesStore: SharedFramesStore {
         let pendingID = UUID()
         let now = Date()
         return SharedFrameModel(
-            title: "Family Desk Frame",
+            title: "Sample Frame (Preview)",
             inviteToken: Self.generateToken(),
             isInviteLinkActive: true,
             senders: [
                 SharedFrameSender(
                     id: approvedID,
-                    displayName: "Aarav",
+                    displayName: "Sample sender 1",
                     status: .approved,
                     requestedAt: now.addingTimeInterval(-86_400 * 3)
                 ),
                 SharedFrameSender(
                     id: pendingID,
-                    displayName: "Meera",
+                    displayName: "Sample sender 2",
                     status: .pending,
                     requestedAt: now.addingTimeInterval(-3_600)
                 )
@@ -282,8 +282,8 @@ final class LocalSharedFramesStore: SharedFramesStore {
             photos: [
                 SharedFramePhoto(
                     senderID: approvedID,
-                    senderName: "Aarav",
-                    caption: "Sunday morning coffee on the balcony",
+                    senderName: "Sample sender 1",
+                    caption: "Sample photo caption",
                     receivedAt: now.addingTimeInterval(-7_200),
                     isClip: false,
                     isHearted: false
@@ -682,10 +682,32 @@ struct SharedFramesView<Store: SharedFramesStore>: View {
                 .accessibilityAddTraits(.isHeader)
 
             HStack(alignment: .top, spacing: 16) {
-                qrCodeBox(for: frame)
+                if store.isServiceLive {
+                    qrCodeBox(for: frame)
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .underPageBackgroundColor))
+                        .frame(width: 112, height: 112)
+                        .overlay(
+                            VStack(spacing: 4) {
+                                Image(systemName: "qrcode")
+                                    .font(.title2)
+                                    .foregroundStyle(.secondary)
+                                Text("Preview")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        )
+                        .accessibilityLabel("Sample invite QR code preview")
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if let url = frame.inviteURL {
+                    if !store.isServiceLive {
+                        Text("Private invite links and QR codes become active when Shared Frames launches in a later release.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let url = frame.inviteURL {
                         Text(url.absoluteString)
                             .font(.system(size: 11, design: .monospaced))
                             .textSelection(.enabled)

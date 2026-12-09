@@ -216,10 +216,7 @@ struct ProUpgradeSheet<Preview: View>: View {
             VStack(alignment: .leading, spacing: 10) {
                 if store.canStartFreeTrial {
                     Button {
-                        if store.startFreeTrial() {
-                            onUnlocked?()
-                            dismiss()
-                        }
+                        startFreeTrial()
                     } label: {
                         Text("Try Pro free for 14 days")
                             .frame(maxWidth: .infinity)
@@ -267,9 +264,10 @@ struct ProUpgradeSheet<Preview: View>: View {
                     .accessibilityHint("Buys Arras Pro permanently as a one-time Mac App Store purchase")
                 }
 
-                if store.isTwentyPercentDiscountActive {
+                if store.isTwentyPercentDiscountActive,
+                   let code = MigrationOfferPolicy.activeOfferCode() {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("20% off with an offer code until December 25 only.")
+                        Text("20% off with code \(code) until December 25 only.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -281,7 +279,7 @@ struct ProUpgradeSheet<Preview: View>: View {
                         .buttonStyle(.link)
                         .font(.caption)
                         .accessibilityIdentifier("pro-redeem-offer")
-                        .accessibilityHint("Opens the Mac App Store code redemption screen")
+                        .accessibilityHint("Opens the Mac App Store code redemption screen with the offer code")
                     }
                     .padding(.top, 2)
                 }
@@ -344,6 +342,17 @@ struct ProUpgradeSheet<Preview: View>: View {
     }
 
     // MARK: - Actions
+
+    private func startFreeTrial() {
+        isBusyAction = true
+        Task { @MainActor in
+            defer { isBusyAction = false }
+            if await store.startFreeTrialWithStoreKit() {
+                onUnlocked?()
+                dismiss()
+            }
+        }
+    }
 
     private func purchasePro() {
         isBusyAction = true

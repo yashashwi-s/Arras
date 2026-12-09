@@ -212,8 +212,10 @@ final class ArrasProStoreTests: XCTestCase {
 
     func testOfferCodeRedeemOpensMacAppStoreURL() {
         var openedURLs: [URL] = []
+        var now = utcDate(2026, 12, 20)
         let store = ArrasProStore(
             defaults: defaults,
+            now: { now },
             calendar: utcCalendar,
             openURL: { url in
                 openedURLs.append(url)
@@ -221,6 +223,11 @@ final class ArrasProStoreTests: XCTestCase {
             }
         )
 
+        XCTAssertTrue(store.presentOfferCodeRedeemSheet())
+        XCTAssertEqual(openedURLs.first?.absoluteString, "macappstores://apps.apple.com/redeem?code=\(MigrationOfferPolicy.earlyUserOfferCode)")
+
+        openedURLs.removeAll()
+        now = utcDate(2026, 12, 26)
         XCTAssertTrue(store.presentOfferCodeRedeemSheet())
         XCTAssertEqual(openedURLs, [ArrasProStore.offerCodeRedeemURL])
         XCTAssertEqual(openedURLs.first?.absoluteString, "macappstores://apps.apple.com/redeem")
@@ -357,10 +364,38 @@ final class ArrasProStoreTests: XCTestCase {
 
     func testStoreKitProductIdentifiersMatchContract() {
         XCTAssertEqual(ArrasProStore.proLifetimeProductID, "com.yashashwi.arras.pro.lifetime")
+        XCTAssertEqual(ArrasProStore.proTrialProductID, "com.yashashwi.arras.pro.trial14")
+        XCTAssertTrue(ArrasProStore.allProductIDs.contains(ArrasProStore.proTrialProductID))
         XCTAssertEqual(ArrasProStore.credits10ProductID, "com.yashashwi.arras.credits.10")
         XCTAssertEqual(ArrasProStore.credits25ProductID, "com.yashashwi.arras.credits.25")
         XCTAssertEqual(ArrasProStore.sharedMonthlyProductID, "com.yashashwi.arras.shared.monthly")
         XCTAssertEqual(ArrasProStore.sharedYearlyProductID, "com.yashashwi.arras.shared.yearly")
         XCTAssertEqual(ArrasProStore.sharedFamilyYearlyProductID, "com.yashashwi.arras.shared.family.yearly")
+    }
+
+    func testSandboxAppTransactionDoesNotGrantEarlyBuyerStatus() {
+        let store = ArrasProStore(defaults: defaults, now: { self.utcDate(2026, 12, 12) })
+        let granted = store.evaluateOriginalPurchase(
+            originalPurchaseDate: utcDate(2026, 10, 1),
+            originalAppVersion: "2.5.3",
+            isProductionEnvironment: false
+        )
+        XCTAssertFalse(granted)
+        XCTAssertFalse(store.isEarlyBuyer)
+        XCTAssertFalse(store.hasProAccess)
+        XCTAssertEqual(store.creditsBalance, 0)
+    }
+
+    func testTrialExpirationUpdatesPublishedHasProAccess() {
+        var current = utcDate(2026, 12, 10)
+        let store = ArrasProStore(defaults: defaults, now: { current })
+        XCTAssertFalse(store.hasProAccess)
+        XCTAssertTrue(store.startFreeTrial())
+        XCTAssertTrue(store.hasProAccess)
+
+        current = utcDate(2026, 12, 25)
+        store.refreshTrialExpirationState()
+        XCTAssertFalse(store.isTrialActive)
+        XCTAssertFalse(store.hasProAccess)
     }
 }

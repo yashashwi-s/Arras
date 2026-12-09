@@ -46,9 +46,11 @@ jobs:
             --all
           xcodebuild \
             -project Arras.xcodeproj \
-            -scheme Arras \
+            -scheme ArrasAppStore \
             -configuration Debug \
             -destination 'platform=macOS' \
+            -only-testing:ArrasAppStoreTests \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
             test
 
       - name: Build Release

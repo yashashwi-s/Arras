@@ -528,17 +528,24 @@ struct FrameInspector: View {
 
             if current.isEnabled {
                 SettingRow("Eye Size", value: String(format: "%.1fx", current.scale)) {
-                    Slider(value: Binding(
-                        get: { current.scale },
-                        set: { newValue in
-                            if proStore.hasProAccess {
+                    if proStore.hasProAccess {
+                        Slider(value: Binding(
+                            get: { current.scale },
+                            set: { newValue in
                                 var updated = current
                                 updated.scale = newValue
                                 manager.setGooglyEyes(live.id, updated)
-                            } else {
+                            }
+                        ), in: 0.6...1.8, step: 0.1)
+                        .controlSize(.small)
+                        .accessibilityLabel("Googly eye size")
+                    } else {
+                        HStack {
+                            Button("Customize Eye Size…") {
                                 var preview = live
                                 var previewGoogly = current
-                                previewGoogly.scale = newValue
+                                previewGoogly.isEnabled = true
+                                previewGoogly.scale = 1.4
                                 preview.googlyEyes = previewGoogly
                                 proPreviewRequest = ProPreviewRequest(
                                     feature: .googlyEyesStyles,
@@ -546,14 +553,14 @@ struct FrameInspector: View {
                                 ) {
                                     var updated = live.googlyEyes ?? GooglyEyesSettings(isEnabled: true)
                                     updated.isEnabled = true
-                                    updated.scale = newValue
+                                    updated.scale = 1.4
                                     manager.setGooglyEyes(live.id, updated)
                                 }
                             }
+                            .controlSize(.small)
+                            Spacer()
                         }
-                    ), in: 0.6...1.8, step: 0.1)
-                    .controlSize(.small)
-                    .accessibilityLabel("Googly eye size")
+                    }
                 } accessory: {
                     if !proStore.hasProAccess { ProBadge() }
                 }

@@ -264,6 +264,21 @@ enum EditionMigrationCoordinator {
 #if !ARRAS_APP_STORE
 extension EditionMigrationCoordinator {
     static let didShowDirectFarewellKey = "migration.didShowDirectFarewell.2.6.0"
+    static let completedToAppStoreKey = "migration.completedToAppStore"
+    static let completedToAppStoreCountKey = "migration.completedToAppStoreCount"
+
+    static func didCompleteMigrationToAppStore(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: completedToAppStoreKey)
+    }
+
+    static func migratedItemCount(defaults: UserDefaults = .standard) -> Int {
+        max(0, defaults.integer(forKey: completedToAppStoreCountKey))
+    }
+
+    static func markCompletedMigrationToAppStore(totalItems: Int, defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: completedToAppStoreKey)
+        defaults.set(max(0, totalItems), forKey: completedToAppStoreCountKey)
+    }
 
     enum DirectMoveOutcome: Equatable {
         case openedAppStoreApp(backupURL: URL)
@@ -433,8 +448,10 @@ final class DirectMigrationObserver {
     init(
         manager: PhotoManager,
         center: DistributedNotificationCenter = .default(),
+        requireRunningAppStoreHost: Bool? = nil,
         onMigrationCompleted: @escaping @MainActor (_ totalItems: Int, _ backupURL: URL?) -> Void
     ) {
+        let shouldRequireHost = requireRunningAppStoreHost ?? !PhotoManager.isUnitTestHost
         self.center = center
         token = center.addObserver(
             forName: EditionMigrationCoordinator.migrationCompletedNotification,
@@ -444,9 +461,19 @@ final class DirectMigrationObserver {
             let payloadCount = EditionMigrationCoordinator.parseCompletedTotalItems(from: notification)
             Task { @MainActor in
                 guard let manager else { return }
+                if shouldRequireHost {
+                    let storeRunning = !NSRunningApplication.runningApplications(
+                        withBundleIdentifier: Constants.appStoreBundleIdentifier
+                    ).isEmpty || !NSRunningApplication.runningApplications(
+                        withBundleIdentifier: "\(Constants.appStoreBundleIdentifier).development"
+                    ).isEmpty
+                    guard storeRunning else { return }
+                }
                 let localSummary = EditionMigrationCoordinator.summarize(items: manager.photos)
                 let totalItems = payloadCount ?? localSummary.totalItems
 
+                EditionMigrationCoordinator.markCompletedMigrationToAppStore(totalItems: totalItems)
+                manager.setLaunchAtLogin(false)
                 manager.hideAllDesktopWindowsForMigration()
 
                 let backupURL: URL?
@@ -512,6 +539,16 @@ extension PhotoManager {
 
 #if ARRAS_APP_STORE
 extension EditionMigrationCoordinator {
+    static let didDismissFirstLaunchOfferKey = "migration.didDismissAppStoreFirstLaunchOffer"
+
+    static func shouldOfferFirstLaunchMigration(defaults: UserDefaults = .standard) -> Bool {
+        !defaults.bool(forKey: didDismissFirstLaunchOfferKey)
+    }
+
+    static func markFirstLaunchMigrationDismissed(defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: didDismissFirstLaunchOfferKey)
+    }
+
     /// Observes handoff requests posted when the Direct edition triggers one-click migration.
     @MainActor
     static func observeDirectHandoffRequest(

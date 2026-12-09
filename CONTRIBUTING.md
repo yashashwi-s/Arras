@@ -11,31 +11,29 @@ the intended current Settings appearance.
 
 ```sh
 xcodegen generate
-./build.sh
+./build.sh --app-store
 
-/Applications/Xcode-beta.app/Contents/Developer/usr/bin/xcodebuild \
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
   -project Arras.xcodeproj \
-  -scheme Arras \
+  -scheme ArrasAppStore \
+  -configuration Debug \
   -destination 'platform=macOS' \
+  -only-testing:ArrasAppStoreTests \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
   test
 ```
 
 The Test action supplies process-local Privacy defaults for native window
 fixtures. They do not inherit live conferencing/fullscreen hiding preferences;
 saved preferences stay intact. Run and Profile retain normal user preferences.
-Native menu tests queue their opening clicks and verify
-[AppKit's current event](https://developer.apple.com/documentation/appkit/nsapplication/currentevent)
-before observing WindowServer order. These fixtures do not replace physical input
-or Space-switch acceptance.
 
-CI validates documentation on every change. App, test, build-script or workflow
-changes also run both distributions' unit suites and universal Release validation,
-plus separate native UI jobs for each scheme. UI failures remain required failures
-but no longer prevent package validation from running. Documentation, website
-assets and public-feed-only changes do not rebuild either app. `CI checks` is the
-stable aggregate check for branch rules; it requires every applicable job and
-rejects failures or cancellations. New commits cancel superseded runs on that PR.
-CI never uploads Store applications, archives or packages.
+CI validates documentation on every change. App, test, build-script, or workflow
+changes also run `ArrasAppStoreTests` and `./build.sh --app-store` universal
+Release validation. Documentation, website assets, and public-feed-only changes
+do not rebuild the app. `CI checks` is the stable aggregate check for branch
+rules; it requires every applicable job and rejects failures or cancellations.
+New commits cancel superseded runs on that PR. CI never uploads Store
+applications, archives, or packages.
 
 Use a short-lived branch for active work. GitHub deletes its branch after merge;
 keep unmerged work until it is integrated or explicitly superseded. Release tags
@@ -54,14 +52,13 @@ code into a second tree. `project.yml` generates both targets and schemes.
 
 | Distribution | Release ID | Local output | Updates / statistics |
 | --- | --- | --- | --- |
-| Direct (free) | `com.yashashwi.tableau` | `build/current`, `dist` | Verified GitHub updater; limited statistics |
-| App Store ($4.99) | `com.yashashwi.arras.appstore` | `build/app-store` | Apple updates; app telemetry excluded |
+| App Store (free + Pro IAP) | `com.yashashwi.arras.appstore` | `build/app-store` | Apple updates; app telemetry excluded |
+| Direct (final 2.6.0 release) | `com.yashashwi.tableau` | `build/current`, `dist` | Final release; no further updates |
 
 Store Debug uses `com.yashashwi.arras.appstore.development` and the name
-**Arras App Store Dev**. UI tests own UUID directories under
-`/private/tmp/ArrasAppStoreUITests/`; only Debug app/runner entitlements allow this
-fixture root. Unit tests inject scratch storage. Never test by replacing a user's
-library or launching the production Store identity against personal content.
+**Arras App Store Dev**. Unit tests inject scratch storage. Never test by
+replacing a user's library or launching the production Store identity against
+personal content.
 
 The shared template holds the direct-download version. Store-only updates override
 `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in the `ArrasAppStore` target's

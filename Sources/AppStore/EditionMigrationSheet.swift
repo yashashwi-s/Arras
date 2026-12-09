@@ -765,6 +765,7 @@ struct EditionMigrationSheet: View {
                     Spacer()
 
                     Button("Start empty") {
+                        EditionMigrationCoordinator.markFirstLaunchMigrationDismissed()
                         finishAndDismiss()
                     }
                     .keyboardShortcut(.cancelAction)
@@ -789,6 +790,7 @@ struct EditionMigrationSheet: View {
                     Spacer()
 
                     Button("Start empty") {
+                        EditionMigrationCoordinator.markFirstLaunchMigrationDismissed()
                         finishAndDismiss()
                     }
                     .keyboardShortcut(.cancelAction)
@@ -1001,6 +1003,18 @@ enum EditionMigrationPresenter {
         openedFromHandoff: Bool = false,
         onMenuUpdate: (() -> Void)? = nil
     ) {
+        // Guard against duplicate presentation when Direct posts both a distributed handoff
+        // notification and opens `arras-store://migrate` simultaneously.
+        if let sheet = activeSheetWindow, sheet.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            sheet.makeKeyAndOrderFront(nil)
+            return
+        }
+        if let panel = activePanel, panel.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
         dismissCurrent()
         let content = EditionMigrationSheet(
             manager: manager,
