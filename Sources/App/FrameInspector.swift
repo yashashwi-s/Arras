@@ -2,6 +2,20 @@ import SwiftUI
 import AppKit
 
 /// Photo-first styling: compare complete looks, then fine-tune individual controls.
+#if ARRAS_APP_STORE
+enum FrameInspectorTab: String, Hashable {
+    case looks
+    case effects
+    case adjust
+}
+
+extension Notification.Name {
+    /// Posted with `userInfo["photoID"] as? UUID` and optional `userInfo["tab"] as? FrameInspectorTab`
+    /// to open `FrameInspector` in the Settings window from menus or desktop actions.
+    static let openArrasFrameInspector = Notification.Name("ArrasOpenFrameInspector")
+}
+#endif
+
 struct FrameInspector: View {
     let item: PhotoItem
     @ObservedObject var manager: PhotoManager
@@ -10,16 +24,34 @@ struct FrameInspector: View {
 
     @State private var showingAdvanced = false
     #if ARRAS_APP_STORE
-    private enum InspectorTab: Hashable { case looks, effects, adjust }
     private struct ProPreviewRequest: Identifiable {
         let id = UUID()
         let feature: ArrasProFeature
         let previewPhoto: PhotoItem
         let onUnlocked: () -> Void
     }
-    @State private var selectedTab: InspectorTab = .looks
+    @State private var selectedTab: FrameInspectorTab
     @State private var proPreviewRequest: ProPreviewRequest?
     @ObservedObject private var proStore = ArrasProStore.shared
+
+    init(item: PhotoItem, manager: PhotoManager, initialTab: FrameInspectorTab? = nil) {
+        self.item = item
+        self.manager = manager
+        let resolved: FrameInspectorTab
+        if let initialTab {
+            resolved = initialTab
+        } else if item.googlyEyes?.isEnabled == true
+            || item.subjectEffect?.isEnabled == true
+            || item.frameMaterial != .none
+            || item.hangingFrame != nil
+            || item.filmLab != nil
+            || item.backNote?.hasContent == true {
+            resolved = .effects
+        } else {
+            resolved = .looks
+        }
+        _selectedTab = State(initialValue: resolved)
+    }
     #else
     @State private var showingAdjustments = false
     #endif
@@ -61,9 +93,9 @@ struct FrameInspector: View {
                 .padding(.horizontal, 20).padding(.vertical, 8)
             #if ARRAS_APP_STORE
             Picker("Appearance controls", selection: $selectedTab) {
-                Text("Looks").tag(InspectorTab.looks)
-                Text("Effects").tag(InspectorTab.effects)
-                Text("Adjust").tag(InspectorTab.adjust)
+                Text("Looks").tag(FrameInspectorTab.looks)
+                Text("Effects").tag(FrameInspectorTab.effects)
+                Text("Adjust").tag(FrameInspectorTab.adjust)
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 20).padding(.bottom, 12)
