@@ -275,20 +275,30 @@ class PhotoManager: ObservableObject {
     /// development scheduler with the currently visible desktop photo windows.
     func syncDesktopDecorationsAndFilmScheduler() {
         guard !Self.isUnitTestHost else { return }
-        let frames = windows.values
-            .filter { $0.isVisible }
-            .map(\.visualFrame)
+        let visibleWindows = windows.values.filter { $0.isVisible }
+        let frames = visibleWindows.map(\.visualFrame)
+        let allVisibleCovered = !visibleWindows.isEmpty && visibleWindows.allSatisfy {
+            $0.runtimeActivityDecision.blockers.contains(.occluded)
+        }
         DesktopDecorationsController.shared.setPresenceHidden(presence.shouldSuppressForPresence)
+        DesktopDecorationsController.shared.setCoveredByApps(allVisibleCovered)
         DesktopDecorationsController.shared.updateWidgetFrames(frames)
+        for win in visibleWindows {
+            WindowCoverageMonitor.shared.add(win)
+        }
 
-        let hasPro = ArrasProStore.shared.hasProAccess
+        let hasPro = ArrasProStore.shared.cachedHasProAccess
+        var pausedIDs: Set<UUID> = []
         let developingItems: [(id: UUID, settings: FilmLabSettings)] = hasPro
             ? photos.compactMap { item in
-                guard windows[item.id] != nil, let film = item.filmLab else { return nil }
+                guard let win = windows[item.id], win.isVisible, let film = item.filmLab else { return nil }
+                if win.runtimeActivityDecision.isPaused {
+                    pausedIDs.insert(item.id)
+                }
                 return (item.id, film)
             }
             : []
-        FilmDevelopmentScheduler.shared.sync(items: developingItems)
+        FilmDevelopmentScheduler.shared.sync(items: developingItems, pausedIDs: pausedIDs)
     }
     #endif
 
@@ -1116,6 +1126,9 @@ class PhotoManager: ObservableObject {
         window.onRuntimeActivityChanged = { [weak self, weak window] decision in
             guard let self, let window, let id = window.photoId, self.windows[id] === window else { return }
             self.handleRuntimeActivityChanged(id, decision: decision)
+            #if ARRAS_APP_STORE
+            self.syncDesktopDecorationsAndFilmScheduler()
+            #endif
         }
 
         // The view owns only the gesture; the manager owns which bounded action it invokes and

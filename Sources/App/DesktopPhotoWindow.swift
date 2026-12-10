@@ -174,6 +174,9 @@ class DesktopPhotoWindow: NSPanel {
     private var hasPlaylistContent = false
     var hasDynamicContent: Bool {
         guard let view = contentView as? DraggablePhotoView else { return false }
+        #if ARRAS_APP_STORE
+        if view.hasDynamicAppStoreEffect { return true }
+        #endif
         return hasPlaylistContent
             || view.photoLayer.animatedFrames != nil || view.photoLayer.videoPlaybackStatus != .notVideo
     }
@@ -301,6 +304,9 @@ class DesktopPhotoWindow: NSPanel {
 
         if let container = contentView as? DraggablePhotoView {
             container.photoLayer.setPlaybackEnabled(decision.allowsExpensiveAnimation)
+            #if ARRAS_APP_STORE
+            container.setRuntimeEffectsActive(decision.allowsExpensiveAnimation)
+            #endif
             if !decision.allowsExpensiveAnimation {
                 // A Space swap may have started its crossfade just before WindowServer reported
                 // occlusion. Dropping that one-shot transition is safe because the next swap
@@ -1201,6 +1207,8 @@ class DraggablePhotoView: NSView {
     private var backNoteSettings: PhotoBackNote?
     private var isShowingBackNote = false
     private var backNoteLayer: CALayer?
+    private var runtimeEffectsActive = true
+    private var isLiveResizing: Bool { dragMode != .none && dragMode != .move }
     private var lastDragScreenPoint: NSPoint = .zero
     private var lastDragTimestamp: TimeInterval = 0
     private var lastDragVelocity: CGVector = .zero
@@ -1356,7 +1364,7 @@ class DraggablePhotoView: NSView {
         settings: PhotoItem?,
         allowProPreview: Bool = false
     ) -> CGFloat {
-        let hasPro = allowProPreview || ArrasProStore.shared.hasProAccess
+        let hasPro = allowProPreview || ArrasProStore.shared.cachedHasProAccess
         let film = hasPro ? settings?.filmLab : nil
         let material: FrameMaterialStyle = (film == nil && hasPro) ? (settings?.resolvedFrameMaterial ?? .none) : .none
         let hanging: HangingFrameSettings? = (hasPro && settings?.hangingFrame?.isActive == true) ? settings?.hangingFrame : nil
@@ -1388,7 +1396,25 @@ class DraggablePhotoView: NSView {
     }
 
     private var hasProAccess: Bool {
-        allowProPreview || ArrasProStore.shared.hasProAccess
+        allowProPreview || ArrasProStore.shared.cachedHasProAccess
+    }
+
+    var hasDynamicAppStoreEffect: Bool {
+        if googlyEyesSettings?.isEnabled == true { return true }
+        if effectiveSubjectEffect?.mode == .depthParallax { return true }
+        if let film = effectiveFilmLab, film.developmentProgress() < 1.0 { return true }
+        if DesktopDecorationsController.shared.requiresAnimationTimer { return true }
+        return false
+    }
+
+    func setRuntimeEffectsActive(_ active: Bool) {
+        let wasActive = runtimeEffectsActive
+        runtimeEffectsActive = active
+        googlyController?.setActive(active)
+        parallaxController?.setActive(active)
+        if active && !wasActive, let film = effectiveFilmLab, film.developmentProgress() > 0 {
+            refreshFilmDevelopmentFrame()
+        }
     }
 
     private var effectiveSubjectEffect: SubjectEffectSettings? {
@@ -1862,6 +1888,7 @@ class DraggablePhotoView: NSView {
             googlyController = nil
         }
         relayout()
+        syncCoverageEnrollment()
     }
 
     func setFrameMaterial(_ material: FrameMaterialStyle) {
@@ -1882,6 +1909,16 @@ class DraggablePhotoView: NSView {
         filmLabSettings = settings
         filmExtraImages = extraImages
         relayout()
+        syncCoverageEnrollment()
+    }
+
+    func updateFilmLabProgressOnly(_ settings: FilmLabSettings) {
+        filmLabSettings = settings
+    }
+
+    private func syncCoverageEnrollment() {
+        guard !isPreviewMode, let win = window as? DesktopPhotoWindow else { return }
+        WindowCoverageMonitor.shared.add(win)
     }
 
     func setSubjectEffect(_ settings: SubjectEffectSettings?) {
@@ -1901,6 +1938,7 @@ class DraggablePhotoView: NSView {
             scheduleSubjectCutoutIfNeeded()
         }
         relayout()
+        syncCoverageEnrollment()
     }
 
     func setBackNote(_ note: PhotoBackNote?) {
@@ -1913,6 +1951,21 @@ class DraggablePhotoView: NSView {
 
     func toggleBackNoteFlip() {
         guard hasProAccess else { return }
+        // Pre-render the back card before starting the 3D flip so the midpoint swap hits cache without hitching.
+        if !isShowingBackNote {
+            let outer = visualRect
+            if outer.width > 8, outer.height > 8 {
+                let outerRadius = min(baseCornerRadius, min(outer.width, outer.height) * 0.5)
+                let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+                _ = PhotoBackNoteRenderer.renderBackCard(
+                    note: backNoteSettings,
+                    outerSize: outer.size,
+                    cornerRadius: outerRadius,
+                    seed: widgetID,
+                    scale: scale
+                )
+            }
+        }
         PhotoFlipAnimator.performFlip(containerLayer: contentLayer) { [weak self] in
             guard let self else { return }
             self.isShowingBackNote.toggle()
@@ -1983,11 +2036,16 @@ class DraggablePhotoView: NSView {
               let image = photoLayer.image else { return }
         subjectCutoutTask?.cancel()
         let filenameKey = mediaFilename.isEmpty ? widgetID.uuidString : mediaFilename
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetPixels = photoRect.width > 4 && photoRect.height > 4
+            ? CGSize(width: photoRect.width * scale, height: photoRect.height * scale)
+            : nil
         subjectCutoutTask = Task { @MainActor [weak self] in
             let result = await SubjectCutoutEngine.shared.extractLayers(
                 from: image,
                 filename: filenameKey,
-                settings: effect
+                settings: effect,
+                targetPixelSize: targetPixels
             )
             guard !Task.isCancelled, let self else { return }
             self.subjectCutoutResult = result
@@ -2070,30 +2128,41 @@ class DraggablePhotoView: NSView {
                 frame: localBounds,
                 strength: effect.parallaxStrength
             )
+            controller.setActive(runtimeEffectsActive)
         }
     }
 
     private func applyBackNoteLayer(outer: NSRect, cornerRadius: CGFloat) {
-        backNoteLayer?.removeFromSuperlayer()
         guard isShowingBackNote, hasProAccess, outer.width > 8, outer.height > 8 else {
+            backNoteLayer?.removeFromSuperlayer()
             backNoteLayer = nil
             return
         }
+        if isLiveResizing, let existing = backNoteLayer {
+            existing.frame = outer
+            return
+        }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         guard let cardImage = PhotoBackNoteRenderer.renderBackCard(
             note: backNoteSettings,
             outerSize: outer.size,
             cornerRadius: cornerRadius,
-            seed: widgetID
+            seed: widgetID,
+            scale: scale
         ) else {
+            backNoteLayer?.removeFromSuperlayer()
             backNoteLayer = nil
             return
         }
-        let cardLayer = CALayer()
+        let cardLayer = backNoteLayer ?? CALayer()
+        if cardLayer.superlayer !== contentLayer {
+            cardLayer.removeFromSuperlayer()
+            contentLayer.addSublayer(cardLayer)
+        }
         cardLayer.frame = outer
         cardLayer.contentsGravity = .resize
-        cardLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        cardLayer.contentsScale = scale
         cardLayer.contents = cardImage
-        contentLayer.addSublayer(cardLayer)
         backNoteLayer = cardLayer
     }
 
@@ -2112,15 +2181,20 @@ class DraggablePhotoView: NSView {
     }
 
     private func applyFilmPrintLayer(outer: NSRect) {
-        filmPrintLayer?.removeFromSuperlayer()
         guard !isShowingBackNote,
               let film = effectiveFilmLab,
               let image = photoLayer.image,
               outer.width > 4, outer.height > 4 else {
+            filmPrintLayer?.removeFromSuperlayer()
             filmPrintLayer = nil
             return
         }
+        if isLiveResizing, let existing = filmPrintLayer {
+            existing.frame = outer
+            return
+        }
 
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let progress = isPreviewMode ? 1.0 : film.developmentProgress()
         guard let rendered = FilmLabEngine.renderFilmFrame(
             image: image,
@@ -2128,26 +2202,35 @@ class DraggablePhotoView: NSView {
             settings: film,
             progress: progress,
             outerSize: outer.size,
-            seed: widgetID
+            seed: widgetID,
+            scale: scale
         ) else {
+            filmPrintLayer?.removeFromSuperlayer()
             filmPrintLayer = nil
             return
         }
 
-        let printLayer = CALayer()
+        let printLayer = filmPrintLayer ?? CALayer()
+        if printLayer.superlayer !== contentLayer {
+            printLayer.removeFromSuperlayer()
+            contentLayer.insertSublayer(printLayer, above: photoLayer.layer)
+        }
         printLayer.frame = outer
         printLayer.contentsGravity = .resize
-        printLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        printLayer.contentsScale = scale
         printLayer.contents = rendered
-        contentLayer.insertSublayer(printLayer, above: photoLayer.layer)
         filmPrintLayer = printLayer
     }
 
     private func applyMaterialFrameLayer(outer: NSRect, inner: NSRect) {
-        materialFrameLayer?.removeFromSuperlayer()
         let material = effectiveFrameMaterial
         guard !isShowingBackNote, material != .none, outer.width > 4, outer.height > 4 else {
+            materialFrameLayer?.removeFromSuperlayer()
             materialFrameLayer = nil
+            return
+        }
+        if isLiveResizing, let existing = materialFrameLayer {
+            existing.frame = outer
             return
         }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
@@ -2158,15 +2241,19 @@ class DraggablePhotoView: NSView {
             seed: widgetID,
             scale: scale
         ) else {
+            materialFrameLayer?.removeFromSuperlayer()
             materialFrameLayer = nil
             return
         }
-        let frameLayer = CALayer()
+        let frameLayer = materialFrameLayer ?? CALayer()
+        if frameLayer.superlayer !== contentLayer {
+            frameLayer.removeFromSuperlayer()
+            contentLayer.insertSublayer(frameLayer, above: photoLayer.layer)
+        }
         frameLayer.frame = outer
         frameLayer.contentsScale = scale
         frameLayer.contentsGravity = .resize
         frameLayer.contents = cgImage
-        contentLayer.insertSublayer(frameLayer, above: photoLayer.layer)
         materialFrameLayer = frameLayer
     }
 
@@ -2217,12 +2304,16 @@ class DraggablePhotoView: NSView {
             isPro: hasProAccess,
             allowProPreview: allowProPreview
         )
+        controller.setActive(runtimeEffectsActive)
     }
 
     private func applyHangingOverlayLayer(outer: NSRect, inner: NSRect) {
         guard let hanging = effectiveHangingFrame else {
             hangingController?.detach()
             hangingController = nil
+            return
+        }
+        if isLiveResizing && hangingController != nil {
             return
         }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
@@ -2534,7 +2625,8 @@ class DraggablePhotoView: NSView {
         if !collageHandled { NotificationCenter.default.post(name: .desktopPhotoMoved, object: win) }
 
         // If we were resizing, report the new width
-        if !collageHandled && dragMode != .move && dragMode != .none {
+        let wasResizing = dragMode != .move && dragMode != .none
+        if !collageHandled && wasResizing {
             onResizeFinished?(win.photoFrame.width)
         }
         #if ARRAS_APP_STORE
@@ -2552,6 +2644,14 @@ class DraggablePhotoView: NSView {
         #endif
         dragMode = .none
         collageOwnsPlacement = false
+        #if ARRAS_APP_STORE
+        if wasResizing {
+            relayout()
+            if effectiveSubjectEffect != nil {
+                scheduleSubjectCutoutIfNeeded()
+            }
+        }
+        #endif
         applyCursor(at: convert(event.locationInWindow, from: nil))
     }
 

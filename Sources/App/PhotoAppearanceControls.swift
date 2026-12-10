@@ -127,6 +127,8 @@ extension PhotoManager {
     }
 
     private static var lastFilmShakePersistTime: TimeInterval = 0
+    private static var lastFilmShakeRenderTime: TimeInterval = 0
+    private static var filmExtraImageCache: [UUID: (key: String, images: [NSImage])] = [:]
 
     func applyFilmShakeBoost(_ id: UUID, delta: Double) {
         guard delta.isFinite, delta > 0,
@@ -145,8 +147,11 @@ extension PhotoManager {
         }
 
         if let view = windows[id]?.contentView as? DraggablePhotoView {
-            view.setFilmLab(film, extraImages: filmExtraImages(for: photos[index]))
-            view.refreshFilmDevelopmentFrame()
+            view.updateFilmLabProgressOnly(film)
+            if completed || (now - Self.lastFilmShakeRenderTime) >= 0.10 {
+                Self.lastFilmShakeRenderTime = now
+                view.refreshFilmDevelopmentFrame()
+            }
         }
         if completed {
             syncDesktopDecorationsAndFilmScheduler()
@@ -176,15 +181,20 @@ extension PhotoManager {
     }
 
     func filmExtraImages(for item: PhotoItem) -> [NSImage] {
-        guard !item.spaceImageFilenames.isEmpty else { return [] }
-        var extras: [NSImage] = []
-        for name in item.spaceImageFilenames where name != item.filename {
-            let fileURL = storageDir.appendingPathComponent(name)
-            if let img = NSImage(contentsOf: fileURL) {
-                extras.append(img)
-                if extras.count >= 3 { break }
-            }
+        guard !item.spaceImageFilenames.isEmpty else {
+            Self.filmExtraImageCache.removeValue(forKey: item.id)
+            return []
         }
+        let extraNames = Array(item.spaceImageFilenames.filter { $0 != item.filename }.prefix(3))
+        let cacheKey = extraNames.joined(separator: "|")
+        if let cached = Self.filmExtraImageCache[item.id], cached.key == cacheKey {
+            return cached.images
+        }
+        let extras = extraNames.compactMap { NSImage(contentsOf: storageDir.appendingPathComponent($0)) }
+        if Self.filmExtraImageCache.count >= 24 {
+            Self.filmExtraImageCache.removeAll()
+        }
+        Self.filmExtraImageCache[item.id] = (cacheKey, extras)
         return extras
     }
     #endif

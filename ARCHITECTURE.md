@@ -319,12 +319,25 @@ conferencing/fullscreen detection remains a separate heuristic.
   `CAKeyframeAnimation` and disables swing under Reduce Motion. Do not introduce
   a perpetual app-side frame timer or display link when no interactive effect is
   active.
-- Googly Eyes pointer tracking runs only while at least one visible googly-eye
-  overlay is attached and Reduce Motion is off. Film Lab's development scheduler
-  ticks only while a visible print is actively developing (`0 < progress < 1`)
-  and stops once complete. Desktop Decorations tear down all per-screen overlay
-  panels and monitors immediately when set to Off, respect Reduce Motion with
-  calm static rendering, and hide alongside widgets during presence suppression.
+- Googly Eyes pointer tracking, 3D Depth Parallax, and Film Lab development all
+  enroll in `RuntimeActivityPolicy` and `WindowCoverageMonitor`: when a widget is
+  occluded, covered by an app window, or paused by Low Power Mode, unplugged
+  battery at 20% or below, `.serious`/`.critical` thermal pressure, sleep, or
+  Reduce Motion, its pointer observer, blink scheduler, and film ticks pause
+  immediately. Sleepy blink uses a single shared tolerant timer firing one-shot
+  blinks (no infinite Core Animation loops). Film Lab ticks only for visible,
+  unpaused prints (`0 < progress < 1`) and renders one catch-up frame on resume.
+  Desktop Decorations subscribe to `RuntimeActivityCenter`, pause completely
+  (rendering a static snapshot with zero timer ticks and zero pointer taps)
+  whenever occluded, covered, or blocked by energy/accessibility policy, use
+  zero timer ticks for static String Lights (`warm` / `multicolour`), invalidate
+  only dirty rects, and tear down all panels when Off.
+- Procedural visual caches (`SubjectCutoutEngine` 96 MB + 24 MB masks,
+  `FrameMaterialRenderer` 64 MB, `FilmLabEngine` 32 MB, `PhotoBackNoteRenderer`
+  24 MB, `HangingFrameOverlay` 16 MB) are byte-bounded `NSCache`s evicted on
+  macOS memory pressure (`DispatchSource.makeMemoryPressureSource`), downsampled
+  to display backing scale, and deferred during live drag resize (`mouseUp`
+  re-render).
 - Occlusion, sleep, thermal pressure, Low Power Mode and unplugged battery at
   20% or below feed one playback policy. Partial coverage uses one shared metadata
   sample every half second, only while eligible visible dynamic widgets exist.

@@ -96,7 +96,10 @@ final class WindowCoverageMonitor {
         // rectangles are not covers, even when WindowServer briefly retains
         // an ordered-out panel after AppKit marks it invisible.
         let chromeIDs = Set(NSApp.windows.filter {
-            $0 is CollageLabelWindow || $0 is SnapGuideOverlay
+            #if ARRAS_APP_STORE
+            if $0 is DesktopDecorationsPanel { return true }
+            #endif
+            return $0 is CollageLabelWindow || $0 is SnapGuideOverlay
         }.map(\.windowNumber))
         let dockPIDs = Set(NSRunningApplication.runningApplications(
             withBundleIdentifier: "com.apple.dock"
