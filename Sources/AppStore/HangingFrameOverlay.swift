@@ -5,7 +5,7 @@ import QuartzCore
 // MARK: - Hanging Frame Overlay Controller
 
 /// Renders physical hanging hardware above/overlapping a widget's top edge and drives
-/// damped render-server pendulum swing animations via Core Animation keyframes.
+/// damped render-server pendulum swing animations pivoted around the true hanging pin.
 @MainActor
 final class HangingFrameOverlayController {
     static let swingAnimationKey = "hangingFramePendulumSwing"
@@ -72,6 +72,10 @@ final class HangingFrameOverlayController {
 
     private weak var containerLayer: CALayer?
     private(set) var activeSettings: HangingFrameSettings?
+    private var lastOuterFrameRect: CGRect = .zero
+    private var lastAttachmentWidthRatio: CGFloat = 1.0
+    private var swingToken: UInt64 = 0
+    private var savedPreSwingAnchorPoint: CGPoint?
     var isAttached: Bool { overlayLayer.superlayer != nil }
 
     init() {}
@@ -89,12 +93,15 @@ final class HangingFrameOverlayController {
     }
 
     func detach() {
+        swingToken &+= 1
+        savedPreSwingAnchorPoint = nil
         overlayLayer.removeAllAnimations()
         overlayLayer.contents = nil
         overlayLayer.isHidden = true
         overlayLayer.removeFromSuperlayer()
         containerLayer = nil
         activeSettings = nil
+        lastOuterFrameRect = .zero
     }
 
     // MARK: - Layout & Hardware Rendering
@@ -113,12 +120,63 @@ final class HangingFrameOverlayController {
         Self.effectiveTiltDegrees(baseTilt: baseTilt, settings: settings, widgetID: widgetID)
     }
 
+    /// Computes the horizontal sweep (in points) of bottom corners under maximum top-pinned swing,
+    /// allowing `DesktopPhotoWindow` to reserve sufficient canvas margin for tall portrait frames.
+    nonisolated static func maxSwingSweepPoints(for frameSize: CGSize, hardware: HangingHardwareKind? = nil) -> CGFloat {
+        guard frameSize.width.isFinite, frameSize.height.isFinite,
+              frameSize.width > 0, frameSize.height > 0 else { return 0 }
+        let maxAngle: CGFloat = (hardware == .washiTape) ? 0.04 : 0.21
+        let extraPinHeight: CGFloat = (hardware == .nailAndString)
+            ? AppStoreGraphics.clamp(frameSize.width * 0.10, min: 16, max: 25)
+            : (hardware == .bulldogClip ? 16.3 : 0)
+        let armY = frameSize.height + extraPinHeight
+        return ceil(armY * sin(maxAngle) + frameSize.width * 0.5 * (1.0 - cos(maxAngle)))
+    }
+
+    /// Computes the true hanging-pin `anchorPoint` in `layerBounds` normalized coordinates
+    /// so the wall nail, pushpin, magnet, or clip eyelet stays pinned while the frame swings.
+    nonisolated static func pendulumAnchorPoint(
+        for hardware: HangingHardwareKind?,
+        layerBounds: CGRect,
+        outerFrameRect: CGRect? = nil
+    ) -> CGPoint {
+        guard layerBounds.width.isFinite, layerBounds.height.isFinite,
+              layerBounds.width > 1, layerBounds.height > 1 else {
+            return CGPoint(x: 0.5, y: 1.0)
+        }
+        guard let hardware, hardware != .none else {
+            return CGPoint(x: 0.5, y: 1.0)
+        }
+        let frame = (outerFrameRect != nil && outerFrameRect!.height > 1 && outerFrameRect!.width > 1)
+            ? outerFrameRect!
+            : layerBounds
+        let pinX = frame.midX
+        let pinY: CGFloat
+        switch hardware {
+        case .none, .washiTape:
+            pinY = frame.maxY
+        case .nailAndString:
+            pinY = frame.maxY + AppStoreGraphics.clamp(frame.width * 0.10, min: 16, max: 25)
+        case .pushpin:
+            pinY = frame.maxY - 2.5
+        case .fridgeMagnet:
+            pinY = frame.maxY - 2.2
+        case .bulldogClip:
+            pinY = frame.maxY + 16.3
+        }
+        return CGPoint(
+            x: (pinX - layerBounds.minX) / layerBounds.width,
+            y: (pinY - layerBounds.minY) / layerBounds.height
+        )
+    }
+
     /// Returns the tight bounding rectangle around the physical hanging hardware itself,
     /// avoiding a full widget-sized transparent backing store.
     nonisolated static func hardwareFrameRect(
         for hardware: HangingHardwareKind,
         photoRect: CGRect,
-        outerFrameRect: CGRect
+        outerFrameRect: CGRect,
+        attachmentWidthRatio: CGFloat = 1.0
     ) -> CGRect {
         _ = photoRect
         guard hardware != .none,
@@ -128,24 +186,25 @@ final class HangingFrameOverlayController {
             return .zero
         }
 
+        let effectiveOuter = effectiveAttachmentRect(for: outerFrameRect, widthRatio: attachmentWidthRatio)
         switch hardware {
         case .none:
             return .zero
 
         case .pushpin:
-            return CGRect(x: outerFrameRect.midX - 20, y: outerFrameRect.maxY - 18, width: 40, height: 36)
+            return CGRect(x: effectiveOuter.midX - 20, y: effectiveOuter.maxY - 18, width: 40, height: 36)
 
         case .fridgeMagnet:
-            return CGRect(x: outerFrameRect.midX - 20, y: outerFrameRect.maxY - 24, width: 40, height: 38)
+            return CGRect(x: effectiveOuter.midX - 20, y: effectiveOuter.maxY - 24, width: 40, height: 38)
 
         case .bulldogClip:
             let jawW = AppStoreGraphics.clamp(outerFrameRect.width * 0.14, min: 24, max: 34)
             let halfW = ceil(jawW * 0.5 + 7)
-            return CGRect(x: outerFrameRect.midX - halfW, y: outerFrameRect.maxY - 18, width: halfW * 2, height: 44)
+            return CGRect(x: effectiveOuter.midX - halfW, y: effectiveOuter.maxY - 18, width: halfW * 2, height: 44)
 
         case .washiTape:
-            let length = AppStoreGraphics.clamp(outerFrameRect.width * 0.22, min: 24, max: 44)
-            let width = AppStoreGraphics.clamp(outerFrameRect.width * 0.055, min: 9.5, max: 13.5)
+            let length = AppStoreGraphics.clamp(effectiveOuter.width * 0.22, min: 24, max: 44)
+            let width = AppStoreGraphics.clamp(effectiveOuter.width * 0.055, min: 9.5, max: 13.5)
             let maxAngle: CGFloat = 0.44
             let halfExtentX = (length * 0.5 + 0.5) * cos(0.32) + (width * 0.5) * sin(maxAngle)
             let halfExtentY = (length * 0.5 + 0.5) * sin(maxAngle) + (width * 0.5) * cos(0.32)
@@ -153,26 +212,33 @@ final class HangingFrameOverlayController {
             let top = ceil(halfExtentY - 1.5 + 3.0)
             let bottom = ceil(halfExtentY + 1.5 + 4.5)
             return CGRect(
-                x: outerFrameRect.minX - padX,
-                y: outerFrameRect.maxY - bottom,
-                width: outerFrameRect.width + padX * 2,
+                x: effectiveOuter.minX - padX,
+                y: effectiveOuter.maxY - bottom,
+                width: effectiveOuter.width + padX * 2,
                 height: bottom + top
             )
 
         case .nailAndString:
-            let nailOffsetY = AppStoreGraphics.clamp(outerFrameRect.width * 0.10, min: 16, max: 25)
-            let inset = AppStoreGraphics.clamp(outerFrameRect.width * 0.14, min: 10, max: 28)
-            let leftX = min(outerFrameRect.minX + inset - 7, outerFrameRect.midX - 12)
-            let rightX = max(outerFrameRect.maxX - inset + 8, outerFrameRect.midX + 12)
+            let nailOffsetY = AppStoreGraphics.clamp(effectiveOuter.width * 0.10, min: 16, max: 25)
+            let inset = AppStoreGraphics.clamp(effectiveOuter.width * 0.14, min: 10, max: 28)
+            let leftX = min(effectiveOuter.minX + inset - 7, effectiveOuter.midX - 12)
+            let rightX = max(effectiveOuter.maxX - inset + 8, effectiveOuter.midX + 12)
             let bottom: CGFloat = 10
             let top = ceil(nailOffsetY + 9)
             return CGRect(
                 x: leftX,
-                y: outerFrameRect.maxY - bottom,
+                y: effectiveOuter.maxY - bottom,
                 width: max(24, rightX - leftX),
                 height: bottom + top
             )
         }
+    }
+
+    private nonisolated static func effectiveAttachmentRect(for outerFrameRect: CGRect, widthRatio: CGFloat) -> CGRect {
+        let ratio = AppStoreGraphics.clampFinite(widthRatio, min: 0.35, max: 1.0, fallback: 1.0)
+        guard ratio < 0.999 else { return outerFrameRect }
+        let w = max(24, outerFrameRect.width * ratio)
+        return CGRect(x: outerFrameRect.midX - w * 0.5, y: outerFrameRect.minY, width: w, height: outerFrameRect.height)
     }
 
     private nonisolated static func widthBucket(for kind: HangingHardwareKind, outerWidth: CGFloat) -> Int {
@@ -222,25 +288,42 @@ final class HangingFrameOverlayController {
         return rendered
     }
 
-    func update(settings: HangingFrameSettings?, photoRect: CGRect, outerFrameRect: CGRect, widgetID: UUID, backingScale: CGFloat) {
+    func update(
+        settings: HangingFrameSettings?,
+        photoRect: CGRect,
+        outerFrameRect: CGRect,
+        widgetID: UUID,
+        backingScale: CGFloat,
+        attachmentWidthRatio: CGFloat = 1.0
+    ) {
         guard let settings, settings.isActive, outerFrameRect.width > 4, outerFrameRect.height > 4 else {
             activeSettings = nil
+            lastOuterFrameRect = .zero
             withoutActions { overlayLayer.contents = nil; overlayLayer.isHidden = true }
             return
         }
 
-        let hardwareRect = Self.hardwareFrameRect(for: settings.hardware, photoRect: photoRect, outerFrameRect: outerFrameRect)
+        let effectiveOuter = Self.effectiveAttachmentRect(for: outerFrameRect, widthRatio: attachmentWidthRatio)
+        let hardwareRect = Self.hardwareFrameRect(
+            for: settings.hardware,
+            photoRect: photoRect,
+            outerFrameRect: outerFrameRect,
+            attachmentWidthRatio: attachmentWidthRatio
+        )
         guard hardwareRect.width > 1, hardwareRect.height > 1 else {
             activeSettings = nil
+            lastOuterFrameRect = .zero
             withoutActions { overlayLayer.contents = nil; overlayLayer.isHidden = true }
             return
         }
 
         activeSettings = settings
+        lastOuterFrameRect = outerFrameRect
+        lastAttachmentWidthRatio = attachmentWidthRatio
         let scale = AppStoreGraphics.clampFinite(backingScale, min: 1.0, max: 3.0, fallback: 2.0)
         let rendered = Self.cachedHardwareImage(
             kind: settings.hardware,
-            outerFrameRect: outerFrameRect,
+            outerFrameRect: effectiveOuter,
             widgetID: widgetID,
             scale: scale
         )
@@ -252,33 +335,76 @@ final class HangingFrameOverlayController {
         }
     }
 
+    /// Repositions the existing cached hardware layer smoothly during live drag-resize
+    /// without re-rendering bitmaps until `mouseUp`.
+    func updateLayoutOnly(photoRect: CGRect, outerFrameRect: CGRect, attachmentWidthRatio: CGFloat? = nil) {
+        guard let settings = activeSettings, settings.isActive, outerFrameRect.width > 4, outerFrameRect.height > 4 else {
+            return
+        }
+        let ratio = attachmentWidthRatio ?? lastAttachmentWidthRatio
+        lastOuterFrameRect = outerFrameRect
+        lastAttachmentWidthRatio = ratio
+        let hardwareRect = Self.hardwareFrameRect(
+            for: settings.hardware,
+            photoRect: photoRect,
+            outerFrameRect: outerFrameRect,
+            attachmentWidthRatio: ratio
+        )
+        guard hardwareRect.width > 1, hardwareRect.height > 1 else { return }
+        withoutActions {
+            overlayLayer.isHidden = false
+            overlayLayer.frame = hardwareRect
+        }
+    }
+
     // MARK: - Pendulum Release Physics
 
-    /// Plays a damped `CAKeyframeAnimation` on `transform.rotation.z` pivoted at top center `(0.5, 1.0)`.
+    /// Plays a damped `CAKeyframeAnimation` on `transform.rotation.z` pivoted around the
+    /// hardware's true hanging anchor and smoothly restores the layer's original `anchorPoint` on finish.
     @discardableResult
     func triggerReleaseSwing(
-        on targetLayer: CALayer, horizontalVelocity: CGFloat, baseTiltDegrees: Double,
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        on targetLayer: CALayer,
+        horizontalVelocity: CGFloat,
+        baseTiltDegrees: Double,
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        dragDistance: CGFloat? = nil
     ) -> Bool {
         guard !reduceMotion else {
+            swingToken &+= 1
             targetLayer.removeAnimation(forKey: Self.swingAnimationKey)
+            restoreSavedAnchorIfNeeded(on: targetLayer, rotationRadians: CGFloat((baseTiltDegrees.isFinite ? baseTiltDegrees : 0) * .pi / 180.0))
             return false
         }
         guard horizontalVelocity.isFinite, baseTiltDegrees.isFinite else { return false }
+        if let dragDistance, dragDistance < 4.0 { return false }
+        if dragDistance == nil && abs(horizontalVelocity) < 8.0 { return false }
 
         let baseRad = CGFloat(baseTiltDegrees * .pi / 180.0)
-        reanchorLayerToTopCenterWithoutJump(targetLayer, rotationRadians: baseRad)
+        if savedPreSwingAnchorPoint == nil {
+            savedPreSwingAnchorPoint = targetLayer.anchorPoint
+        }
+        let pivotAnchor = Self.pendulumAnchorPoint(
+            for: activeSettings?.hardware,
+            layerBounds: targetLayer.bounds,
+            outerFrameRect: lastOuterFrameRect.height > 1 ? lastOuterFrameRect : nil
+        )
+        reanchorLayerWithoutJump(targetLayer, to: pivotAnchor, rotationRadians: baseRad)
 
-        let amplitude: CGFloat = abs(horizontalVelocity) < 8
-            ? (horizontalVelocity < 0 ? -0.028 : 0.028)
+        let rawAmplitude: CGFloat = abs(horizontalVelocity) < 8
+            ? (horizontalVelocity < 0 ? -0.024 : 0.024)
             : AppStoreGraphics.clamp(horizontalVelocity * 0.00048, min: -0.21, max: 0.21)
+        // Washi tape fastens both top corners; keep a subtle damped paper settle instead of a wide pendulum arc.
+        let amplitude: CGFloat = activeSettings?.hardware == .washiTape ? rawAmplitude * 0.18 : rawAmplitude
 
-        let duration: CFTimeInterval = 1.55, samples = 64
-        let damping: CGFloat = 3.1, omega: CGFloat = 2.0 * .pi * 1.45
+        let duration: CFTimeInterval = activeSettings?.hardware == .washiTape ? 0.65 : 1.55
+        let samples = 64
+        let damping: CGFloat = activeSettings?.hardware == .washiTape ? 5.2 : 3.1
+        let omega: CGFloat = 2.0 * .pi * 1.45
         let values: [CGFloat] = (0...samples).map { i in
             let t = (CGFloat(i) / CGFloat(samples)) * CGFloat(duration)
             return baseRad + (i == samples ? 0 : amplitude * exp(-damping * t) * sin(omega * t))
         }
+
         let swing = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         swing.values = values
         swing.keyTimes = (0...samples).map { NSNumber(value: Double($0) / Double(samples)) }
@@ -286,14 +412,45 @@ final class HangingFrameOverlayController {
         swing.calculationMode = .linear
         swing.isRemovedOnCompletion = true
 
+        swingToken &+= 1
+        let token = swingToken
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         targetLayer.removeAnimation(forKey: Self.swingAnimationKey)
+        targetLayer.transform = baseRad == 0 ? CATransform3DIdentity : CATransform3DMakeRotation(baseRad, 0, 0, 1)
+        CATransaction.setCompletionBlock { [weak self, weak targetLayer] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    guard let self, self.swingToken == token, let targetLayer else { return }
+                    self.restoreSavedAnchorIfNeeded(on: targetLayer, rotationRadians: baseRad)
+                }
+            } else {
+                Task { @MainActor [weak self, weak targetLayer] in
+                    guard let self, self.swingToken == token, let targetLayer else { return }
+                    self.restoreSavedAnchorIfNeeded(on: targetLayer, rotationRadians: baseRad)
+                }
+            }
+        }
         targetLayer.add(swing, forKey: Self.swingAnimationKey)
+        CATransaction.commit()
         return true
     }
 
-    private func reanchorLayerToTopCenterWithoutJump(_ layer: CALayer, rotationRadians: CGFloat) {
-        let newAnchor = CGPoint(x: 0.5, y: 1.0), oldAnchor = layer.anchorPoint
-        guard oldAnchor != newAnchor else { return }
+    private func restoreSavedAnchorIfNeeded(on layer: CALayer, rotationRadians: CGFloat) {
+        guard let originalAnchor = savedPreSwingAnchorPoint else { return }
+        savedPreSwingAnchorPoint = nil
+        reanchorLayerWithoutJump(layer, to: originalAnchor, rotationRadians: rotationRadians)
+    }
+
+    private func reanchorLayerWithoutJump(_ layer: CALayer, to newAnchor: CGPoint, rotationRadians: CGFloat) {
+        let oldAnchor = layer.anchorPoint
+        guard abs(oldAnchor.x - newAnchor.x) > 0.0001 || abs(oldAnchor.y - newAnchor.y) > 0.0001 else {
+            withoutActions {
+                layer.transform = rotationRadians == 0 ? CATransform3DIdentity : CATransform3DMakeRotation(rotationRadians, 0, 0, 1)
+            }
+            return
+        }
         let dx = (newAnchor.x - oldAnchor.x) * layer.bounds.width
         let dy = (newAnchor.y - oldAnchor.y) * layer.bounds.height
         let c = cos(rotationRadians), s = sin(rotationRadians)

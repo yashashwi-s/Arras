@@ -144,10 +144,14 @@ final class DesktopPointerMonitor {
     private var localMonitor: Any?
     private var currentEventMask: NSEvent.EventTypeMask = []
     private var lastDispatchedAt: CFTimeInterval?
+    private var trailingFlushTimer: Timer?
+    private var hasPendingTrailingEvent: Bool = false
+    private var pendingTrailingIsDragOnly: Bool = false
     let minDispatchInterval: CFTimeInterval = 1.0 / 60.0
 
     var observerCount: Int { entries.count }
     var isMonitoring: Bool { globalMonitor != nil || localMonitor != nil }
+    var hasTrailingFlushPending: Bool { hasPendingTrailingEvent }
 
     private init() {}
 
@@ -168,31 +172,92 @@ final class DesktopPointerMonitor {
     }
 
     /// Deterministic test hook bypassing OS event taps and frame throttling.
-    func simulatePointerMove(to screenPoint: NSPoint) {
+    func simulatePointerMove(to screenPoint: NSPoint, isDragEvent: Bool = false) {
         guard !entries.isEmpty else { return }
-        deliver(screenPoint)
+        deliver(screenPoint, isDragEvent: isDragEvent)
     }
 
     /// Synchronous main-thread throttle gate used by AppKit event monitors and tests.
-    /// Drops >90% of high-polling-rate events with zero heap allocations.
+    /// Drops intermediate high-polling-rate events with zero heap allocations and marks
+    /// a trailing-edge flush so fast cursor stops always land on the final settled point.
     @discardableResult
     func dispatchThrottled(
         at location: @autoclosure () -> NSPoint,
         now: CFTimeInterval = CACurrentMediaTime()
     ) -> Bool {
+        dispatchThrottled(at: location(), isDragEvent: false, now: now, scheduleTrailingFlush: false)
+    }
+
+    @discardableResult
+    func dispatchThrottled(
+        at location: @autoclosure () -> NSPoint,
+        isDragEvent: Bool,
+        now: CFTimeInterval = CACurrentMediaTime(),
+        scheduleTrailingFlush: Bool = false
+    ) -> Bool {
         guard !entries.isEmpty else { return false }
-        if let lastDispatchedAt, now - lastDispatchedAt < minDispatchInterval {
+        if isDragEvent && !entries.values.contains(where: \.includeDragEvents) {
             return false
         }
+        if let lastDispatchedAt, now - lastDispatchedAt < minDispatchInterval {
+            pendingTrailingIsDragOnly = hasPendingTrailingEvent
+                ? (pendingTrailingIsDragOnly && isDragEvent)
+                : isDragEvent
+            hasPendingTrailingEvent = true
+            if scheduleTrailingFlush {
+                scheduleTrailingFlushIfNeeded(remaining: max(0.002, minDispatchInterval - (now - lastDispatchedAt)))
+            }
+            return false
+        }
+        cancelTrailingFlushTimer()
+        hasPendingTrailingEvent = false
+        pendingTrailingIsDragOnly = false
         lastDispatchedAt = now
-        deliver(location())
+        deliver(location(), isDragEvent: isDragEvent)
         return true
+    }
+
+    /// Flushes any coalesced trailing-edge pointer event immediately (invoked by the one-shot
+    /// trailing timer on live events or deterministically in unit tests).
+    @discardableResult
+    func flushPendingTrailingEvent(
+        at explicitLocation: NSPoint? = nil,
+        now: CFTimeInterval = CACurrentMediaTime()
+    ) -> Bool {
+        cancelTrailingFlushTimer()
+        guard hasPendingTrailingEvent, !entries.isEmpty else {
+            hasPendingTrailingEvent = false
+            pendingTrailingIsDragOnly = false
+            return false
+        }
+        let dragOnly = pendingTrailingIsDragOnly
+        hasPendingTrailingEvent = false
+        pendingTrailingIsDragOnly = false
+        lastDispatchedAt = now
+        deliver(explicitLocation ?? NSEvent.mouseLocation, isDragEvent: dragOnly)
+        return true
+    }
+
+    /// Delivers a settled pointer location immediately (e.g., on mouse-up after a drag).
+    func dispatchImmediate(
+        at location: NSPoint,
+        isDragEvent: Bool = false,
+        now: CFTimeInterval = CACurrentMediaTime()
+    ) {
+        cancelTrailingFlushTimer()
+        hasPendingTrailingEvent = false
+        pendingTrailingIsDragOnly = false
+        guard !entries.isEmpty else { return }
+        lastDispatchedAt = now
+        deliver(location, isDragEvent: isDragEvent)
     }
 
     private func desiredEventMask() -> NSEvent.EventTypeMask {
         guard !entries.isEmpty else { return [] }
         let needsDrag = entries.values.contains { $0.includeDragEvents }
-        return needsDrag ? [.mouseMoved, .leftMouseDragged] : [.mouseMoved]
+        return needsDrag
+            ? [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseUp]
+            : [.mouseMoved, .leftMouseUp]
     }
 
     private func reconcileMonitors() {
@@ -202,34 +267,73 @@ final class DesktopPointerMonitor {
         currentEventMask = mask
         guard !mask.isEmpty else { return }
 
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            let eventType = event.type
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    _ = self?.dispatchThrottled(at: NSEvent.mouseLocation)
+                    self?.handleMonitorEvent(type: eventType, location: nil)
                 }
             } else {
                 let location = NSEvent.mouseLocation
                 Task { @MainActor [weak self] in
-                    _ = self?.dispatchThrottled(at: location)
+                    self?.handleMonitorEvent(type: eventType, location: location)
                 }
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            let eventType = event.type
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    _ = self?.dispatchThrottled(at: NSEvent.mouseLocation)
+                    self?.handleMonitorEvent(type: eventType, location: nil)
                 }
             } else {
                 let location = NSEvent.mouseLocation
                 Task { @MainActor [weak self] in
-                    _ = self?.dispatchThrottled(at: location)
+                    self?.handleMonitorEvent(type: eventType, location: location)
                 }
             }
             return event
         }
     }
 
+    private func handleMonitorEvent(type: NSEvent.EventType, location: NSPoint?) {
+        if type == .leftMouseUp {
+            dispatchImmediate(at: location ?? NSEvent.mouseLocation, isDragEvent: false)
+            return
+        }
+        let isDrag = type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
+        _ = dispatchThrottled(
+            at: location ?? NSEvent.mouseLocation,
+            isDragEvent: isDrag,
+            scheduleTrailingFlush: true
+        )
+    }
+
+    private func scheduleTrailingFlushIfNeeded(remaining: CFTimeInterval) {
+        guard trailingFlushTimer == nil else { return }
+        let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    _ = self?.flushPendingTrailingEvent()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    _ = self?.flushPendingTrailingEvent()
+                }
+            }
+        }
+        timer.tolerance = 0.002
+        RunLoop.main.add(timer, forMode: .common)
+        trailingFlushTimer = timer
+    }
+
+    private func cancelTrailingFlushTimer() {
+        trailingFlushTimer?.invalidate()
+        trailingFlushTimer = nil
+    }
+
     private func teardownMonitors() {
+        cancelTrailingFlushTimer()
         if let globalMonitor {
             NSEvent.removeMonitor(globalMonitor)
             self.globalMonitor = nil
@@ -240,15 +344,19 @@ final class DesktopPointerMonitor {
         }
         currentEventMask = []
         lastDispatchedAt = nil
+        hasPendingTrailingEvent = false
+        pendingTrailingIsDragOnly = false
     }
 
-    private func deliver(_ screenPoint: NSPoint) {
+    private func deliver(_ screenPoint: NSPoint, isDragEvent: Bool) {
         if entries.count == 1, let only = entries.values.first {
-            only.handler(screenPoint)
+            if !isDragEvent || only.includeDragEvents {
+                only.handler(screenPoint)
+            }
             return
         }
         let snapshot = Array(entries.values)
-        for entry in snapshot {
+        for entry in snapshot where !isDragEvent || entry.includeDragEvents {
             entry.handler(screenPoint)
         }
     }

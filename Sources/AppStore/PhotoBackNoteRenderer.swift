@@ -17,6 +17,7 @@ enum PhotoBackNoteRenderer {
         let heightBucket: Int
         let cornerRadiusTenths: Int
         let scaleTenths: Int
+        let clipPathKey: String
         let seed: UUID
         private let cachedHash: Int
 
@@ -26,6 +27,7 @@ enum PhotoBackNoteRenderer {
             heightBucket: Int,
             cornerRadiusTenths: Int,
             scaleTenths: Int,
+            clipPathKey: String,
             seed: UUID
         ) {
             self.note = note
@@ -33,6 +35,7 @@ enum PhotoBackNoteRenderer {
             self.heightBucket = heightBucket
             self.cornerRadiusTenths = cornerRadiusTenths
             self.scaleTenths = scaleTenths
+            self.clipPathKey = clipPathKey
             self.seed = seed
 
             var hasher = Hasher()
@@ -50,6 +53,7 @@ enum PhotoBackNoteRenderer {
             hasher.combine(heightBucket)
             hasher.combine(cornerRadiusTenths)
             hasher.combine(scaleTenths)
+            hasher.combine(clipPathKey)
             hasher.combine(seed)
             self.cachedHash = hasher.finalize()
         }
@@ -63,6 +67,7 @@ enum PhotoBackNoteRenderer {
                 && heightBucket == other.heightBucket
                 && cornerRadiusTenths == other.cornerRadiusTenths
                 && scaleTenths == other.scaleTenths
+                && clipPathKey == other.clipPathKey
                 && seed == other.seed
         }
     }
@@ -121,14 +126,17 @@ enum PhotoBackNoteRenderer {
     // MARK: - Public API
 
     /// Renders (or retrieves from the bounded cache) an archival back-note card image.
-    /// Defaults to @2x up to 1200pt longest edge and @1x above when `scale` is `nil`.
+    /// Pass `clipPath` (and an optional deterministic `clipPathKey` for caching) to match
+    /// Circle, Arch, Squircle, Postage Stamp, Torn Paper, or Film Lab outer silhouettes.
     @discardableResult
     static func renderBackCard(
         note: PhotoBackNote?,
         outerSize: CGSize,
         cornerRadius: CGFloat,
         seed: UUID,
-        scale: CGFloat? = nil
+        scale: CGFloat? = nil,
+        clipPath: CGPath? = nil,
+        clipPathKey: String? = nil
     ) -> NSImage? {
         guard outerSize.width >= 2, outerSize.height >= 2,
               outerSize.width.isFinite, outerSize.height.isFinite else {
@@ -146,15 +154,18 @@ enum PhotoBackNoteRenderer {
             fallback: 0
         )
 
-        let cacheKey = BackCardCacheKey(
-            note: note,
-            widthBucket: Int(outerSize.width.rounded()),
-            heightBucket: Int(outerSize.height.rounded()),
-            cornerRadiusTenths: Int((radius * 10).rounded()),
-            scaleTenths: Int((resolvedScale * 10).rounded()),
-            seed: seed
-        )
-        if let cached = BackCardCache.shared.image(forKey: cacheKey) {
+        let cacheKey: BackCardCacheKey? = (clipPath == nil || clipPathKey != nil)
+            ? BackCardCacheKey(
+                note: note,
+                widthBucket: Int(outerSize.width.rounded()),
+                heightBucket: Int(outerSize.height.rounded()),
+                cornerRadiusTenths: Int((radius * 10).rounded()),
+                scaleTenths: Int((resolvedScale * 10).rounded()),
+                clipPathKey: clipPathKey ?? "",
+                seed: seed
+            )
+            : nil
+        if let cacheKey, let cached = BackCardCache.shared.image(forKey: cacheKey) {
             return cached
         }
 
@@ -169,33 +180,61 @@ enum PhotoBackNoteRenderer {
             let layout = CardLayout.make(for: style, in: outer, hasContent: hasContent)
 
             ctx.saveGState()
-            if radius > 0.1 { ctx.addPath(cardPath(rect: outer, radius: radius)); ctx.clip() } else { ctx.clip(to: outer) }
+            if let clipPath {
+                ctx.addPath(clipPath)
+                ctx.clip()
+            } else if radius > 0.1 {
+                ctx.addPath(cardPath(rect: outer, radius: radius))
+                ctx.clip()
+            } else {
+                ctx.clip(to: outer)
+            }
             drawPaperBase(in: ctx, outer: outer, style: style, palette: palette, seed: seed)
-            drawPaperDetails(in: ctx, outer: outer, cornerRadius: radius, style: style, palette: palette, layout: layout, hasContent: hasContent)
+            drawPaperDetails(
+                in: ctx,
+                outer: outer,
+                cornerRadius: radius,
+                style: style,
+                palette: palette,
+                layout: layout,
+                hasContent: hasContent,
+                hasCustomSilhouette: clipPath != nil
+            )
             if let note, hasContent {
                 drawPopulatedNote(note, in: ctx, outer: outer, style: style, palette: palette, layout: layout)
             } else {
                 drawEmptyState(in: ctx, outer: outer, palette: palette)
             }
+            if let clipPath {
+                // Keep silhouette hairline cleanly inside custom Circle/Arch/Stamp/TornPaper paths.
+                ctx.addPath(clipPath)
+                ctx.setStrokeColor(palette.hairlineColor)
+                ctx.setLineWidth(1.5)
+                ctx.strokePath()
+            }
             ctx.restoreGState()
 
-            let hairline = outer.insetBy(dx: 0.5, dy: 0.5)
-            if hairline.width > 0, hairline.height > 0 {
-                ctx.addPath(cardPath(rect: hairline, radius: max(0, radius - 0.5)))
-                ctx.setStrokeColor(palette.hairlineColor); ctx.setLineWidth(1.0); ctx.strokePath()
+            if clipPath == nil {
+                let hairline = outer.insetBy(dx: 0.5, dy: 0.5)
+                if hairline.width > 0, hairline.height > 0 {
+                    ctx.addPath(cardPath(rect: hairline, radius: max(0, radius - 0.5)))
+                    ctx.setStrokeColor(palette.hairlineColor); ctx.setLineWidth(1.0); ctx.strokePath()
+                }
             }
         }
         guard let rendered = renderedImage else { return nil }
 
-        let cost: Int = {
-            if let cg = AppStoreGraphics.cgImage(from: rendered) {
-                return cg.bytesPerRow * cg.height
-            }
-            let pw = max(1, Int((outerSize.width * resolvedScale).rounded()))
-            let ph = max(1, Int((outerSize.height * resolvedScale).rounded()))
-            return pw * ph * 4
-        }()
-        BackCardCache.shared.insert(rendered, forKey: cacheKey, cost: cost)
+        if let cacheKey {
+            let cost: Int = {
+                if let cg = AppStoreGraphics.cgImage(from: rendered) {
+                    return cg.bytesPerRow * cg.height
+                }
+                let pw = max(1, Int((outerSize.width * resolvedScale).rounded()))
+                let ph = max(1, Int((outerSize.height * resolvedScale).rounded()))
+                return pw * ph * 4
+            }()
+            BackCardCache.shared.insert(rendered, forKey: cacheKey, cost: cost)
+        }
         return rendered
     }
 
@@ -209,6 +248,26 @@ enum PhotoBackNoteRenderer {
             return serif
         }
         return NSFontManager.shared.convert(NSFont.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
+    }
+
+    /// Builds the body paragraph style; `.linedNotebook` sets `paragraphSpacing = 0` and locks
+    /// line height strictly to `notebookPitch` so multi-paragraph notes stay aligned on ruled lines.
+    static func bodyParagraphStyle(for style: BackNotePaperStyle, fontSize: CGFloat, notebookPitch: CGFloat) -> NSParagraphStyle {
+        let para = NSMutableParagraphStyle()
+        para.alignment = .left
+        para.lineBreakMode = .byWordWrapping
+        if style == .linedNotebook {
+            let linePitch = max(fontSize * 1.15, notebookPitch)
+            para.minimumLineHeight = linePitch
+            para.maximumLineHeight = linePitch
+            para.lineSpacing = 0
+            para.paragraphSpacing = 0
+            para.paragraphSpacingBefore = 0
+        } else {
+            para.lineSpacing = fontSize * 0.28
+            para.paragraphSpacing = fontSize * 0.45
+        }
+        return para
     }
 
     // MARK: - Paper Palettes
@@ -340,11 +399,12 @@ enum PhotoBackNoteRenderer {
 
     private static func drawPaperDetails(
         in ctx: CGContext, outer: CGRect, cornerRadius: CGFloat, style: BackNotePaperStyle,
-        palette: PaperPalette, layout: CardLayout, hasContent: Bool
+        palette: PaperPalette, layout: CardLayout, hasContent: Bool, hasCustomSilhouette: Bool
     ) {
         ctx.saveGState(); defer { ctx.restoreGState() }
         switch style {
         case .archivalCream, .darkSlate:
+            guard !hasCustomSilhouette else { return }
             let inset = layout.innerRuleInset
             guard outer.width > inset * 2 + 12, outer.height > inset * 2 + 12 else { return }
             ctx.addPath(cardPath(rect: outer.insetBy(dx: inset, dy: inset), radius: max(0, cornerRadius - inset * 0.55)))
@@ -456,14 +516,7 @@ enum PhotoBackNoteRenderer {
         var lastFramesetter: CTFramesetter!
         for factor in [CGFloat(1.0), 0.88, 0.78] {
             let size = max(minSize, (baseSize * factor).rounded(.toNearestOrAwayFromZero))
-            let para = NSMutableParagraphStyle()
-            para.alignment = .left; para.lineBreakMode = .byWordWrapping; para.paragraphSpacing = size * 0.45
-            if style == .linedNotebook {
-                let linePitch = max(size * 1.25, pitch)
-                para.minimumLineHeight = linePitch; para.maximumLineHeight = linePitch
-            } else {
-                para.lineSpacing = size * 0.28
-            }
+            let para = bodyParagraphStyle(for: style, fontSize: size, notebookPitch: pitch)
             let font = useHandwriting ? handwritingFont(size: size) : NSFont.systemFont(ofSize: size, weight: .regular)
             let fs = CTFramesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: para]))
             lastFramesetter = fs
@@ -507,29 +560,67 @@ enum PhotoBackNoteRenderer {
 
 // MARK: - 3D Photo Flip Animator
 
-/// Drives 3D Y-flip (or Reduce Motion crossfade) between a photo's front image and back note card.
+/// Drives true 3D perspective Y-flips (animating full `CATransform3D` matrices with preserved `m34`
+/// so QuartzCore never degrades to a flat 2D scale) or Reduce Motion crossfades.
 @MainActor
 enum PhotoFlipAnimator {
     static let flipAnimationKey = "photoBackNoteFlip3D"
     static let fadeAnimationKey = "photoBackNoteFlipFade"
-    static let perspectiveM34: CGFloat = -1.0 / 900.0
+    nonisolated static let perspectiveM34: CGFloat = -1.0 / 900.0
     static let firstHalfDuration: CFTimeInterval = 0.17
     static let secondHalfDuration: CFTimeInterval = 0.19
     static let reduceMotionFadeDuration: CFTimeInterval = 0.12
 
+    private enum EaseKind { case easeIn, easeOut }
+
+    private struct ActiveFlip {
+        let token: UInt64
+        let baseTransform: CATransform3D
+        let phase: Int // 1 = before midpoint swap, 2 = after midpoint swap
+        let startAngle: CGFloat
+        let endAngle: CGFloat
+        let startedAt: CFTimeInterval
+        let duration: CFTimeInterval
+        let ease: EaseKind
+    }
+
     private static var nextToken: UInt64 = 0
-    private static var activeFlips: [ObjectIdentifier: (token: UInt64, baseTransform: CATransform3D)] = [:]
+    private static var activeFlips: [ObjectIdentifier: ActiveFlip] = [:]
+
+    static func isFlipping(_ containerLayer: CALayer) -> Bool {
+        activeFlips[ObjectIdentifier(containerLayer)] != nil
+    }
+
+    /// Builds a perspective-projected Y-rotation transform preserving `m34 = -1/900`
+    /// concatenated cleanly with `baseTransform` (such as a widget's crooked tilt).
+    nonisolated static func makePerspectiveFlipTransform(
+        angle: CGFloat,
+        baseTransform: CATransform3D = CATransform3DIdentity
+    ) -> CATransform3D {
+        var perspective = CATransform3DIdentity
+        perspective.m34 = perspectiveM34
+        let rotated = CATransform3DRotate(perspective, angle, 0, 1, 0)
+        return CATransform3DConcat(rotated, baseTransform)
+    }
 
     static func performFlip(
         containerLayer: CALayer,
         midpointSwap: @escaping @MainActor () -> Void,
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        completion: (@MainActor () -> Void)? = nil
     ) {
         let layerID = ObjectIdentifier(containerLayer)
+        let now = CACurrentMediaTime()
+        let existing = activeFlips[layerID]
+
         nextToken &+= 1
         let token = nextToken
-        let baseTransform: CATransform3D = activeFlips[layerID]?.baseTransform ?? {
-            var clean = containerLayer.transform; clean.m34 = 0; return clean
+        let baseTransform: CATransform3D = existing?.baseTransform ?? {
+            var clean = containerLayer.transform
+            clean.m34 = 0
+            clean.m14 = 0
+            clean.m24 = 0
+            return clean
         }()
 
         if reduceMotion {
@@ -547,59 +638,225 @@ enum PhotoFlipAnimator {
             fade.duration = reduceMotionFadeDuration
             fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             fade.isRemovedOnCompletion = true
+            CATransaction.begin()
+            CATransaction.setCompletionBlock {
+                if let completion { runOnMain(completion) }
+            }
             containerLayer.add(fade, forKey: fadeAnimationKey)
+            CATransaction.commit()
             return
         }
 
-        activeFlips[layerID] = (token, baseTransform)
-        var perspective = baseTransform
-        perspective.m34 = perspectiveM34
+        // Handle re-entrant double-clicks mid-flip smoothly without snapping to 0:
+        if let existing {
+            let liveAngle = currentAngle(for: existing, at: now)
+            if existing.phase == 1 {
+                // Midpoint swap has not run yet: smoothly unwind back to 0 without running swap.
+                let fraction = min(1.0, max(0.25, abs(liveAngle) / (.pi * 0.5)))
+                let unwindDuration = max(0.06, secondHalfDuration * CFTimeInterval(fraction))
+                activeFlips[layerID] = ActiveFlip(
+                    token: token,
+                    baseTransform: baseTransform,
+                    phase: 2,
+                    startAngle: liveAngle,
+                    endAngle: 0,
+                    startedAt: now,
+                    duration: unwindDuration,
+                    ease: .easeOut
+                )
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                containerLayer.removeAnimation(forKey: fadeAnimationKey)
+                containerLayer.removeAnimation(forKey: flipAnimationKey)
+                containerLayer.transform = makePerspectiveFlipTransform(angle: 0, baseTransform: baseTransform)
+                CATransaction.setCompletionBlock { [weak containerLayer] in
+                    runOnMain {
+                        guard activeFlips[layerID]?.token == token else { return }
+                        activeFlips.removeValue(forKey: layerID)
+                        if let containerLayer {
+                            withoutActions {
+                                containerLayer.removeAnimation(forKey: flipAnimationKey)
+                                containerLayer.transform = baseTransform
+                            }
+                        }
+                        completion?()
+                    }
+                }
+                containerLayer.add(
+                    makeTransformKeyframe(from: liveAngle, to: 0, baseTransform: baseTransform, duration: unwindDuration, ease: .easeOut, hold: false),
+                    forKey: flipAnimationKey
+                )
+                CATransaction.commit()
+                return
+            } else {
+                // Phase 2 (already showing the flipped side): reverse from liveAngle back to edge-on (-pi/2),
+                // swap back to the original side, then settle (+pi/2 -> 0).
+                let targetEdge: CGFloat = liveAngle <= 0 ? -.pi * 0.5 : .pi * 0.5
+                let secondStart: CGFloat = -targetEdge
+                let remainingFrac = min(1.0, max(0.25, abs(targetEdge - liveAngle) / (.pi * 0.5)))
+                let reverseFirstDuration = max(0.06, firstHalfDuration * CFTimeInterval(remainingFrac))
+                startTwoPhaseFlip(
+                    layerID: layerID,
+                    containerLayer: containerLayer,
+                    token: token,
+                    baseTransform: baseTransform,
+                    firstStart: liveAngle,
+                    firstEnd: targetEdge,
+                    firstDuration: reverseFirstDuration,
+                    secondStart: secondStart,
+                    midpointSwap: midpointSwap,
+                    completion: completion
+                )
+                return
+            }
+        }
+
+        startTwoPhaseFlip(
+            layerID: layerID,
+            containerLayer: containerLayer,
+            token: token,
+            baseTransform: baseTransform,
+            firstStart: 0,
+            firstEnd: .pi * 0.5,
+            firstDuration: firstHalfDuration,
+            secondStart: -.pi * 0.5,
+            midpointSwap: midpointSwap,
+            completion: completion
+        )
+    }
+
+    private static func startTwoPhaseFlip(
+        layerID: ObjectIdentifier,
+        containerLayer: CALayer,
+        token: UInt64,
+        baseTransform: CATransform3D,
+        firstStart: CGFloat,
+        firstEnd: CGFloat,
+        firstDuration: CFTimeInterval,
+        secondStart: CGFloat,
+        midpointSwap: @escaping @MainActor () -> Void,
+        completion: (@MainActor () -> Void)?
+    ) {
+        let now = CACurrentMediaTime()
+        activeFlips[layerID] = ActiveFlip(
+            token: token,
+            baseTransform: baseTransform,
+            phase: 1,
+            startAngle: firstStart,
+            endAngle: firstEnd,
+            startedAt: now,
+            duration: firstDuration,
+            ease: .easeIn
+        )
+
+        let perspectiveIdentity = makePerspectiveFlipTransform(angle: 0, baseTransform: baseTransform)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         containerLayer.removeAnimation(forKey: fadeAnimationKey)
         containerLayer.removeAnimation(forKey: flipAnimationKey)
-        containerLayer.transform = perspective
+        containerLayer.transform = perspectiveIdentity
         CATransaction.setCompletionBlock { [weak containerLayer] in
             runOnMain {
                 guard activeFlips[layerID]?.token == token else { return }
-                guard let containerLayer else { activeFlips.removeValue(forKey: layerID); return }
+                guard let containerLayer else {
+                    activeFlips.removeValue(forKey: layerID)
+                    completion?()
+                    return
+                }
+
+                let phase2Start = CACurrentMediaTime()
+                activeFlips[layerID] = ActiveFlip(
+                    token: token,
+                    baseTransform: baseTransform,
+                    phase: 2,
+                    startAngle: secondStart,
+                    endAngle: 0,
+                    startedAt: phase2Start,
+                    duration: secondHalfDuration,
+                    ease: .easeOut
+                )
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 containerLayer.removeAnimation(forKey: flipAnimationKey)
                 midpointSwap()
-                containerLayer.transform = perspective
+                containerLayer.transform = perspectiveIdentity
                 CATransaction.setCompletionBlock { [weak containerLayer] in
                     runOnMain {
                         guard activeFlips[layerID]?.token == token else { return }
                         activeFlips.removeValue(forKey: layerID)
-                        guard let containerLayer else { return }
-                        withoutActions {
-                            containerLayer.removeAnimation(forKey: flipAnimationKey)
-                            containerLayer.transform = baseTransform
+                        if let containerLayer {
+                            withoutActions {
+                                containerLayer.removeAnimation(forKey: flipAnimationKey)
+                                containerLayer.transform = baseTransform
+                            }
                         }
+                        completion?()
                     }
                 }
-                containerLayer.add(makeRotation(from: -.pi / 2, to: 0, duration: secondHalfDuration, timing: .easeOut, hold: false), forKey: flipAnimationKey)
+                containerLayer.add(
+                    makeTransformKeyframe(from: secondStart, to: 0, baseTransform: baseTransform, duration: secondHalfDuration, ease: .easeOut, hold: false),
+                    forKey: flipAnimationKey
+                )
                 CATransaction.commit()
             }
         }
-        containerLayer.add(makeRotation(from: 0, to: .pi / 2, duration: firstHalfDuration, timing: .easeIn, hold: true), forKey: flipAnimationKey)
+        containerLayer.add(
+            makeTransformKeyframe(from: firstStart, to: firstEnd, baseTransform: baseTransform, duration: firstDuration, ease: .easeIn, hold: true),
+            forKey: flipAnimationKey
+        )
         CATransaction.commit()
+    }
+
+    private static func currentAngle(for flip: ActiveFlip, at now: CFTimeInterval) -> CGFloat {
+        let rawT = AppStoreGraphics.clamp((now - flip.startedAt) / max(0.001, flip.duration), min: 0.0, max: 1.0)
+        let eased = applyEase(CGFloat(rawT), kind: flip.ease)
+        return flip.startAngle + (flip.endAngle - flip.startAngle) * eased
+    }
+
+    private nonisolated static func applyEase(_ t: CGFloat, kind: EaseKind) -> CGFloat {
+        switch kind {
+        case .easeIn:  return t * t
+        case .easeOut: return 1.0 - (1.0 - t) * (1.0 - t)
+        }
+    }
+
+    private static func makeTransformKeyframe(
+        from startAngle: CGFloat,
+        to endAngle: CGFloat,
+        baseTransform: CATransform3D,
+        duration: CFTimeInterval,
+        ease: EaseKind,
+        hold: Bool
+    ) -> CAKeyframeAnimation {
+        let samples = 24
+        var values: [NSValue] = []
+        var keyTimes: [NSNumber] = []
+        values.reserveCapacity(samples + 1)
+        keyTimes.reserveCapacity(samples + 1)
+
+        for i in 0...samples {
+            let linearT = CGFloat(i) / CGFloat(samples)
+            let easedT = applyEase(linearT, kind: ease)
+            let angle = startAngle + (endAngle - startAngle) * easedT
+            let transform = makePerspectiveFlipTransform(angle: angle, baseTransform: baseTransform)
+            values.append(NSValue(caTransform3D: transform))
+            keyTimes.append(NSNumber(value: Double(linearT)))
+        }
+
+        let anim = CAKeyframeAnimation(keyPath: "transform")
+        anim.values = values
+        anim.keyTimes = keyTimes
+        anim.duration = duration
+        anim.calculationMode = .linear
+        anim.isRemovedOnCompletion = !hold
+        if hold { anim.fillMode = .forwards }
+        return anim
     }
 
     private static func withoutActions(_ body: () -> Void) {
         CATransaction.begin(); CATransaction.setDisableActions(true); body(); CATransaction.commit()
-    }
-
-    private static func makeRotation(from: CGFloat, to: CGFloat, duration: CFTimeInterval, timing: CAMediaTimingFunctionName, hold: Bool) -> CABasicAnimation {
-        let anim = CABasicAnimation(keyPath: "transform.rotation.y")
-        anim.fromValue = from; anim.toValue = to; anim.duration = duration
-        anim.timingFunction = CAMediaTimingFunction(name: timing)
-        anim.isRemovedOnCompletion = !hold
-        if hold { anim.fillMode = .forwards }
-        return anim
     }
 
     private nonisolated static func runOnMain(_ work: @escaping @MainActor () -> Void) {

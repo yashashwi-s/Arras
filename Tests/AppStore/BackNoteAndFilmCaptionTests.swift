@@ -186,9 +186,21 @@ final class BackNoteAndFilmCaptionTests: XCTestCase {
         PhotoFlipAnimator.performFlip(containerLayer: containerLayer, midpointSwap: { swapExpectation.fulfill() }, reduceMotion: false)
 
         XCTAssertEqual(containerLayer.transform.m34, PhotoFlipAnimator.perspectiveM34, accuracy: 0.00001)
-        let firstHalf = containerLayer.animation(forKey: PhotoFlipAnimator.flipAnimationKey) as? CABasicAnimation
-        XCTAssertEqual(firstHalf?.keyPath, "transform.rotation.y")
+        let firstHalf = containerLayer.animation(forKey: PhotoFlipAnimator.flipAnimationKey) as? CAKeyframeAnimation
+        XCTAssertEqual(firstHalf?.keyPath, "transform")
         XCTAssertEqual(firstHalf?.duration ?? 0, PhotoFlipAnimator.firstHalfDuration, accuracy: 0.001)
+
+        // Verify sampled mid-flip CATransform3D preserves true 3D perspective (non-zero m34 and m14).
+        let midValue = (firstHalf?.values?[firstHalf!.values!.count / 2] as? NSValue)?.caTransform3DValue
+        XCTAssertNotNil(midValue)
+        if let midValue {
+            XCTAssertNotEqual(midValue.m34, 0, accuracy: 0.00001)
+            XCTAssertNotEqual(midValue.m14, 0, accuracy: 0.00001)
+        }
+
+        let explicitMid = PhotoFlipAnimator.makePerspectiveFlipTransform(angle: .pi / 4)
+        XCTAssertEqual(explicitMid.m34, PhotoFlipAnimator.perspectiveM34 * cos(.pi / 4), accuracy: 0.00001)
+        XCTAssertEqual(explicitMid.m14, -PhotoFlipAnimator.perspectiveM34 * sin(.pi / 4), accuracy: 0.00001)
 
         wait(for: [swapExpectation], timeout: 2.0)
 
@@ -197,6 +209,64 @@ final class BackNoteAndFilmCaptionTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         XCTAssertEqual(containerLayer.transform.m34, 0, accuracy: 0.00001)
+    }
+
+    @MainActor
+    func testPhotoFlipAnimatorReentrantDoubleClickUnwindsCleanlyWithoutSwapDesync() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
+        let hostView = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 180))
+        hostView.wantsLayer = true
+        window.contentView = hostView
+
+        let containerLayer = CALayer()
+        containerLayer.bounds = CGRect(x: 0, y: 0, width: 200, height: 150)
+        containerLayer.position = CGPoint(x: 120, y: 90)
+        hostView.layer?.addSublayer(containerLayer)
+
+        var swapCount = 0
+        let doneExpectation = expectation(description: "Reentrant unwind completes cleanly")
+        PhotoFlipAnimator.performFlip(containerLayer: containerLayer, midpointSwap: { swapCount += 1 }, reduceMotion: false)
+        XCTAssertTrue(PhotoFlipAnimator.isFlipping(containerLayer))
+
+        // Immediate second flip during phase 1 smoothly unwinds back to 0 without running midpointSwap.
+        PhotoFlipAnimator.performFlip(containerLayer: containerLayer, midpointSwap: { swapCount += 1 }, reduceMotion: false) {
+            doneExpectation.fulfill()
+        }
+
+        wait(for: [doneExpectation], timeout: 2.0)
+        XCTAssertEqual(swapCount, 0)
+        XCTAssertFalse(PhotoFlipAnimator.isFlipping(containerLayer))
+        XCTAssertEqual(containerLayer.transform.m34, 0, accuracy: 0.00001)
+    }
+
+    func testLinedNotebookParagraphSpacingZeroAndCustomClipPathSilhouette() throws {
+        let notebookPara = PhotoBackNoteRenderer.bodyParagraphStyle(for: .linedNotebook, fontSize: 13, notebookPitch: 20)
+        XCTAssertEqual(notebookPara.paragraphSpacing, 0, accuracy: 0.0001)
+        XCTAssertEqual(notebookPara.paragraphSpacingBefore, 0, accuracy: 0.0001)
+        XCTAssertEqual(notebookPara.lineSpacing, 0, accuracy: 0.0001)
+        XCTAssertEqual(notebookPara.minimumLineHeight, 20, accuracy: 0.0001)
+        XCTAssertEqual(notebookPara.maximumLineHeight, 20, accuracy: 0.0001)
+
+        let archivalPara = PhotoBackNoteRenderer.bodyParagraphStyle(for: .archivalCream, fontSize: 13, notebookPitch: 20)
+        XCTAssertGreaterThan(archivalPara.paragraphSpacing, 0)
+
+        // Custom circular clipPath trims corners transparently while keeping center paper opaque.
+        let seed = UUID(uuidString: "33333333-4444-5555-6666-777777777777")!
+        let size = CGSize(width: 200, height: 200)
+        let circlePath = CGPath(ellipseIn: CGRect(origin: .zero, size: size), transform: nil)
+        let card = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(
+            note: PhotoBackNote(text: "Paragraph one.\nParagraph two.", paperStyle: .linedNotebook),
+            outerSize: size,
+            cornerRadius: 0,
+            seed: seed,
+            scale: 1.0,
+            clipPath: circlePath,
+            clipPathKey: "circle"
+        ))
+        let bmp = try XCTUnwrap(rgbaBytes(of: card))
+        XCTAssertEqual(bmp.pixels[3], 0, "Top-left corner outside circle clipPath must be transparent")
+        let centerIdx = ((bmp.height / 2) * bmp.width + (bmp.width / 2)) * 4
+        XCTAssertEqual(bmp.pixels[centerIdx + 3], 255, "Center inside circle clipPath must be opaque")
     }
 
     // MARK: - FilmLabSettings Caption
@@ -433,5 +503,67 @@ final class BackNoteAndFilmCaptionTests: XCTestCase {
         XCTAssertTrue(scheduler.isTicking)
         XCTAssertEqual(scheduler.trackedCount, 1)
         XCTAssertEqual(scheduler.tickTimerTolerance ?? 0, 0.25, accuracy: 0.001)
+    }
+
+    func testFilmLabExactApertureInversionMultiPanelLayoutHalfFrameCaptionAnd120HzShake() throws {
+        // Exact aperture inversion prevents double-insetting across all 6 film stocks.
+        let photoSizes = [CGSize(width: 320, height: 240), CGSize(width: 200, height: 300), CGSize(width: 260, height: 260)]
+        for stock in FilmStockKind.allCases {
+            for photoSize in photoSizes {
+                let insets = FilmLabEngine.stockBorderInsets(for: stock, photoSize: photoSize)
+                let outerSize = CGSize(
+                    width: photoSize.width + insets.left + insets.right,
+                    height: photoSize.height + insets.top + insets.bottom
+                )
+                let aperture = FilmLabEngine.photoApertureRect(for: outerSize, stock: stock)
+                XCTAssertEqual(aperture.minX, insets.left, accuracy: 0.05, "\(stock.rawValue) \(photoSize)")
+                XCTAssertEqual(aperture.minY, insets.bottom, accuracy: 0.05, "\(stock.rawValue) \(photoSize)")
+                XCTAssertEqual(aperture.width, photoSize.width, accuracy: 0.1, "\(stock.rawValue) \(photoSize)")
+                XCTAssertEqual(aperture.height, photoSize.height, accuracy: 0.1, "\(stock.rawValue) \(photoSize)")
+            }
+        }
+
+        // Photo booth strip adapts landscape frames to a 2x2 grid while keeping portrait frames as 4 stacked rows.
+        let landscapePanels = FilmLabEngine.panelRects(for: CGSize(width: 340, height: 220), stock: .photoBoothStrip)
+        XCTAssertEqual(landscapePanels.count, 4)
+        XCTAssertGreaterThan(landscapePanels[1].minX, landscapePanels[0].maxX)
+        let portraitPanels = FilmLabEngine.panelRects(for: CGSize(width: 120, height: 340), stock: .photoBoothStrip)
+        XCTAssertEqual(portraitPanels.count, 4)
+        XCTAssertEqual(portraitPanels[0].minX, portraitPanels[1].minX, accuracy: 0.01)
+
+        // Half-frame caption renders cleanly above bottom sprockets without altering the outer sprocket row.
+        let photo = makeTestPhoto()
+        let seed = UUID(uuidString: "CAFEBABE-1111-2222-3333-444455556666")!
+        let hfSize = CGSize(width: 280, height: 220)
+        let hfPlain = try XCTUnwrap(FilmLabEngine.renderFilmFrame(
+            image: photo, settings: FilmLabSettings(stock: .halfFramePair, developSpeed: .instant, caption: nil),
+            progress: 1.0, outerSize: hfSize, seed: seed, scale: 1.0
+        ))
+        let hfCaptioned = try XCTUnwrap(FilmLabEngine.renderFilmFrame(
+            image: photo, settings: FilmLabSettings(stock: .halfFramePair, developSpeed: .instant, caption: "Tokyo 35mm"),
+            progress: 1.0, outerSize: hfSize, seed: seed, scale: 1.0
+        ))
+        XCTAssertGreaterThan(try XCTUnwrap(bottomChinChangedPixelCount(between: hfPlain, and: hfCaptioned, bottomHeightFraction: 0.22)), 20)
+
+        // Googly Eyes opacity curve fades cleanly from 0 at unexposed to 1 at developed.
+        XCTAssertEqual(FilmLabEngine.googlyEyesOpacity(forDevelopmentProgress: 0.0), 0.0, accuracy: 0.001)
+        XCTAssertEqual(FilmLabEngine.googlyEyesOpacity(forDevelopmentProgress: 0.5), 0.5, accuracy: 0.05)
+        XCTAssertEqual(FilmLabEngine.googlyEyesOpacity(forDevelopmentProgress: 1.0), 1.0, accuracy: 0.001)
+
+        // 120Hz trackpad shakes (2.5pt per 8.33ms = 300 pt/s) accumulate cleanly and accelerate development.
+        let detector = FilmShakeDetector()
+        var t: TimeInterval = 100.0
+        var x: CGFloat = 200
+        var totalBoost = 0.0
+        _ = detector.recordDragPoint(CGPoint(x: x, y: 100), timestamp: t)
+        for cycle in 0..<8 {
+            let dir: CGFloat = cycle.isMultiple(of: 2) ? 1 : -1
+            for _ in 0..<14 {
+                t += 1.0 / 120.0
+                x += dir * 2.5
+                totalBoost += detector.recordDragPoint(CGPoint(x: x, y: 100), timestamp: t)
+            }
+        }
+        XCTAssertGreaterThan(totalBoost, 0.50, "120Hz sub-4pt drag steps must accumulate and trigger shake boost")
     }
 }

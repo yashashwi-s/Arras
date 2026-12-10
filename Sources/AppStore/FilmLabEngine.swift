@@ -8,7 +8,7 @@ import Foundation
 /// Analog film rendering, stock framing, and real-time chemical development for Arras Pro Film Lab.
 enum FilmLabEngine {
 
-    // MARK: - Completed Print Cache
+    // MARK: - Completed Print & Pre-Graded Aperture Caches
 
     private final class FilmPrintCacheKey: NSObject, @unchecked Sendable {
         let seed: UUID
@@ -16,6 +16,7 @@ enum FilmLabEngine {
         let caption: String
         let widthBucket: Int
         let heightBucket: Int
+        let insetSignature: String
         let scaleTenths: Int
         let extraImageCount: Int
         private let cachedHash: Int
@@ -26,6 +27,7 @@ enum FilmLabEngine {
             caption: String,
             widthBucket: Int,
             heightBucket: Int,
+            insetSignature: String,
             scaleTenths: Int,
             extraImageCount: Int
         ) {
@@ -34,6 +36,7 @@ enum FilmLabEngine {
             self.caption = caption
             self.widthBucket = widthBucket
             self.heightBucket = heightBucket
+            self.insetSignature = insetSignature
             self.scaleTenths = scaleTenths
             self.extraImageCount = extraImageCount
 
@@ -43,6 +46,7 @@ enum FilmLabEngine {
             hasher.combine(caption)
             hasher.combine(widthBucket)
             hasher.combine(heightBucket)
+            hasher.combine(insetSignature)
             hasher.combine(scaleTenths)
             hasher.combine(extraImageCount)
             self.cachedHash = hasher.finalize()
@@ -57,6 +61,7 @@ enum FilmLabEngine {
                 && caption == other.caption
                 && widthBucket == other.widthBucket
                 && heightBucket == other.heightBucket
+                && insetSignature == other.insetSignature
                 && scaleTenths == other.scaleTenths
                 && extraImageCount == other.extraImageCount
         }
@@ -126,15 +131,68 @@ enum FilmLabEngine {
         }
     }
 
+    /// Caches pre-graded target-sized aperture `CGImage`s so live development ticks only run
+    /// the lightweight chemical curve instead of re-running full-res grading/grain/leaks.
+    private final class GradedApertureCache: @unchecked Sendable {
+        static let shared = GradedApertureCache()
+
+        private final class Entry: @unchecked Sendable {
+            let graded: CGImage
+            weak var sourceImage: NSImage?
+            init(graded: CGImage, sourceImage: NSImage) {
+                self.graded = graded
+                self.sourceImage = sourceImage
+            }
+        }
+
+        private let cache: NSCache<NSString, Entry>
+        private let memoryPressureSource: DispatchSourceMemoryPressure
+
+        private init() {
+            let cache = NSCache<NSString, Entry>()
+            cache.countLimit = 32
+            cache.totalCostLimit = 16 * 1024 * 1024
+            self.cache = cache
+
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: DispatchQueue.global(qos: .utility)
+            )
+            self.memoryPressureSource = source
+            source.setEventHandler { [weak self] in
+                self?.removeAll()
+            }
+            source.resume()
+        }
+
+        func image(forKey key: String, sourceImage: NSImage) -> CGImage? {
+            guard let entry = cache.object(forKey: key as NSString),
+                  entry.sourceImage === sourceImage else {
+                return nil
+            }
+            return entry.graded
+        }
+
+        func insert(_ graded: CGImage, forKey key: String, sourceImage: NSImage) {
+            let cost = max(1, graded.bytesPerRow * graded.height)
+            cache.setObject(Entry(graded: graded, sourceImage: sourceImage), forKey: key as NSString, cost: cost)
+        }
+
+        func removeAll() {
+            cache.removeAllObjects()
+        }
+    }
+
     static func clearCache() {
         CompletedPrintCache.shared.removeAll()
+        GradedApertureCache.shared.removeAll()
     }
 
     static func handleMemoryPressure() {
-        CompletedPrintCache.shared.removeAll()
+        clearCache()
     }
 
-    // MARK: - Stock Border Geometry
+    // MARK: - Stock Border & Aperture Geometry
 
     static func stockBorderInsets(for stock: FilmStockKind, photoSize: CGSize) -> NSEdgeInsets {
         let short = min(max(40, photoSize.width.isFinite ? photoSize.width : 200),
@@ -147,11 +205,69 @@ enum FilmLabEngine {
         case .classicInstant:  side = edge(0.085, 8, 32);  top = side;                 bottom = edge(0.28, 24, 96)
         case .squareInstant:   side = edge(0.09, 9, 34);   top = side;                 bottom = edge(0.30, 26, 100)
         case .wideInstant:     side = edge(0.095, 10, 36); top = edge(0.08, 8, 28);    bottom = edge(0.22, 20, 76)
-        case .halfFramePair:   side = edge(0.075, 8, 26);  top = edge(0.12, 10, 34);   bottom = top
-        case .photoBoothStrip: side = edge(0.08, 6, 20);   top = side;                 bottom = edge(0.15, 12, 36)
+        case .halfFramePair:   side = edge(0.075, 8, 26);  top = edge(0.13, 14, 36);   bottom = edge(0.18, 22, 48)
+        case .photoBoothStrip: side = edge(0.08, 6, 20);   top = side;                 bottom = edge(0.16, 16, 38)
         case .expiredFilm:     side = edge(0.08, 8, 28);   top = side;                 bottom = edge(0.22, 18, 72)
         }
         return NSEdgeInsets(top: top, left: side, bottom: bottom, right: side)
+    }
+
+    /// Exact inner photo aperture rectangle inside an outer Film Lab frame of `frameSize`.
+    /// When `photoSize` is nil, inverts `stockBorderInsets(for:photoSize:)` so callers passing
+    /// an already-padded outer frame never suffer double-insetting or Googly Eyes misalignment.
+    static func photoApertureRect(
+        for frameSize: CGSize,
+        stock: FilmStockKind,
+        photoSize: CGSize? = nil
+    ) -> CGRect {
+        guard frameSize.width > 2, frameSize.height > 2,
+              frameSize.width.isFinite, frameSize.height.isFinite else {
+            return .zero
+        }
+        let resolvedPhoto = photoSize ?? inferredPhotoSize(fromOuterSize: frameSize, stock: stock)
+        let insets = stockBorderInsets(for: stock, photoSize: resolvedPhoto)
+        let clampedH = min(insets.left + insets.right, max(0, frameSize.width - 2))
+        let clampedV = min(insets.top + insets.bottom, max(0, frameSize.height - 2))
+        let hScale = (insets.left + insets.right) > 0 ? clampedH / (insets.left + insets.right) : 1
+        let vScale = (insets.top + insets.bottom) > 0 ? clampedV / (insets.top + insets.bottom) : 1
+        let left = insets.left * hScale
+        let bottom = insets.bottom * vScale
+        return CGRect(
+            x: left,
+            y: bottom,
+            width: max(2, frameSize.width - clampedH),
+            height: max(2, frameSize.height - clampedV)
+        )
+    }
+
+    /// Returns the individual photo panel rectangles inside `frameSize` for single- and multi-panel stocks.
+    static func panelRects(
+        for frameSize: CGSize,
+        stock: FilmStockKind,
+        photoSize: CGSize? = nil
+    ) -> [CGRect] {
+        let innerRect = photoApertureRect(for: frameSize, stock: stock, photoSize: photoSize)
+        guard innerRect.width > 2, innerRect.height > 2 else { return [] }
+        return panelGeometries(for: stock, innerRect: innerRect)
+    }
+
+    /// Maps chemical development progress (`0...1`) to an overlay opacity so Googly Eyes fade in
+    /// naturally as the face emerges from unexposed dark emulsion.
+    static func googlyEyesOpacity(forDevelopmentProgress progress: Double) -> Float {
+        let clamped = AppStoreGraphics.clamp(progress.isFinite ? progress : 1.0, min: 0.0, max: 1.0)
+        return Float(smoothstep(0.15, 0.85, clamped))
+    }
+
+    /// Monotonically solves `photoSize + stockBorderInsets(photoSize) == outerSize` via damped fixed-point iteration.
+    private static func inferredPhotoSize(fromOuterSize outerSize: CGSize, stock: FilmStockKind) -> CGSize {
+        var p = outerSize
+        for _ in 0..<12 {
+            let ins = stockBorderInsets(for: stock, photoSize: p)
+            let nextW = max(2, outerSize.width - ins.left - ins.right)
+            let nextH = max(2, outerSize.height - ins.top - ins.bottom)
+            p = CGSize(width: (p.width + nextW) * 0.5, height: (p.height + nextH) * 0.5)
+        }
+        return p
     }
 
     // MARK: - Frame Rendering
@@ -163,7 +279,8 @@ enum FilmLabEngine {
         progress: Double,
         outerSize: CGSize,
         seed: UUID,
-        scale: CGFloat? = nil
+        scale: CGFloat? = nil,
+        apertureInsets: NSEdgeInsets? = nil
     ) -> NSImage? {
         guard outerSize.width >= 2, outerSize.height >= 2,
               outerSize.width.isFinite, outerSize.height.isFinite else { return nil }
@@ -174,6 +291,31 @@ enum FilmLabEngine {
             AppStoreGraphics.clampFinite($0, min: 1.0, max: 3.0, fallback: defaultScale)
         } ?? defaultScale
 
+        let innerRect: CGRect
+        let resolvedInsets: NSEdgeInsets
+        if let apertureInsets {
+            let left = max(0, apertureInsets.left.isFinite ? apertureInsets.left : 0)
+            let right = max(0, apertureInsets.right.isFinite ? apertureInsets.right : 0)
+            let top = max(0, apertureInsets.top.isFinite ? apertureInsets.top : 0)
+            let bottom = max(0, apertureInsets.bottom.isFinite ? apertureInsets.bottom : 0)
+            resolvedInsets = NSEdgeInsets(top: top, left: left, bottom: bottom, right: right)
+            innerRect = CGRect(
+                x: left,
+                y: bottom,
+                width: max(2, outerSize.width - left - right),
+                height: max(2, outerSize.height - top - bottom)
+            )
+        } else {
+            innerRect = photoApertureRect(for: outerSize, stock: settings.stock)
+            resolvedInsets = NSEdgeInsets(
+                top: max(0, outerSize.height - innerRect.maxY),
+                left: max(0, innerRect.minX),
+                bottom: max(0, innerRect.minY),
+                right: max(0, outerSize.width - innerRect.maxX)
+            )
+        }
+
+        let insetSignature = "\(Int((resolvedInsets.top * 10).rounded())),\(Int((resolvedInsets.left * 10).rounded())),\(Int((resolvedInsets.bottom * 10).rounded())),\(Int((resolvedInsets.right * 10).rounded()))"
         let sanitizedCaption = FilmLabSettings.sanitizeCaption(settings.caption)
         let cacheKey: FilmPrintCacheKey? = clampedProgress >= 1.0
             ? FilmPrintCacheKey(
@@ -182,6 +324,7 @@ enum FilmLabEngine {
                 caption: sanitizedCaption ?? "",
                 widthBucket: Int(outerSize.width.rounded()),
                 heightBucket: Int(outerSize.height.rounded()),
+                insetSignature: insetSignature,
                 scaleTenths: Int((resolvedScale * 10).rounded()),
                 extraImageCount: extraImages.count
             )
@@ -194,12 +337,6 @@ enum FilmLabEngine {
 
         let renderedImage = AppStoreGraphics.renderImage(size: outerSize, scale: resolvedScale) { ctx in
             let outerRect = CGRect(origin: .zero, size: outerSize)
-            let insets = stockBorderInsets(for: settings.stock, photoSize: outerSize)
-            let innerRect = CGRect(
-                x: insets.left, y: insets.bottom,
-                width: max(2, outerSize.width - insets.left - insets.right),
-                height: max(2, outerSize.height - insets.top - insets.bottom)
-            )
 
             drawStockPaperBase(in: ctx, outerRect: outerRect, innerRect: innerRect, stock: settings.stock, seed: seed)
 
@@ -207,15 +344,16 @@ enum FilmLabEngine {
                 drawPhotoAperture(in: ctx, panel: panel, stock: settings.stock, progress: clampedProgress, scale: resolvedScale, seed: seed, panelIndex: index)
             }
 
+            var chinBand = CGRect(x: outerRect.minX, y: outerRect.minY, width: outerRect.width, height: resolvedInsets.bottom)
             if settings.stock == .halfFramePair {
-                drawHalfFrameFilmAccents(in: ctx, outerRect: outerRect, innerRect: innerRect, seed: seed)
+                chinBand = drawHalfFrameFilmAccents(in: ctx, outerRect: outerRect, innerRect: innerRect, seed: seed)
             }
 
             let isTomorrowBlank = settings.developSpeed == .tomorrow && clampedProgress < 0.05
             if settings.developSpeed == .tomorrow && clampedProgress <= 0.0001 {
-                drawTomorrowChinLabel(in: ctx, outerRect: outerRect, chinHeight: insets.bottom, stock: settings.stock)
-            } else if !isTomorrowBlank, insets.bottom >= 18, let caption = sanitizedCaption {
-                drawChinCaption(caption, in: ctx, outerRect: outerRect, chinHeight: insets.bottom, stock: settings.stock, progress: clampedProgress)
+                drawTomorrowChinLabel(in: ctx, outerRect: outerRect, chinBand: chinBand, stock: settings.stock)
+            } else if !isTomorrowBlank, chinBand.height >= 12, let caption = sanitizedCaption {
+                drawChinCaption(caption, in: ctx, outerRect: outerRect, chinBand: chinBand, stock: settings.stock, progress: clampedProgress)
             }
 
             let radius: CGFloat = settings.stock == .photoBoothStrip ? 2 : 3
@@ -244,26 +382,57 @@ enum FilmLabEngine {
 
     private typealias Panel = (rect: CGRect, image: NSImage, subcrop: ClosedRange<CGFloat>?)
 
-    private static func panels(for stock: FilmStockKind, innerRect: CGRect, pool: [NSImage]) -> [Panel] {
-        guard let primary = pool.first else { return [] }
+    private static func panelGeometries(for stock: FilmStockKind, innerRect: CGRect) -> [CGRect] {
         switch stock {
         case .classicInstant, .squareInstant, .wideInstant, .expiredFilm:
-            return [(innerRect, primary, nil)]
+            return [innerRect]
         case .halfFramePair:
             let divider = AppStoreGraphics.clamp(innerRect.width * 0.036, min: 4, max: 14)
             let w = max(2, (innerRect.width - divider) * 0.5)
-            let left = CGRect(x: innerRect.minX, y: innerRect.minY, width: w, height: innerRect.height)
-            let right = CGRect(x: innerRect.minX + w + divider, y: innerRect.minY, width: w, height: innerRect.height)
-            if pool.count >= 2 { return [(left, pool[0], nil), (right, pool[1], nil)] }
-            // Split wide single photos across the diptych; pair portrait/square frames side by side.
-            let split = primary.size.height > 0 && (primary.size.width / primary.size.height) >= 1.15
-            return [(left, primary, split ? 0.0...0.52 : nil), (right, primary, split ? 0.48...1.0 : nil)]
+            return [
+                CGRect(x: innerRect.minX, y: innerRect.minY, width: w, height: innerRect.height),
+                CGRect(x: innerRect.minX + w + divider, y: innerRect.minY, width: w, height: innerRect.height),
+            ]
         case .photoBoothStrip:
+            // Landscape photo-booth widgets use a clean 2x2 booth grid instead of 4 squashed slivers.
+            if innerRect.width > innerRect.height * 1.15 {
+                let gutterX = AppStoreGraphics.clamp(innerRect.width * 0.022, min: 3, max: 10)
+                let gutterY = AppStoreGraphics.clamp(innerRect.height * 0.028, min: 3, max: 10)
+                let w = max(2, (innerRect.width - gutterX) * 0.5)
+                let h = max(2, (innerRect.height - gutterY) * 0.5)
+                let topY = innerRect.maxY - h
+                let botY = innerRect.minY
+                return [
+                    CGRect(x: innerRect.minX, y: topY, width: w, height: h),
+                    CGRect(x: innerRect.minX + w + gutterX, y: topY, width: w, height: h),
+                    CGRect(x: innerRect.minX, y: botY, width: w, height: h),
+                    CGRect(x: innerRect.minX + w + gutterX, y: botY, width: w, height: h),
+                ]
+            }
             let gutter = AppStoreGraphics.clamp(innerRect.height * 0.018, min: 3, max: 10)
             let h = max(2, (innerRect.height - gutter * 3) / 4)
             return (0..<4).map { i in
                 let y = innerRect.maxY - CGFloat(i + 1) * h - CGFloat(i) * gutter
-                return (CGRect(x: innerRect.minX, y: y, width: innerRect.width, height: h), pool[i % pool.count], nil)
+                return CGRect(x: innerRect.minX, y: y, width: innerRect.width, height: h)
+            }
+        }
+    }
+
+    private static func panels(for stock: FilmStockKind, innerRect: CGRect, pool: [NSImage]) -> [Panel] {
+        guard let primary = pool.first else { return [] }
+        let rects = panelGeometries(for: stock, innerRect: innerRect)
+        switch stock {
+        case .classicInstant, .squareInstant, .wideInstant, .expiredFilm:
+            return rects.map { ($0, primary, nil) }
+        case .halfFramePair:
+            guard rects.count == 2 else { return [] }
+            if pool.count >= 2 { return [(rects[0], pool[0], nil), (rects[1], pool[1], nil)] }
+            // Split wide single photos across the diptych; pair portrait/square frames side by side.
+            let split = primary.size.height > 0 && (primary.size.width / primary.size.height) >= 1.15
+            return [(rects[0], primary, split ? 0.0...0.52 : nil), (rects[1], primary, split ? 0.48...1.0 : nil)]
+        case .photoBoothStrip:
+            return rects.enumerated().map { idx, rect in
+                (rect, pool[idx % pool.count], nil)
             }
         }
     }
@@ -324,19 +493,22 @@ enum FilmLabEngine {
         }
     }
 
-    private static func drawHalfFrameFilmAccents(in ctx: CGContext, outerRect: CGRect, innerRect: CGRect, seed: UUID) {
+    /// Draws 35mm sprockets near the outer film edges and returns the unobstructed lower caption band
+    /// between the bottom sprocket row and `innerRect.minY`.
+    private static func drawHalfFrameFilmAccents(in ctx: CGContext, outerRect: CGRect, innerRect: CGRect, seed: UUID) -> CGRect {
         ctx.saveGState()
         defer { ctx.restoreGState() }
 
+        let rim = AppStoreGraphics.clamp(min(outerRect.width, outerRect.height) * 0.018, min: 2.5, max: 6)
         let topMargin = max(0, outerRect.maxY - innerRect.maxY)
         let bottomMargin = max(0, innerRect.minY - outerRect.minY)
-        let sprocketH = AppStoreGraphics.clamp(min(topMargin, bottomMargin) * 0.36, min: 3, max: 8)
+        let sprocketH = AppStoreGraphics.clamp(min(topMargin, bottomMargin) * 0.28, min: 3, max: 6.5)
         let sprocketW = sprocketH * 1.35, spacing = sprocketW * 1.9
+        let topY = max(innerRect.maxY + 1.5, outerRect.maxY - rim - sprocketH - 2.0)
+        let bottomY = min(innerRect.minY - sprocketH - 1.5, outerRect.minY + rim + 2.0)
 
         if sprocketH >= 3, outerRect.width > spacing * 2 {
             ctx.setFillColor(AppStoreGraphics.sRGBColor(0.93, 0.91, 0.87, 0.86))
-            let topY = innerRect.maxY + (topMargin - sprocketH) * 0.52
-            let bottomY = outerRect.minY + (bottomMargin - sprocketH) * 0.48
             let r = min(1.5, sprocketH * 0.28)
             var x = innerRect.minX + 2
             while x + sprocketW <= innerRect.maxX - 2 {
@@ -347,25 +519,34 @@ enum FilmLabEngine {
             ctx.fillPath()
         }
 
-        if topMargin >= 16, outerRect.width >= 150 {
+        let topLabelSpace = topY - innerRect.maxY - 2.0
+        if topLabelSpace >= 7.5, outerRect.width >= 130 {
             var rng = DeterministicRNG(uuid: seed)
             let n = 12 + Int(rng.nextUInt64() % 22)
-            let font = NSFont.monospacedSystemFont(ofSize: AppStoreGraphics.clamp(topMargin * 0.26, min: 6.5, max: 9.0), weight: .medium)
+            let fontSize = AppStoreGraphics.clamp(topLabelSpace * 0.72, min: 6.0, max: 8.5)
+            let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium)
             let line = CTLineCreateWithAttributedString(NSAttributedString(
                 string: "\(n)A   \(n + 1)",
-                attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0.90, green: 0.66, blue: 0.30, alpha: 0.65)]
+                attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0.90, green: 0.66, blue: 0.30, alpha: 0.72)]
             ))
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+            let baselineY = innerRect.maxY + 1.0 + (topLabelSpace - (ascent + descent)) * 0.5 + descent
             ctx.textMatrix = .identity
-            ctx.textPosition = CGPoint(x: innerRect.midX - CTLineGetBoundsWithOptions(line, []).width * 0.5, y: innerRect.maxY + 2)
+            ctx.textPosition = CGPoint(x: innerRect.midX - lineWidth * 0.5, y: baselineY)
             CTLineDraw(line, ctx)
         }
+
+        let captionMinY = bottomY + sprocketH + 1.5
+        let captionHeight = max(0, innerRect.minY - captionMinY - 1.5)
+        return CGRect(x: outerRect.minX, y: captionMinY, width: outerRect.width, height: captionHeight)
     }
 
     // MARK: - Chin Typography
 
-    private static func drawTomorrowChinLabel(in ctx: CGContext, outerRect: CGRect, chinHeight: CGFloat, stock: FilmStockKind) {
-        guard chinHeight >= 14, outerRect.width >= 110 else { return }
-        let size = AppStoreGraphics.clamp(min(chinHeight * 0.26, outerRect.width * 0.045), min: 7.5, max: 12.0)
+    private static func drawTomorrowChinLabel(in ctx: CGContext, outerRect: CGRect, chinBand: CGRect, stock: FilmStockKind) {
+        guard chinBand.height >= 11, outerRect.width >= 100 else { return }
+        let size = AppStoreGraphics.clamp(min(chinBand.height * 0.42, outerRect.width * 0.045), min: 7.0, max: 12.0)
         let color = stock == .halfFramePair
             ? NSColor(srgbRed: 0.86, green: 0.84, blue: 0.78, alpha: 0.78)
             : NSColor(srgbRed: 0.34, green: 0.33, blue: 0.31, alpha: 0.78)
@@ -373,19 +554,21 @@ enum FilmLabEngine {
             string: "Develops tomorrow morning",
             attributes: [.font: NSFont.systemFont(ofSize: size, weight: .regular), .foregroundColor: color]
         ))
-        drawCenteredChinLine(line, in: ctx, outerRect: outerRect, chinHeight: chinHeight)
+        drawCenteredChinLine(line, in: ctx, band: chinBand)
     }
 
-    private static func drawChinCaption(_ caption: String, in ctx: CGContext, outerRect: CGRect, chinHeight: CGFloat, stock: FilmStockKind, progress: Double) {
-        guard chinHeight >= 18, outerRect.width >= 60 else { return }
+    private static func drawChinCaption(_ caption: String, in ctx: CGContext, outerRect: CGRect, chinBand: CGRect, stock: FilmStockKind, progress: Double) {
+        guard chinBand.height >= 12, outerRect.width >= 56 else { return }
         ctx.saveGState()
         defer { ctx.restoreGState() }
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
 
         let hPad = AppStoreGraphics.clamp(outerRect.width * 0.08, min: 8, max: 24)
         let maxWidth = max(20, outerRect.width - hPad * 2)
-        let alpha = 0.80 * CGFloat(AppStoreGraphics.clamp(progress, min: 0.25, max: 1.0))
+        let alpha = 0.84 * CGFloat(AppStoreGraphics.clamp(progress, min: 0.25, max: 1.0))
         let color = stock == .halfFramePair
-            ? NSColor(srgbRed: 0.88, green: 0.85, blue: 0.79, alpha: alpha)
+            ? NSColor(srgbRed: 0.90, green: 0.87, blue: 0.81, alpha: alpha)
             : NSColor(srgbRed: 0.25, green: 0.24, blue: 0.22, alpha: alpha)
         func makeLine(_ text: String, size: CGFloat) -> CTLine {
             CTLineCreateWithAttributedString(NSAttributedString(
@@ -393,11 +576,12 @@ enum FilmLabEngine {
             ))
         }
 
-        var fontSize = AppStoreGraphics.clamp(min(chinHeight * 0.42, outerRect.width * 0.072), min: 9.5, max: 18.0)
+        let maxFontForBand = stock == .halfFramePair ? chinBand.height * 0.68 : chinBand.height * 0.44
+        var fontSize = AppStoreGraphics.clamp(min(maxFontForBand, outerRect.width * 0.072), min: 8.0, max: 18.0)
         var raw = makeLine(caption, size: fontSize)
         var width = CGFloat(CTLineGetTypographicBounds(raw, nil, nil, nil))
         if width > maxWidth, width > 0 {
-            let scaled = max(8.5, (fontSize * (maxWidth / width)).rounded(.down))
+            let scaled = max(7.5, (fontSize * (maxWidth / width)).rounded(.down))
             if scaled < fontSize {
                 fontSize = scaled
                 raw = makeLine(caption, size: fontSize)
@@ -408,15 +592,15 @@ enum FilmLabEngine {
             ? (CTLineCreateTruncatedLine(raw, Double(maxWidth), .end, makeLine("…", size: fontSize)) ?? raw)
             : raw
 
-        ctx.clip(to: CGRect(x: outerRect.minX + hPad * 0.5, y: outerRect.minY + 1, width: max(1, outerRect.width - hPad), height: max(1, chinHeight - 2)))
-        drawCenteredChinLine(drawLine, in: ctx, outerRect: outerRect, chinHeight: chinHeight)
+        ctx.clip(to: CGRect(x: chinBand.minX + hPad * 0.5, y: chinBand.minY, width: max(1, chinBand.width - hPad), height: max(1, chinBand.height)))
+        drawCenteredChinLine(drawLine, in: ctx, band: chinBand)
     }
 
-    private static func drawCenteredChinLine(_ line: CTLine, in ctx: CGContext, outerRect: CGRect, chinHeight: CGFloat) {
+    private static func drawCenteredChinLine(_ line: CTLine, in ctx: CGContext, band: CGRect) {
         var ascent: CGFloat = 0, descent: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
         ctx.textMatrix = .identity
-        ctx.textPosition = CGPoint(x: outerRect.midX - width * 0.5, y: outerRect.minY + (chinHeight - (ascent + descent)) * 0.5 + descent)
+        ctx.textPosition = CGPoint(x: band.midX - width * 0.5, y: band.minY + (band.height - (ascent + descent)) * 0.5 + descent)
         CTLineDraw(line, ctx)
     }
 
@@ -472,32 +656,57 @@ enum FilmLabEngine {
         panel: Panel, stock: FilmStockKind, progress: Double, targetSize: CGSize, seed: UUID, panelIndex: Int
     ) -> CGImage? {
         let extent = CGRect(origin: .zero, size: targetSize)
-        guard progress > 0.0001, let sourceCG = extractCGImage(from: panel.image) else {
+        guard progress > 0.0001 else {
             return AppStoreGraphics.ciContext.createCGImage(unexposedEmulsion(extent: extent), from: extent)
         }
 
-        var ci = CIImage(cgImage: sourceCG)
+        let subKey: String
         if let sub = panel.subcrop {
+            subKey = "\(Int((sub.lowerBound * 100).rounded()))-\(Int((sub.upperBound * 100).rounded()))"
+        } else {
+            subKey = "full"
+        }
+        let gradedKey = "\(seed.uuidString)|\(stock.rawValue)|\(panelIndex)|\(Int(targetSize.width))x\(Int(targetSize.height))|\(subKey)"
+
+        let gradedCG: CGImage
+        if let cached = GradedApertureCache.shared.image(forKey: gradedKey, sourceImage: panel.image) {
+            gradedCG = cached
+        } else {
+            guard let sourceCG = extractCGImage(from: panel.image) else {
+                return AppStoreGraphics.ciContext.createCGImage(unexposedEmulsion(extent: extent), from: extent)
+            }
+            var ci = CIImage(cgImage: sourceCG)
+            if let sub = panel.subcrop {
+                let src = ci.extent
+                let crop = CGRect(x: src.minX + src.width * sub.lowerBound, y: src.minY,
+                                  width: max(1, src.width * (sub.upperBound - sub.lowerBound)), height: src.height).integral.intersection(src)
+                if !crop.isEmpty { ci = ci.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)) }
+            }
+
+            // Aspect-fill into target aperture pixel dimensions.
             let src = ci.extent
-            let crop = CGRect(x: src.minX + src.width * sub.lowerBound, y: src.minY,
-                              width: max(1, src.width * (sub.upperBound - sub.lowerBound)), height: src.height).integral.intersection(src)
-            if !crop.isEmpty { ci = ci.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)) }
+            if src.width > 0, src.height > 0 {
+                let s = max(targetSize.width / src.width, targetSize.height / src.height)
+                let scaled = ci.transformed(by: CGAffineTransform(scaleX: s, y: s))
+                let e = scaled.extent
+                let crop = CGRect(x: e.minX + (e.width - targetSize.width) * 0.5, y: e.minY + (e.height - targetSize.height) * 0.5,
+                                  width: targetSize.width, height: targetSize.height)
+                ci = scaled.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+            }
+
+            ci = applyStockColorGrade(ci, stock: stock, extent: extent, seed: seed, panelIndex: panelIndex)
+            guard let renderedGraded = AppStoreGraphics.ciContext.createCGImage(ci.cropped(to: extent), from: extent) else {
+                return nil
+            }
+            GradedApertureCache.shared.insert(renderedGraded, forKey: gradedKey, sourceImage: panel.image)
+            gradedCG = renderedGraded
         }
 
-        // Aspect-fill into target aperture pixel dimensions.
-        let src = ci.extent
-        if src.width > 0, src.height > 0 {
-            let s = max(targetSize.width / src.width, targetSize.height / src.height)
-            let scaled = ci.transformed(by: CGAffineTransform(scaleX: s, y: s))
-            let e = scaled.extent
-            let crop = CGRect(x: e.minX + (e.width - targetSize.width) * 0.5, y: e.minY + (e.height - targetSize.height) * 0.5,
-                              width: targetSize.width, height: targetSize.height)
-            ci = scaled.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+        if progress >= 0.9999 {
+            return gradedCG
         }
-
-        ci = applyStockColorGrade(ci, stock: stock, extent: extent, seed: seed, panelIndex: panelIndex)
-        if progress < 0.9999 { ci = applyChemicalDevelopmentCurve(ci, progress: progress, extent: extent) }
-        return AppStoreGraphics.ciContext.createCGImage(ci.cropped(to: extent), from: extent)
+        let emerging = applyChemicalDevelopmentCurve(CIImage(cgImage: gradedCG), progress: progress, extent: extent)
+        return AppStoreGraphics.ciContext.createCGImage(emerging.cropped(to: extent), from: extent)
     }
 
     private static func applyStockColorGrade(_ input: CIImage, stock: FilmStockKind, extent: CGRect, seed: UUID, panelIndex: Int) -> CIImage {
@@ -562,20 +771,21 @@ enum FilmLabEngine {
 
     private static func applyChemicalDevelopmentCurve(_ graded: CIImage, progress: Double, extent: CGRect) -> CIImage {
         let t = AppStoreGraphics.clamp(progress, min: 0.0, max: 1.0)
-        // Luminance emerges first; saturation blooms later as developer clears.
+        let eased = smoothstep(0.0, 1.0, t)
+        // Luminance emerges first; saturation blooms smoothly as developer clears.
         var emerging = graded.applyingFilter("CIColorControls", parameters: [
-            kCIInputSaturationKey: pow(t, 1.45),
-            kCIInputContrastKey: 0.48 + 0.52 * smoothstep(0.05, 0.95, t),
-            kCIInputBrightnessKey: -0.26 * pow(1.0 - t, 1.35),
+            kCIInputSaturationKey: pow(eased, 1.35),
+            kCIInputContrastKey: 0.50 + 0.50 * smoothstep(0.04, 0.94, t),
+            kCIInputBrightnessKey: -0.24 * pow(1.0 - t, 1.35),
         ])
-        let blur = pow(1.0 - t, 1.9) * 3.8
+        let blur = pow(1.0 - t, 1.85) * 3.4
         if blur > 0.15 {
             emerging = emerging.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]).cropped(to: extent)
         }
         var blended = unexposedEmulsion(extent: extent).applyingFilter("CIDissolveTransition", parameters: [
-            kCIInputTargetImageKey: emerging, kCIInputTimeKey: smoothstep(0.0, 1.0, t),
+            kCIInputTargetImageKey: emerging, kCIInputTimeKey: eased,
         ]).cropped(to: extent)
-        let veilAlpha = CGFloat(sin(t * .pi) * 0.12)
+        let veilAlpha = CGFloat(sin(t * .pi) * 0.11)
         if veilAlpha > 0.005 {
             let veil = CIImage(color: CIColor(red: 0.16, green: 0.27, blue: 0.28, alpha: veilAlpha)).cropped(to: extent)
             blended = veil.applyingFilter("CISourceOverCompositing", parameters: [kCIInputBackgroundImageKey: blended]).cropped(to: extent)
@@ -608,27 +818,62 @@ enum FilmLabEngine {
 
 // MARK: - Shake-to-Develop Detector
 
-/// Detects rapid back-and-forth pointer reversals while dragging a developing film print.
+/// Detects rapid back-and-forth pointer reversals while dragging a developing film print,
+/// accumulating sub-threshold 120Hz trackpad/mouse steps cleanly across samples.
 final class FilmShakeDetector {
+    private static let minSampleDistance: CGFloat = 4.0
     private static let minReversalTravel: CGFloat = 12.0
+    private static let minReverseConfirmTravel: CGFloat = 6.0
     private static let minShakeSpeed: CGFloat = 220.0
     private static let maxStepInterval: TimeInterval = 0.45
     private static let reversalCooldown: TimeInterval = 0.045
 
     private struct AxisTracker {
-        var sign = 0, travel: CGFloat = 0
-        mutating func reset() { sign = 0; travel = 0 }
-        mutating func record(delta: CGFloat, speed: CGFloat) -> Bool {
+        var sign = 0
+        var travel: CGFloat = 0
+        var pendingReverseTravel: CGFloat = 0
+        var pendingReversePeakSpeed: CGFloat = 0
+
+        mutating func reset() {
+            sign = 0
+            travel = 0
+            pendingReverseTravel = 0
+            pendingReversePeakSpeed = 0
+        }
+
+        mutating func record(delta: CGFloat, speed: CGFloat) -> (reversed: Bool, speed: CGFloat) {
             let absDelta = abs(delta)
-            guard absDelta >= 4.0 else { return false }
+            guard absDelta >= 2.5 else { return (false, 0) }
             let nextSign = delta > 0 ? 1 : -1
-            defer { sign = nextSign }
-            guard sign != 0 && nextSign != sign else { travel += absDelta; return false }
+
+            if sign == 0 {
+                sign = nextSign
+                travel = absDelta
+                return (false, 0)
+            }
+
+            if nextSign == sign {
+                travel += absDelta
+                pendingReverseTravel = 0
+                pendingReversePeakSpeed = 0
+                return (false, 0)
+            }
+
+            // Moving opposite to the prior established stroke: accumulate across high-rate samples.
+            pendingReverseTravel += absDelta
+            pendingReversePeakSpeed = max(pendingReversePeakSpeed, speed)
+            guard pendingReverseTravel >= FilmShakeDetector.minReverseConfirmTravel else {
+                return (false, 0)
+            }
+
+            let effectiveSpeed = max(speed, pendingReversePeakSpeed)
             let reversed = travel >= FilmShakeDetector.minReversalTravel
-                && absDelta >= FilmShakeDetector.minReversalTravel * 0.5
-                && speed >= FilmShakeDetector.minShakeSpeed
-            travel = absDelta
-            return reversed
+                && effectiveSpeed >= FilmShakeDetector.minShakeSpeed
+            sign = nextSign
+            travel = pendingReverseTravel
+            pendingReverseTravel = 0
+            pendingReversePeakSpeed = 0
+            return (reversed, effectiveSpeed)
         }
     }
 
@@ -646,31 +891,46 @@ final class FilmShakeDetector {
     }
 
     func recordDragPoint(_ point: CGPoint, timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Double {
-        defer { lastPoint = point; lastTimestamp = timestamp }
-        guard let prev = lastPoint, let prevTime = lastTimestamp else { return 0 }
+        guard point.x.isFinite, point.y.isFinite, timestamp.isFinite else { return 0 }
+        guard let prev = lastPoint, let prevTime = lastTimestamp else {
+            lastPoint = point
+            lastTimestamp = timestamp
+            return 0
+        }
         let dt = timestamp - prevTime
         guard dt > 0.001 else { return 0 }
-        if dt > Self.maxStepInterval { xAxis.reset(); yAxis.reset(); return 0 }
+        if dt > Self.maxStepInterval {
+            xAxis.reset()
+            yAxis.reset()
+            lastPoint = point
+            lastTimestamp = timestamp
+            return 0
+        }
 
         let dx = point.x - prev.x, dy = point.y - prev.y
         let distance = hypot(dx, dy)
-        guard distance >= 4.0 else { return 0 }
+        // Hold `lastPoint`/`lastTimestamp` until movement accumulates >= 4pt so 120Hz trackpads work reliably.
+        guard distance >= Self.minSampleDistance else { return 0 }
+
+        lastPoint = point
+        lastTimestamp = timestamp
 
         let speed = distance / CGFloat(dt)
-        let reversedX = xAxis.record(delta: dx, speed: speed)
-        let reversedY = yAxis.record(delta: dy, speed: speed)
-        guard (reversedX || reversedY), (timestamp - lastReversalTime) >= Self.reversalCooldown else { return 0 }
+        let resX = xAxis.record(delta: dx, speed: speed)
+        let resY = yAxis.record(delta: dy, speed: speed)
+        guard (resX.reversed || resY.reversed), (timestamp - lastReversalTime) >= Self.reversalCooldown else { return 0 }
 
         lastReversalTime = timestamp
+        let peakSpeed = max(resX.reversed ? resX.speed : 0, resY.reversed ? resY.speed : 0)
         // Scale gently within 0.085...0.115 so 9–12 crisp shakes fully develop a 1-minute print.
-        let vigor = AppStoreGraphics.clamp(Double((speed - Self.minShakeSpeed) / 900.0), min: 0.0, max: 1.0)
+        let vigor = AppStoreGraphics.clamp(Double((peakSpeed - Self.minShakeSpeed) / 900.0), min: 0.0, max: 1.0)
         return 0.085 + vigor * 0.03
     }
 }
 
 // MARK: - Development Scheduler
 
-/// Drives 1-second development updates strictly while visible widgets are actively developing,
+/// Drives smooth development updates strictly while visible widgets are actively developing,
 /// and uses a single wake timer for `.tomorrow` frames waiting for 7:00 AM.
 @MainActor
 final class FilmDevelopmentScheduler {
@@ -681,6 +941,7 @@ final class FilmDevelopmentScheduler {
     private var trackedItems: [UUID: FilmLabSettings] = [:]
     private var lastDeliveredProgress: [UUID: Double] = [:]
     nonisolated(unsafe) private var tickTimer: Timer?
+    private var tickTimerUsesFastReveal: Bool = false
     nonisolated(unsafe) private var wakeTimer: Timer?
     private(set) var nextMorningWakeDate: Date?
     nonisolated(unsafe) private var wakeObservers: [NSObjectProtocol] = []
@@ -775,6 +1036,7 @@ final class FilmDevelopmentScheduler {
     private func reconcileTimers(now: Date) {
         guard !trackedItems.isEmpty else { invalidateTimers(); return }
         var needsTick = false
+        var needsFastReveal = false
         var earliestWake: Date?
 
         for settings in trackedItems.values where settings.developmentProgress(at: now, calendar: calendar) < 1.0 {
@@ -783,17 +1045,28 @@ final class FilmDevelopmentScheduler {
             case .oneMinute: needsTick = true
             case .tomorrow:
                 let ready = FilmLabSettings.nextMorningDate(after: settings.exposureStartedAt, calendar: calendar)
-                if now >= ready { needsTick = true }
-                else if earliestWake.map({ ready < $0 }) ?? true { earliestWake = ready }
+                if now >= ready {
+                    needsTick = true
+                    needsFastReveal = true
+                } else if earliestWake.map({ ready < $0 }) ?? true {
+                    earliestWake = ready
+                }
             }
         }
 
         if needsTick {
-            if tickTimer == nil {
-                tickTimer = makeTimer(interval: 1.0, tolerance: 0.25, repeats: true) { $0.evaluateTick(now: Date()) }
+            if tickTimer == nil || tickTimerUsesFastReveal != needsFastReveal {
+                tickTimer?.invalidate()
+                tickTimerUsesFastReveal = needsFastReveal
+                // 8s morning reveal runs smoothly at ~6fps; 60s prints step cleanly at 2fps with generous 0.25s tolerance.
+                let interval: TimeInterval = needsFastReveal ? 0.16 : 0.5
+                let tolerance: TimeInterval = needsFastReveal ? 0.04 : 0.25
+                tickTimer = makeTimer(interval: interval, tolerance: tolerance, repeats: true) { $0.evaluateTick(now: Date()) }
             }
         } else {
-            tickTimer?.invalidate(); tickTimer = nil
+            tickTimer?.invalidate()
+            tickTimer = nil
+            tickTimerUsesFastReveal = false
         }
 
         if let wakeDate = earliestWake {
@@ -832,6 +1105,7 @@ final class FilmDevelopmentScheduler {
 
     private func invalidateTimers() {
         tickTimer?.invalidate(); tickTimer = nil
+        tickTimerUsesFastReveal = false
         wakeTimer?.invalidate(); wakeTimer = nil
         nextMorningWakeDate = nil
     }

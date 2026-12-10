@@ -11,6 +11,66 @@ struct SubjectCutoutResult: @unchecked Sendable {
     let hasDetectedSubject: Bool
     /// Normalized subject bounds in bottom-left image coordinates (`0...1`), or `.zero` if undetected.
     let subjectBoundsNormalized: CGRect
+    /// Symmetric padding added around the original photo rect in `stickerImage`, expressed
+    /// as fractions of the original photo width (left/right) and height (top/bottom).
+    let stickerPaddingNormalized: NSEdgeInsets
+
+    private let hitTestWidth: Int
+    private let hitTestHeight: Int
+    private let hitTestSamples: [UInt8]
+
+    init(
+        cutoutImage: NSImage,
+        stickerImage: NSImage,
+        backgroundImage: NSImage,
+        hasDetectedSubject: Bool,
+        subjectBoundsNormalized: CGRect,
+        stickerPaddingNormalized: NSEdgeInsets = NSEdgeInsets(),
+        hitTestWidth: Int = 0,
+        hitTestHeight: Int = 0,
+        hitTestSamples: [UInt8] = []
+    ) {
+        self.cutoutImage = cutoutImage
+        self.stickerImage = stickerImage
+        self.backgroundImage = backgroundImage
+        self.hasDetectedSubject = hasDetectedSubject
+        self.subjectBoundsNormalized = subjectBoundsNormalized
+        self.stickerPaddingNormalized = stickerPaddingNormalized
+        self.hitTestWidth = hitTestWidth
+        self.hitTestHeight = hitTestHeight
+        self.hitTestSamples = hitTestSamples
+    }
+
+    /// Expands `photoRect` symmetrically by `stickerPaddingNormalized` so `stickerImage`'s
+    /// unclipped outline and shadow extend cleanly outside `photoRect` while the subject itself
+    /// stays aligned 1:1 with `photoRect` (and Googly Eyes normalized coordinates).
+    func expandedStickerFrame(around photoRect: CGRect) -> CGRect {
+        guard photoRect.width > 0, photoRect.height > 0 else { return photoRect }
+        let padL = photoRect.width * max(0, stickerPaddingNormalized.left)
+        let padR = photoRect.width * max(0, stickerPaddingNormalized.right)
+        let padB = photoRect.height * max(0, stickerPaddingNormalized.bottom)
+        let padT = photoRect.height * max(0, stickerPaddingNormalized.top)
+        return CGRect(
+            x: photoRect.minX - padL,
+            y: photoRect.minY - padB,
+            width: photoRect.width + padL + padR,
+            height: photoRect.height + padB + padT
+        )
+    }
+
+    /// Fast O(1) alpha hit-test against the detected subject silhouette in bottom-left normalized
+    /// `photoRect` coordinates (`0...1`). Falls back to `subjectBoundsNormalized` if no grid exists.
+    func containsSubject(atNormalizedPoint point: CGPoint, threshold: UInt8 = 24) -> Bool {
+        guard hasDetectedSubject, point.x.isFinite, point.y.isFinite else { return false }
+        guard point.x >= 0, point.x <= 1, point.y >= 0, point.y <= 1 else { return false }
+        guard hitTestWidth > 0, hitTestHeight > 0, hitTestSamples.count == hitTestWidth * hitTestHeight else {
+            return subjectBoundsNormalized.contains(point)
+        }
+        let col = AppStoreGraphics.clamp(Int((point.x * CGFloat(hitTestWidth)).rounded(.down)), min: 0, max: hitTestWidth - 1)
+        // Buffer row 0 is the top edge of the mask (normalized y = 1).
+        let row = AppStoreGraphics.clamp(Int(((1.0 - point.y) * CGFloat(hitTestHeight)).rounded(.down)), min: 0, max: hitTestHeight - 1)
+        return hitTestSamples[row * hitTestWidth + col] >= threshold
+    }
 }
 
 // MARK: - Byte-Bounded Tracked NSCache
@@ -114,7 +174,7 @@ private final class TrackedByteCache<Value: Sendable>: NSObject, NSCacheDelegate
 
 // MARK: - Subject Cutout Engine
 
-/// On-device Apple Vision subject segmentation, die-cut sticker renderer, and parallax
+/// On-device Apple Vision subject segmentation, unclipped die-cut sticker renderer, and parallax
 /// background synthesizer sharing `AppStoreGraphics` GPU context and color spaces.
 actor SubjectCutoutEngine {
     static let shared = SubjectCutoutEngine()
@@ -185,13 +245,44 @@ actor SubjectCutoutEngine {
         clearCache()
     }
 
+    // MARK: - Sticker Margin Geometry
+
+    /// Symmetric outward expansion in points required so sticker outlines and drop shadows
+    /// never clip when a subject touches any edge of the source photo.
+    nonisolated static func stickerContentExpansionPoints(outlineWidth: CGFloat, shadowBlur: CGFloat) -> CGFloat {
+        let outline = max(0, outlineWidth.isFinite ? outlineWidth : 0)
+        let blur = max(0, shadowBlur.isFinite ? shadowBlur : 0)
+        return ceil(outline + blur * 3.0)
+    }
+
+    /// Computes exact symmetric outward pixel expansion for `renderStickerImage`.
+    nonisolated static func stickerPaddingPixels(
+        imageExtent: CGRect,
+        settings: SubjectEffectSettings,
+        scale: CGFloat,
+        includeShadow: Bool = true
+    ) -> (padPx: CGFloat, outlineRadiusPx: CGFloat, shadowBlurPx: CGFloat) {
+        let outlineWidth = AppStoreGraphics.clampFinite(settings.stickerOutlineWidth, min: 2, max: 14, fallback: 6)
+        let radiusPx: CGFloat = settings.stickerOutlineEnabled ? outlineWidth * scale : 0
+        let blurPx: CGFloat = includeShadow
+            ? min(10.0 * scale, max(1.8, min(imageExtent.width, imageExtent.height) * 0.022))
+            : 0
+        // Extra 0.65 * blur covers the downward shadow offset without clipping the lower edge.
+        let padPx = ceil(radiusPx + blurPx * 3.65)
+        return (padPx, radiusPx, blurPx)
+    }
+
     // MARK: - Layer Extraction
 
     func extractLayers(
         from image: NSImage,
         filename: String,
         settings: SubjectEffectSettings,
-        targetPixelSize: CGSize? = nil
+        targetPixelSize: CGSize? = nil,
+        renderKey: String = "",
+        displayPointSize: CGSize? = nil,
+        backingScale: CGFloat? = nil,
+        includeStickerShadow: Bool = true
     ) async -> SubjectCutoutResult {
         guard let rawCG = AppStoreGraphics.cgImage(from: image) ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               rawCG.width >= Self.minimumDimensionPixels, rawCG.height >= Self.minimumDimensionPixels else {
@@ -216,10 +307,44 @@ actor SubjectCutoutEngine {
             return Self.fallbackResult(for: workingImage)
         }
 
-        let resultKey = Self.cacheKey(filename: filename, pixelWidth: workingCG.width, pixelHeight: workingCG.height, settings: settings)
+        // Resolve true pixel-to-point density for sticker outlines so downsampled high-res photos
+        // don't collapse outline radius to 0.5x when `image.size` is full-res pixel dimensions.
+        let effectiveOutlineSize: CGSize
+        if let displayPointSize, displayPointSize.width > 1, displayPointSize.height > 1,
+           displayPointSize.width.isFinite, displayPointSize.height.isFinite {
+            effectiveOutlineSize = displayPointSize
+        } else if targetPixelSize != nil {
+            let resolvedScale = AppStoreGraphics.clampFinite(
+                backingScale ?? AppStoreGraphics.defaultBackingScale(),
+                min: 1.0,
+                max: 3.0,
+                fallback: 2.0
+            )
+            effectiveOutlineSize = CGSize(
+                width: CGFloat(workingCG.width) / resolvedScale,
+                height: CGFloat(workingCG.height) / resolvedScale
+            )
+        } else {
+            effectiveOutlineSize = displaySize
+        }
+
+        let outlineScaleTenths = Int((AppStoreGraphics.clampFinite(
+            CGFloat(workingCG.width) / max(1, effectiveOutlineSize.width),
+            min: 0.5, max: 3.0, fallback: 1.0
+        ) * 10.0).rounded())
+
+        let resultKey = Self.cacheKey(
+            filename: filename,
+            renderKey: renderKey,
+            pixelWidth: workingCG.width,
+            pixelHeight: workingCG.height,
+            outlineScaleTenths: outlineScaleTenths,
+            includeShadow: includeStickerShadow,
+            settings: settings
+        )
         if let cached = resultCache.object(forKey: resultKey) { return cached }
 
-        let maskKey = "\(filename)|\(workingCG.width)x\(workingCG.height)"
+        let maskKey = "\(filename)|\(renderKey)|\(workingCG.width)x\(workingCG.height)"
         let maskEntry: CachedMask
         if let existing = maskCache.object(forKey: maskKey) {
             maskEntry = existing
@@ -241,6 +366,8 @@ actor SubjectCutoutEngine {
             mask: mask,
             settings: settings,
             displaySize: displaySize,
+            outlinePointSize: effectiveOutlineSize,
+            includeStickerShadow: includeStickerShadow,
             boundsNormalized: maskEntry.boundsNormalized,
             fallbackImage: workingImage
         )
@@ -289,6 +416,8 @@ actor SubjectCutoutEngine {
         mask: CGImage,
         settings: SubjectEffectSettings,
         displaySize: CGSize? = nil,
+        outlinePointSize: CGSize? = nil,
+        includeStickerShadow: Bool = true,
         boundsNormalized: CGRect = .zero,
         fallbackImage: NSImage? = nil
     ) -> SubjectCutoutResult {
@@ -301,26 +430,43 @@ actor SubjectCutoutEngine {
 
         case .cutoutSticker:
             let cutout = renderCutoutImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
-            let sticker = renderStickerImage(from: cgImage, mask: mask, settings: settings, displaySize: resolvedSize) ?? cutout
+            let renderedSticker = renderStickerImageWithPadding(
+                from: cgImage,
+                mask: mask,
+                settings: settings,
+                displaySize: resolvedSize,
+                outlinePointSize: outlinePointSize,
+                includeShadow: includeStickerShadow
+            )
+            let hitGrid = makeHitTestGrid(from: mask)
             // Skip synthesizing the blurred parallax background in sticker mode.
             return SubjectCutoutResult(
                 cutoutImage: cutout,
-                stickerImage: sticker,
+                stickerImage: renderedSticker?.image ?? cutout,
                 backgroundImage: cutout,
                 hasDetectedSubject: true,
-                subjectBoundsNormalized: boundsNormalized
+                subjectBoundsNormalized: boundsNormalized,
+                stickerPaddingNormalized: renderedSticker?.paddingNormalized ?? NSEdgeInsets(),
+                hitTestWidth: hitGrid.width,
+                hitTestHeight: hitGrid.height,
+                hitTestSamples: hitGrid.samples
             )
 
         case .depthParallax:
             let cutout = renderCutoutImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
             let background = renderBackgroundImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
+            let hitGrid = makeHitTestGrid(from: mask)
             // Skip synthesizing the dilated die-cut sticker in 3D parallax mode.
             return SubjectCutoutResult(
                 cutoutImage: cutout,
                 stickerImage: cutout,
                 backgroundImage: background,
                 hasDetectedSubject: true,
-                subjectBoundsNormalized: boundsNormalized
+                subjectBoundsNormalized: boundsNormalized,
+                stickerPaddingNormalized: NSEdgeInsets(),
+                hitTestWidth: hitGrid.width,
+                hitTestHeight: hitGrid.height,
+                hitTestSamples: hitGrid.samples
             )
         }
     }
@@ -346,8 +492,11 @@ actor SubjectCutoutEngine {
 
     private nonisolated static func cacheKey(
         filename: String,
+        renderKey: String,
         pixelWidth: Int,
         pixelHeight: Int,
+        outlineScaleTenths: Int,
+        includeShadow: Bool,
         settings: SubjectEffectSettings
     ) -> String {
         switch settings.mode {
@@ -356,9 +505,9 @@ actor SubjectCutoutEngine {
             let outlineWidth = AppStoreGraphics.clampFinite(settings.stickerOutlineWidth, min: 2, max: 14, fallback: 6)
             let outlineTenths = outlineEnabled ? Int((outlineWidth * 10.0).rounded()) : 0
             let outlineHex = outlineEnabled ? settings.stickerOutlineColorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() : ""
-            return "\(settings.mode.rawValue)|\(filename)|\(pixelWidth)x\(pixelHeight)|\(outlineEnabled ? 1 : 0)|\(outlineHex)|\(outlineTenths)"
+            return "\(settings.mode.rawValue)|\(filename)|\(renderKey)|\(pixelWidth)x\(pixelHeight)|\(outlineScaleTenths)|\(includeShadow ? 1 : 0)|\(outlineEnabled ? 1 : 0)|\(outlineHex)|\(outlineTenths)"
         case .depthParallax, .none:
-            return "\(settings.mode.rawValue)|\(filename)|\(pixelWidth)x\(pixelHeight)"
+            return "\(settings.mode.rawValue)|\(filename)|\(renderKey)|\(pixelWidth)x\(pixelHeight)"
         }
     }
 
@@ -368,41 +517,101 @@ actor SubjectCutoutEngine {
         Self.renderStickerImage(from: cgImage, mask: mask, settings: settings)
     }
 
-    nonisolated static func renderStickerImage(from cgImage: CGImage, mask: CGImage, settings: SubjectEffectSettings, displaySize: CGSize? = nil) -> NSImage? {
+    nonisolated static func renderStickerImage(
+        from cgImage: CGImage,
+        mask: CGImage,
+        settings: SubjectEffectSettings,
+        displaySize: CGSize? = nil,
+        outlinePointSize: CGSize? = nil,
+        includeShadow: Bool = true
+    ) -> NSImage? {
+        renderStickerImageWithPadding(
+            from: cgImage,
+            mask: mask,
+            settings: settings,
+            displaySize: displaySize,
+            outlinePointSize: outlinePointSize,
+            includeShadow: includeShadow
+        )?.image
+    }
+
+    /// Renders a die-cut sticker onto an outward-expanded canvas (`ceil(radiusPx + blur * 3.65)`)
+    /// so outlines and drop shadows never clip when the subject touches any edge of the photo.
+    nonisolated static func renderStickerImageWithPadding(
+        from cgImage: CGImage,
+        mask: CGImage,
+        settings: SubjectEffectSettings,
+        displaySize: CGSize? = nil,
+        outlinePointSize: CGSize? = nil,
+        includeShadow: Bool = true
+    ) -> (image: NSImage, paddingNormalized: NSEdgeInsets)? {
         guard cgImage.width > 0, cgImage.height > 0, mask.width > 0, mask.height > 0 else { return nil }
         let targetSize = displaySize ?? CGSize(width: cgImage.width, height: cgImage.height)
+        let scaleBasis = outlinePointSize ?? targetSize
         let sourceCI = CIImage(cgImage: cgImage), extent = sourceCI.extent
+
+        let scale = scaleBasis.width > 0 && scaleBasis.width.isFinite
+            ? AppStoreGraphics.clampFinite(CGFloat(cgImage.width) / scaleBasis.width, min: 0.5, max: 3.0, fallback: 1.0)
+            : 1.0
+        let padding = stickerPaddingPixels(imageExtent: extent, settings: settings, scale: scale, includeShadow: includeShadow)
+        let padPx = padding.padPx
+        let paddedExtent = extent.insetBy(dx: -padPx, dy: -padPx)
+
         let maskGray = normalizedGrayscaleMask(from: mask, targetExtent: extent)
         let subjectAlpha = maskGray.applyingFilter("CIMaskToAlpha").cropped(to: extent)
-        let clear = CIImage.clear.cropped(to: extent)
-        let cutout = blendAlpha(sourceCI, over: clear, mask: subjectAlpha).cropped(to: extent)
-
-        let scale = targetSize.width > 0 && targetSize.width.isFinite
-            ? AppStoreGraphics.clampFinite(CGFloat(cgImage.width) / targetSize.width, min: 0.5, max: 3.0, fallback: 1.0) : 1.0
-        let outlineWidth = AppStoreGraphics.clampFinite(settings.stickerOutlineWidth, min: 2, max: 14, fallback: 6)
+        let clearSource = CIImage.clear.cropped(to: extent)
+        let clearPadded = CIImage.clear.cropped(to: paddedExtent)
+        let cutout = blendAlpha(sourceCI, over: clearSource, mask: subjectAlpha).cropped(to: extent)
 
         let body, shadowMask: CIImage
         if settings.stickerOutlineEnabled {
-            let radiusPx = outlineWidth * scale
+            let radiusPx = padding.outlineRadiusPx
+            let paddedMaskGray = maskGray
+                .composited(over: CIImage(color: .black).cropped(to: paddedExtent))
+                .cropped(to: paddedExtent)
             let dilatedGray = radiusPx > 0.25
-                ? maskGray.composited(over: CIImage(color: .black)).applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radiusPx]).cropped(to: extent)
-                : maskGray
-            let dilatedAlpha = dilatedGray.applyingFilter("CIMaskToAlpha").cropped(to: extent)
-            let c = (NSColor.fromHex(settings.stickerOutlineColorHex) ?? .white).usingColorSpace(.sRGB) ?? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-            let fill = CIImage(color: CIColor(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: 1)).cropped(to: extent)
-            body = cutout.composited(over: blendAlpha(fill, over: clear, mask: dilatedAlpha).cropped(to: extent)).cropped(to: extent)
+                ? paddedMaskGray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radiusPx]).cropped(to: paddedExtent)
+                : paddedMaskGray
+            let dilatedAlpha = dilatedGray.applyingFilter("CIMaskToAlpha").cropped(to: paddedExtent)
+            let c = (NSColor.fromHex(settings.stickerOutlineColorHex) ?? .white).usingColorSpace(.sRGB)
+                ?? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+            let fill = CIImage(color: CIColor(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: 1))
+                .cropped(to: paddedExtent)
+            let outlineLayer = blendAlpha(fill, over: clearPadded, mask: dilatedAlpha).cropped(to: paddedExtent)
+            body = cutout.composited(over: outlineLayer).cropped(to: paddedExtent)
             shadowMask = dilatedAlpha
         } else {
-            (body, shadowMask) = (cutout, subjectAlpha)
+            body = cutout.composited(over: clearPadded).cropped(to: paddedExtent)
+            shadowMask = subjectAlpha.composited(over: clearPadded).cropped(to: paddedExtent)
         }
 
-        let blur = min(10.0 * scale, max(1.8, min(extent.width, extent.height) * 0.022))
-        let zero = CIVector(x: 0, y: 0, z: 0, w: 0)
-        let shadow = colorMatrix(shadowMask, r: zero, g: zero, b: zero, a: CIVector(x: 0, y: 0, z: 0, w: 0.32))
-            .applyingGaussianBlur(sigma: Double(blur))
-            .transformed(by: CGAffineTransform(translationX: 0, y: -blur * 0.65))
-            .cropped(to: extent)
-        return renderNSImage(body.composited(over: shadow).cropped(to: extent), extent: extent, displaySize: targetSize)
+        let finalImage: CIImage
+        if includeShadow && padding.shadowBlurPx > 0 {
+            let blur = padding.shadowBlurPx
+            let zero = CIVector(x: 0, y: 0, z: 0, w: 0)
+            let shadow = colorMatrix(shadowMask, r: zero, g: zero, b: zero, a: CIVector(x: 0, y: 0, z: 0, w: 0.32))
+                .applyingGaussianBlur(sigma: Double(blur))
+                .transformed(by: CGAffineTransform(translationX: 0, y: -blur * 0.65))
+                .cropped(to: paddedExtent)
+            finalImage = body.composited(over: shadow).cropped(to: paddedExtent)
+        } else {
+            finalImage = body
+        }
+
+        let expandedDisplaySize = CGSize(
+            width: targetSize.width * (paddedExtent.width / max(1, extent.width)),
+            height: targetSize.height * (paddedExtent.height / max(1, extent.height))
+        )
+        guard let nsImage = renderNSImage(finalImage, extent: paddedExtent, displaySize: expandedDisplaySize) else {
+            return nil
+        }
+        let paddingNormalized = NSEdgeInsets(
+            top: padPx / max(1, extent.height),
+            left: padPx / max(1, extent.width),
+            bottom: padPx / max(1, extent.height),
+            right: padPx / max(1, extent.width)
+        )
+        return (nsImage, paddingNormalized)
     }
 
     nonisolated static func renderCutoutImage(from cgImage: CGImage, mask: CGImage, displaySize: CGSize? = nil) -> NSImage? {
@@ -506,6 +715,34 @@ actor SubjectCutoutEngine {
         return (CGFloat(active) / (w * h), bounds)
     }
 
+    private nonisolated static func makeHitTestGrid(from mask: CGImage) -> (width: Int, height: Int, samples: [UInt8]) {
+        guard mask.width > 0, mask.height > 0 else { return (0, 0, []) }
+        let w = min(mask.width, 128)
+        let h = min(mask.height, 128)
+        let usesAlpha = maskUsesAlphaChannel(mask)
+        if usesAlpha {
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            guard let ctx = CGContext(
+                data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: AppStoreGraphics.sRGBColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return (0, 0, []) }
+            ctx.interpolationQuality = .low
+            ctx.draw(mask, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var alpha = [UInt8](repeating: 0, count: w * h)
+            for i in 0..<(w * h) { alpha[i] = rgba[i * 4 + 3] }
+            return (w, h, alpha)
+        } else {
+            var gray = [UInt8](repeating: 0, count: w * h)
+            guard let ctx = CGContext(
+                data: &gray, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                space: AppStoreGraphics.grayColorSpace, bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return (0, 0, []) }
+            ctx.interpolationQuality = .low
+            ctx.draw(mask, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return (w, h, gray)
+        }
+    }
+
     // MARK: - Core Image Helpers
 
     private nonisolated static func normalizedGrayscaleMask(from mask: CGImage, targetExtent: CGRect) -> CIImage {
@@ -572,32 +809,51 @@ final class SubjectParallaxOverlayController {
     nonisolated static let maxForegroundShift: CGFloat = 9.0
     nonisolated static let maxBackgroundShift: CGFloat = 4.0
     nonisolated static let maxTiltDegrees: CGFloat = 3.5
-    nonisolated static let foregroundShiftDeadband: CGFloat = 0.1
-    nonisolated static let tiltDegreesDeadband: CGFloat = 0.05
+    nonisolated static let foregroundShiftDeadband: CGFloat = 0.04
+    nonisolated static let tiltDegreesDeadband: CGFloat = 0.02
 
     private struct AppliedPose {
         let foreground: CGPoint
+        let background: CGPoint
         let tiltX: CGFloat
         let tiltY: CGFloat
 
-        static let zero = AppliedPose(foreground: .zero, tiltX: 0, tiltY: 0)
+        static let zero = AppliedPose(foreground: .zero, background: .zero, tiltX: 0, tiltY: 0)
     }
 
     let containerLayer = CALayer()
     let backgroundLayer = CALayer()
+    /// Unclipped foreground subject layer; Googly Eyes can attach directly as a sublayer so eyes
+    /// track 1:1 with the shifting and tilting 3D foreground.
     let foregroundLayer = CALayer()
 
     var reduceMotionOverride: Bool? { didSet { handleReduceMotionChange() } }
     var windowFrameProvider: (() -> NSRect?)?
+    /// Invoked whenever the foreground layer's 2D translation offset changes (or resets to `.zero`).
+    var onForegroundOffsetChanged: ((CGPoint) -> Void)?
+    /// Current widget tilt in degrees (CCW positive) so tilted frames parallax along their own axes.
+    var activeTiltDegrees: CGFloat = 0
+    /// Whether parallax responds while the user is dragging the mouse; defaults to `false`.
+    var tracksDuringDrag: Bool = false {
+        didSet {
+            guard oldValue != tracksDuringDrag, pointerObserverID != nil else { return }
+            if let id = pointerObserverID {
+                DesktopPointerMonitor.shared.removeObserver(id)
+                pointerObserverID = nil
+            }
+            updateSubscriptions()
+        }
+    }
 
     private weak var hostView: NSView?
-    private var pointerObserverID: UUID?
-    private var reduceMotionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var pointerObserverID: UUID?
+    nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
     private var lastAppliedPose: AppliedPose?
 
     private(set) var isActive: Bool = true
     private(set) var parallaxStrength: CGFloat = 1.0
     private(set) var currentFrame: CGRect = .zero
+    private(set) var currentForegroundOffset: CGPoint = .zero
     private(set) var committedTransformCount: Int = 0
 
     var isAttached: Bool { containerLayer.superlayer != nil }
@@ -608,10 +864,24 @@ final class SubjectParallaxOverlayController {
         containerLayer.masksToBounds = true
         backgroundLayer.contentsGravity = .resizeAspectFill
         backgroundLayer.zPosition = 0
-        foregroundLayer.contentsGravity = .resizeAspect
+        foregroundLayer.contentsGravity = .resizeAspectFill
+        foregroundLayer.masksToBounds = false
         foregroundLayer.zPosition = 12
         containerLayer.addSublayer(backgroundLayer)
         containerLayer.addSublayer(foregroundLayer)
+    }
+
+    deinit {
+        if let obs = reduceMotionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        if let id = pointerObserverID {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { DesktopPointerMonitor.shared.removeObserver(id) }
+            } else {
+                Task { @MainActor in DesktopPointerMonitor.shared.removeObserver(id) }
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -624,6 +894,20 @@ final class SubjectParallaxOverlayController {
         updateSubscriptions()
     }
 
+    /// Synchronizes `contentsGravity` and `contentsRect` identically across background and foreground
+    /// layers (e.g. for fixed-crop slideshows).
+    func setContentsPresentation(
+        gravity: CALayerContentsGravity,
+        contentsRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    ) {
+        withoutImplicitActions {
+            backgroundLayer.contentsGravity = gravity
+            foregroundLayer.contentsGravity = gravity
+            backgroundLayer.contentsRect = contentsRect
+            foregroundLayer.contentsRect = contentsRect
+        }
+    }
+
     func attach(to hostView: NSView, backgroundImage: NSImage, foregroundImage: NSImage, frame: NSRect? = nil, strength: CGFloat = 1.0) {
         hostView.wantsLayer = true
         guard let targetLayer = hostView.layer else { return }
@@ -632,7 +916,8 @@ final class SubjectParallaxOverlayController {
     }
 
     func attach(to parentLayer: CALayer, backgroundImage: NSImage, foregroundImage: NSImage, frame: CGRect, strength: CGFloat = 1.0) {
-        if containerLayer.superlayer !== parentLayer {
+        let newlyAttached = containerLayer.superlayer !== parentLayer
+        if newlyAttached {
             containerLayer.removeFromSuperlayer()
             parentLayer.addSublayer(containerLayer)
         }
@@ -647,6 +932,7 @@ final class SubjectParallaxOverlayController {
         currentFrame = frame
         let scale = hostWindow()?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let reduced = effectiveReduceMotion
+        let preservePose = !reduced ? lastAppliedPose : nil
 
         withoutImplicitActions {
             containerLayer.frame = frame
@@ -658,13 +944,21 @@ final class SubjectParallaxOverlayController {
             layoutSublayers(for: containerLayer.bounds, reduceMotion: reduced)
             if reduced {
                 applyIdentityTransforms()
+                currentForegroundOffset = .zero
             } else {
                 containerLayer.sublayerTransform = Self.makePerspectiveTransform()
-                backgroundLayer.transform = CATransform3DIdentity
-                foregroundLayer.transform = CATransform3DIdentity
+                if let pose = preservePose {
+                    applyPoseTransforms(pose)
+                } else {
+                    backgroundLayer.transform = CATransform3DIdentity
+                    foregroundLayer.transform = CATransform3DIdentity
+                    currentForegroundOffset = .zero
+                }
             }
         }
-        lastAppliedPose = .zero
+        if preservePose == nil {
+            lastAppliedPose = .zero
+        }
     }
 
     func updateFrame(_ frame: CGRect) {
@@ -689,7 +983,10 @@ final class SubjectParallaxOverlayController {
         }
         hostView = nil
         currentFrame = .zero
+        let hadOffset = currentForegroundOffset != .zero
+        currentForegroundOffset = .zero
         lastAppliedPose = nil
+        if hadOffset { onForegroundOffsetChanged?(.zero) }
         updateSubscriptions()
     }
 
@@ -704,7 +1001,13 @@ final class SubjectParallaxOverlayController {
         guard isActive else { return }
         guard let windowFrame = explicitWindowFrame ?? windowFrameProvider?() ?? hostWindow()?.frame else { return }
 
-        let offsets = Self.parallaxOffsets(pointerInScreen: screenPoint, windowFrame: windowFrame, strength: parallaxStrength, reduceMotion: false)
+        let offsets = Self.parallaxOffsets(
+            pointerInScreen: screenPoint,
+            windowFrame: windowFrame,
+            strength: parallaxStrength,
+            reduceMotion: false,
+            tiltDegrees: activeTiltDegrees
+        )
         if let last = lastAppliedPose {
             let shiftDelta = hypot(offsets.foreground.x - last.foreground.x, offsets.foreground.y - last.foreground.y)
             let tiltDelta = max(abs(offsets.tiltX - last.tiltX), abs(offsets.tiltY - last.tiltY))
@@ -713,24 +1016,30 @@ final class SubjectParallaxOverlayController {
             }
         }
 
-        var tilt = CATransform3DIdentity
-        if offsets.tiltX != 0 { tilt = CATransform3DRotate(tilt, offsets.tiltX * .pi / 180.0, 1, 0, 0) }
-        if offsets.tiltY != 0 { tilt = CATransform3DRotate(tilt, offsets.tiltY * .pi / 180.0, 0, 1, 0) }
-
+        let pose = AppliedPose(
+            foreground: offsets.foreground,
+            background: offsets.background,
+            tiltX: offsets.tiltX,
+            tiltY: offsets.tiltY
+        )
         withoutImplicitActions {
-            backgroundLayer.transform = CATransform3DTranslate(tilt, offsets.background.x, offsets.background.y, 0)
-            foregroundLayer.transform = CATransform3DTranslate(tilt, offsets.foreground.x, offsets.foreground.y, 0)
+            applyPoseTransforms(pose)
         }
-        lastAppliedPose = AppliedPose(foreground: offsets.foreground, tiltX: offsets.tiltX, tiltY: offsets.tiltY)
+        lastAppliedPose = pose
+        currentForegroundOffset = offsets.foreground
         committedTransformCount += 1
+        onForegroundOffsetChanged?(offsets.foreground)
     }
 
     func snapToIdentityImmediately() {
+        let hadOffset = currentForegroundOffset != .zero
         withoutImplicitActions {
             layoutSublayers(for: containerLayer.bounds, reduceMotion: true)
             applyIdentityTransforms()
         }
         lastAppliedPose = .zero
+        currentForegroundOffset = .zero
+        if hadOffset { onForegroundOffsetChanged?(.zero) }
     }
 
     /// Computes bounded 3D depth parallax offsets and tilt angles (strictly zero under Reduce Motion).
@@ -738,7 +1047,8 @@ final class SubjectParallaxOverlayController {
         pointerInScreen: NSPoint,
         windowFrame: NSRect,
         strength: CGFloat,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        tiltDegrees: CGFloat = 0
     ) -> (foreground: CGPoint, background: CGPoint, tiltX: CGFloat, tiltY: CGFloat) {
         guard !reduceMotion,
               pointerInScreen.x.isFinite, pointerInScreen.y.isFinite,
@@ -749,8 +1059,19 @@ final class SubjectParallaxOverlayController {
         let s = AppStoreGraphics.clampFinite(strength, min: 0, max: 1.5, fallback: 1.0)
         guard s > 0 else { return (.zero, .zero, 0, 0) }
 
-        let nx = CGFloat(tanh(Double((pointerInScreen.x - windowFrame.midX) / max(240.0, windowFrame.width * 1.25))))
-        let ny = CGFloat(tanh(Double((pointerInScreen.y - windowFrame.midY) / max(240.0, windowFrame.height * 1.25))))
+        var relX = pointerInScreen.x - windowFrame.midX
+        var relY = pointerInScreen.y - windowFrame.midY
+        if tiltDegrees.isFinite && abs(tiltDegrees) > 0.0001 {
+            let rad = -tiltDegrees * .pi / 180.0
+            let c = cos(rad), sn = sin(rad)
+            let rx = relX * c - relY * sn
+            let ry = relX * sn + relY * c
+            relX = rx
+            relY = ry
+        }
+
+        let nx = CGFloat(tanh(Double(relX / max(240.0, windowFrame.width * 1.25))))
+        let ny = CGFloat(tanh(Double(relY / max(240.0, windowFrame.height * 1.25))))
         let fg = maxForegroundShift * s, bg = maxBackgroundShift * s, tilt = min(maxTiltDegrees, maxTiltDegrees * s)
         return (CGPoint(x: nx * fg, y: ny * fg), CGPoint(x: -nx * bg, y: -ny * bg), -ny * tilt, nx * tilt)
     }
@@ -762,6 +1083,14 @@ final class SubjectParallaxOverlayController {
     }
 
     // MARK: - Private Helpers
+
+    private func applyPoseTransforms(_ pose: AppliedPose) {
+        var tilt = CATransform3DIdentity
+        if pose.tiltX != 0 { tilt = CATransform3DRotate(tilt, pose.tiltX * .pi / 180.0, 1, 0, 0) }
+        if pose.tiltY != 0 { tilt = CATransform3DRotate(tilt, pose.tiltY * .pi / 180.0, 0, 1, 0) }
+        backgroundLayer.transform = CATransform3DTranslate(tilt, pose.background.x, pose.background.y, 0)
+        foregroundLayer.transform = CATransform3DTranslate(tilt, pose.foreground.x, pose.foreground.y, 0)
+    }
 
     private func updateSubscriptions() {
         if isAttached && reduceMotionObserver == nil {
@@ -777,7 +1106,7 @@ final class SubjectParallaxOverlayController {
 
         let shouldTrack = isAttached && isActive && !effectiveReduceMotion
         if shouldTrack && pointerObserverID == nil {
-            pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: false) { [weak self] pt in
+            pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: tracksDuringDrag) { [weak self] pt in
                 self?.updateParallax(forScreenPoint: pt)
             }
         } else if !shouldTrack, let id = pointerObserverID {
@@ -796,6 +1125,7 @@ final class SubjectParallaxOverlayController {
                 containerLayer.sublayerTransform = Self.makePerspectiveTransform()
             }
             lastAppliedPose = .zero
+            currentForegroundOffset = .zero
         }
     }
 

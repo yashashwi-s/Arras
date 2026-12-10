@@ -7,6 +7,8 @@ import CoreText
 /// Procedural Core Graphics renderer and bounded `NSCache` for all six Pro `FrameMaterialStyle` materials.
 enum FrameMaterialRenderer {
 
+    private static let defaultSilhouetteSeed = UUID(uuidString: "A55A0001-F8A3-4D1E-9C22-4B7E10293847")!
+
     // MARK: - Bounded Image Cache
 
     private final class MaterialImageCache: @unchecked Sendable {
@@ -59,7 +61,7 @@ enum FrameMaterialRenderer {
         MaterialImageCache.shared.removeAll()
     }
 
-    // MARK: - Frame Padding & Silhouette Masks
+    // MARK: - Frame Padding, Inner Aperture & Silhouette Masks
 
     static func framePadding(for material: FrameMaterialStyle, photoSize: CGSize) -> NSEdgeInsets {
         let short = max(0, min(photoSize.width, photoSize.height))
@@ -82,6 +84,44 @@ enum FrameMaterialRenderer {
         }
     }
 
+    /// Exact inner photo aperture inside `outerRect` for a given `FrameMaterialStyle`.
+    /// Inverts `framePadding(for:photoSize:)` via damped fixed-point iteration so callers
+    /// that only know `outerRect` recover the exact opening used by `DesktopPhotoWindow`.
+    static func innerPhotoRect(in outerRect: CGRect, material: FrameMaterialStyle) -> CGRect {
+        guard material != .none,
+              outerRect.width.isFinite, outerRect.height.isFinite,
+              outerRect.width > 2, outerRect.height > 2 else {
+            return outerRect
+        }
+        var p = outerRect.size
+        for _ in 0..<12 {
+            let pad = framePadding(for: material, photoSize: p)
+            let nextW = max(2, outerRect.width - pad.left - pad.right)
+            let nextH = max(2, outerRect.height - pad.top - pad.bottom)
+            p = CGSize(width: (p.width + nextW) * 0.5, height: (p.height + nextH) * 0.5)
+        }
+        let pad = framePadding(for: material, photoSize: p)
+        let clampedH = min(pad.left + pad.right, max(0, outerRect.width - 2))
+        let clampedV = min(pad.top + pad.bottom, max(0, outerRect.height - 2))
+        let hScale = (pad.left + pad.right) > 0 ? clampedH / (pad.left + pad.right) : 1
+        let vScale = (pad.top + pad.bottom) > 0 ? clampedV / (pad.top + pad.bottom) : 1
+        return CGRect(
+            x: outerRect.minX + pad.left * hScale,
+            y: outerRect.minY + pad.bottom * vScale,
+            width: max(2, outerRect.width - clampedH),
+            height: max(2, outerRect.height - clampedV)
+        )
+    }
+
+    /// Inner opening corner radius matching `punchPhotoOpening` (for vignette & Googly Eyes clipping).
+    static func innerPhotoCornerRadius(for material: FrameMaterialStyle) -> CGFloat {
+        switch material {
+        case .filmNegativeStrip: return 2.0
+        case .walnut:            return 0.5
+        case .none, .brass, .galleryWhite, .postageStamp, .tornPaper: return 0
+        }
+    }
+
     /// Custom outer silhouettes for `.postageStamp` and `.tornPaper`; `nil` for rectangular mouldings.
     static func outerMaskPath(for material: FrameMaterialStyle, outerRect: CGRect, seed: UUID) -> CGPath? {
         guard outerRect.width > 4, outerRect.height > 4 else { return nil }
@@ -90,6 +130,106 @@ enum FrameMaterialRenderer {
         case .tornPaper:    return makeTornPaperPath(in: outerRect, seed: seed)
         case .none, .walnut, .brass, .galleryWhite, .filmNegativeStrip: return nil
         }
+    }
+
+    /// Complete outer silhouette path for every `FrameMaterialStyle` (including scalloped `.postageStamp`,
+    /// deckled `.tornPaper`, rounded `.filmNegativeStrip`, and sharp rectangular mouldings).
+    static func outerSilhouettePath(
+        in outerRect: CGRect,
+        material: FrameMaterialStyle,
+        seed: UUID = defaultSilhouetteSeed
+    ) -> CGPath {
+        guard outerRect.width > 2, outerRect.height > 2 else {
+            return CGPath(rect: outerRect, transform: nil)
+        }
+        switch material {
+        case .postageStamp:
+            return makePostageStampPath(in: outerRect) ?? CGPath(rect: outerRect, transform: nil)
+        case .tornPaper:
+            return makeTornPaperPath(in: outerRect, seed: seed) ?? CGPath(rect: outerRect, transform: nil)
+        case .filmNegativeStrip:
+            return CGPath(roundedRect: outerRect, cornerWidth: 3, cornerHeight: 3, transform: nil)
+        case .none, .walnut, .brass, .galleryWhite:
+            return CGPath(rect: outerRect, transform: nil)
+        }
+    }
+
+    // MARK: - Film Negative Marking Layout
+
+    struct FilmNegativeMarkingPlacement: Equatable {
+        let text: String
+        let x: CGFloat
+        let width: CGFloat
+        let alpha: CGFloat
+        let isTop: Bool
+    }
+
+    /// Computes non-overlapping, bounds-clipped film-negative edge markings for any widget width.
+    static func filmNegativeMarkingsLayout(
+        outer: CGRect,
+        photo: CGRect,
+        leftIndex: String,
+        rightIndex: String,
+        fontSize: CGFloat
+    ) -> [FilmNegativeMarkingPlacement] {
+        let leftBound = max(outer.minX + 5, photo.minX + 4)
+        let rightBound = min(outer.maxX - 5, photo.maxX - 4)
+        let availableWidth = rightBound - leftBound
+        guard availableWidth >= 14 else { return [] }
+
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold)
+        func measure(_ text: String) -> CGFloat {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(
+                string: text,
+                attributes: [.font: font, .kern: 0.6]
+            ))
+            return ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        }
+
+        let gap: CGFloat = 6
+        var placements: [FilmNegativeMarkingPlacement] = []
+
+        // Top rail: left "▸ 12A", optional right "13A ▸", optional center "ARRAS 400".
+        let topLeftText = "▸ \(leftIndex)"
+        let topLeftW = measure(topLeftText)
+        let topRightText = "\(rightIndex) ▸"
+        let topRightW = measure(topRightText)
+        let brandText = "ARRAS 400"
+        let brandW = measure(brandText)
+
+        var topLeftEnd = leftBound
+        if leftBound + topLeftW <= rightBound {
+            placements.append(FilmNegativeMarkingPlacement(text: topLeftText, x: leftBound, width: topLeftW, alpha: 0.84, isTop: true))
+            topLeftEnd = leftBound + topLeftW
+        }
+
+        var topRightStart = rightBound
+        let candidateTopRightX = rightBound - topRightW
+        if candidateTopRightX >= topLeftEnd + gap && candidateTopRightX >= leftBound {
+            placements.append(FilmNegativeMarkingPlacement(text: topRightText, x: candidateTopRightX, width: topRightW, alpha: 0.84, isTop: true))
+            topRightStart = candidateTopRightX
+        }
+
+        let brandX = outer.midX - brandW * 0.5
+        if brandX >= topLeftEnd + gap && (brandX + brandW) <= (topRightStart - gap) {
+            placements.append(FilmNegativeMarkingPlacement(text: brandText, x: brandX, width: brandW, alpha: 0.59, isTop: true))
+        }
+
+        // Bottom rail: left "12A", optional right "13A".
+        let botLeftX = leftBound + 2
+        let botLeftW = measure(leftIndex)
+        let botRightW = measure(rightIndex)
+        var botLeftEnd = leftBound
+        if botLeftX + botLeftW <= rightBound {
+            placements.append(FilmNegativeMarkingPlacement(text: leftIndex, x: botLeftX, width: botLeftW, alpha: 0.66, isTop: false))
+            botLeftEnd = botLeftX + botLeftW
+        }
+        let candidateBotRightX = rightBound - 2 - botRightW
+        if candidateBotRightX >= botLeftEnd + gap && candidateBotRightX >= leftBound {
+            placements.append(FilmNegativeMarkingPlacement(text: rightIndex, x: candidateBotRightX, width: botRightW, alpha: 0.66, isTop: false))
+        }
+
+        return placements
     }
 
     // MARK: - Material Rendering
@@ -289,21 +429,30 @@ enum FrameMaterialRenderer {
                 let topLY = photo.maxY + max(1.5, (topY - photo.maxY - fontSize) * 0.45)
                 let botLY = botY + holeH + max(1.0, (photo.minY - (botY + holeH) - fontSize) * 0.35)
                 let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold)
+                let markings = filmNegativeMarkingsLayout(
+                    outer: outer,
+                    photo: photo,
+                    leftIndex: lIdx,
+                    rightIndex: rIdx,
+                    fontSize: fontSize
+                )
 
-                for (text, origin, alpha) in [
-                    ("▸ \(lIdx)", CGPoint(x: photo.minX + 6, y: topLY), CGFloat(0.84)),
-                    ("ARRAS 400", CGPoint(x: outer.midX - 22, y: topLY), 0.59),
-                    ("\(rIdx) ▸", CGPoint(x: max(photo.minX + 40, photo.maxX - 28), y: topLY), 0.84),
-                    (lIdx, CGPoint(x: photo.minX + 8, y: botLY), 0.66),
-                    (rIdx, CGPoint(x: max(photo.minX + 36, photo.maxX - 22), y: botLY), 0.66),
-                ] {
+                ctx.saveGState()
+                ctx.clip(to: outer.insetBy(dx: 3, dy: 0))
+                for item in markings {
                     let line = CTLineCreateWithAttributedString(NSAttributedString(
-                        string: text, attributes: [.font: font, .foregroundColor: NSColor(red: 0.89, green: 0.58, blue: 0.21, alpha: alpha), .kern: 0.6]
+                        string: item.text,
+                        attributes: [
+                            .font: font,
+                            .foregroundColor: NSColor(srgbRed: 0.89, green: 0.58, blue: 0.21, alpha: item.alpha),
+                            .kern: 0.6,
+                        ]
                     ))
                     ctx.textMatrix = .identity
-                    ctx.textPosition = origin
+                    ctx.textPosition = CGPoint(x: item.x, y: item.isTop ? topLY : botLY)
                     CTLineDraw(line, ctx)
                 }
+                ctx.restoreGState()
             }
 
             ctx.setStrokeColor(c(1.0, 0.94, 0.86, 0.12))

@@ -475,6 +475,219 @@ final class GooglyAndFrameTests: XCTestCase {
         XCTAssertNil(controller.overlayLayer.superlayer)
     }
 
+    // MARK: - Wave A Regression & Upgrade Tests
+
+    @MainActor
+    func testDesktopPointerMonitorTrailingFlushAndDragEventFiltering() {
+        var nonDragDelivered: [NSPoint] = []
+        var dragDelivered: [NSPoint] = []
+        let nonDragID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: false) { pt in
+            nonDragDelivered.append(pt)
+        }
+        let dragID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: true) { pt in
+            dragDelivered.append(pt)
+        }
+        defer {
+            DesktopPointerMonitor.shared.removeObserver(nonDragID)
+            DesktopPointerMonitor.shared.removeObserver(dragID)
+        }
+
+        // Drag events deliver ONLY to observers with includeDragEvents == true.
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 50, y: 60), isDragEvent: true)
+        XCTAssertEqual(nonDragDelivered.count, 0)
+        XCTAssertEqual(dragDelivered, [NSPoint(x: 50, y: 60)])
+
+        // Non-drag mouse moves deliver to both observers.
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 80, y: 90), isDragEvent: false)
+        XCTAssertEqual(nonDragDelivered, [NSPoint(x: 80, y: 90)])
+        XCTAssertEqual(dragDelivered.count, 2)
+
+        // Rapid throttled event marks pending trailing flush, which delivers settled cursor location.
+        XCTAssertTrue(DesktopPointerMonitor.shared.dispatchThrottled(at: NSPoint(x: 100, y: 100), isDragEvent: false, now: 500.0))
+        XCTAssertFalse(DesktopPointerMonitor.shared.dispatchThrottled(at: NSPoint(x: 200, y: 200), isDragEvent: false, now: 500.004))
+        XCTAssertTrue(DesktopPointerMonitor.shared.hasTrailingFlushPending)
+        XCTAssertTrue(DesktopPointerMonitor.shared.flushPendingTrailingEvent(at: NSPoint(x: 220, y: 240), now: 500.020))
+        XCTAssertFalse(DesktopPointerMonitor.shared.hasTrailingFlushPending)
+        XCTAssertEqual(nonDragDelivered.last, NSPoint(x: 220, y: 240))
+        XCTAssertEqual(dragDelivered.last, NSPoint(x: 220, y: 240))
+    }
+
+    @MainActor
+    func testGooglyEyesPetEyeSocketRefinementRenderKeyCacheAndStarterPetLockOn() async throws {
+        // Synthetic golden fur patch with a dark circular eyeball offset by (-0.006, +0.005) from initial landmark.
+        let syntheticCG = try renderContext(width: 400, height: 400) { ctx in
+            ctx.setFillColor(AppStoreGraphics.sRGBColor(0.84, 0.72, 0.50))
+            ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
+            // True dark eyeball center at normalized (0.50, 0.70) => CG bottom-left (200, 280).
+            ctx.setFillColor(AppStoreGraphics.sRGBColor(0.06, 0.05, 0.04))
+            ctx.fillEllipse(in: CGRect(x: 194, y: 274, width: 12, height: 12))
+        }
+        let driftedVisionPoint = CGPoint(x: 0.506, y: 0.695)
+        let refined = GooglyEyesFaceDetector.refineDarkEyeCenter(around: driftedVisionPoint, in: syntheticCG)
+        XCTAssertEqual(refined.x, 0.50, accuracy: 0.003)
+        XCTAssertEqual(refined.y, 0.70, accuracy: 0.003)
+
+        // RenderKey separates cached detections for the same filename & dimensions (e.g., flipped/rotated photo).
+        await GooglyEyesFaceDetector.shared.clearCache()
+        _ = await GooglyEyesFaceDetector.shared.detectEyePairs(in: syntheticCG, filename: "same.png", renderKey: "v1")
+        _ = await GooglyEyesFaceDetector.shared.detectEyePairs(in: syntheticCG, filename: "same.png", renderKey: "v2")
+        let entryCount = await GooglyEyesFaceDetector.shared.cachedEntryCount
+        XCTAssertEqual(entryCount, 2)
+
+        // Real Apple Vision lock-on against bundled StarterPetPortrait.
+        let petImage = StarterArtwork.image(for: .googlyEyes)
+        let pairs = await GooglyEyesFaceDetector.shared.detectEyePairs(in: petImage, filename: "starter-pet-lockon.png")
+        let petPair = try XCTUnwrap(pairs.first(where: \.isPet))
+        // Audited dark eyeball centers on StarterPetPortrait: left ~(0.4554, 0.7540), right ~(0.530, 0.729).
+        XCTAssertEqual(petPair.leftEyeCenter.x, 0.4554, accuracy: 0.012)
+        XCTAssertEqual(petPair.leftEyeCenter.y, 0.7540, accuracy: 0.012)
+        XCTAssertEqual(petPair.rightEyeCenter.x, 0.530, accuracy: 0.012)
+        XCTAssertEqual(petPair.rightEyeCenter.y, 0.729, accuracy: 0.012)
+        XCTAssertLessThanOrEqual(petPair.baseDiameter, 0.048, "Pet eye diameter should stay natural, not oversized")
+    }
+
+    @MainActor
+    func testGooglyEyesDeinitCleanupSetActiveReturnToRestTiltRotationAndForceRebuild() throws {
+        let baselineObservers = DesktopPointerMonitor.shared.observerCount
+        let parent = CALayer()
+        let pair = DetectedEyePair.fallbackPreviewPair
+        let sleepy = GooglyEyesSettings(isEnabled: true, style: .sleepyBlink, scale: 1.0, irisColorHex: "#000000")
+
+        do {
+            let scoped = GooglyEyesOverlayController()
+            scoped.reduceMotionOverride = false
+            scoped.attach(to: parent)
+            scoped.configure(settings: sleepy, pairs: [pair], imageRect: CGRect(x: 0, y: 0, width: 260, height: 260), isPro: true)
+            XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baselineObservers + 1)
+            XCTAssertEqual(GooglyBlinkScheduler.shared.registeredCount, 1)
+            XCTAssertTrue(GooglyBlinkScheduler.shared.isTimerRunning)
+            // Intentionally drop without calling detach() to verify leak-proof deinit cleanup.
+        }
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baselineObservers)
+        XCTAssertEqual(GooglyBlinkScheduler.shared.registeredCount, 0)
+        XCTAssertFalse(GooglyBlinkScheduler.shared.isTimerRunning)
+
+        // setActive(false) returns pupils cleanly to restOffset instead of freezing stuck mid-gaze.
+        let controller = GooglyEyesOverlayController()
+        controller.reduceMotionOverride = false
+        controller.convertScreenPointToLocal = { $0 }
+        controller.attach(to: parent)
+        defer { controller.detach() }
+        controller.configure(settings: GooglyEyesSettings(isEnabled: true, style: .classic), pairs: [pair], imageRect: CGRect(x: 0, y: 0, width: 300, height: 300), isPro: true)
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 0, y: 300))
+
+        let eyeRoot = try XCTUnwrap(controller.containerLayer.sublayers?.first)
+        let interior = try XCTUnwrap(eyeRoot.sublayers?.first)
+        let pupilCarrier = try XCTUnwrap(interior.sublayers?.first)
+        let mid = interior.bounds.width * 0.5
+        XCTAssertGreaterThan(hypot(pupilCarrier.position.x - mid, pupilCarrier.position.y - mid), 1.0)
+
+        controller.setActive(false)
+        XCTAssertEqual(pupilCarrier.position.x, mid, accuracy: 0.01)
+        XCTAssertEqual(pupilCarrier.position.y, mid, accuracy: 0.01)
+
+        // forceRebuild re-rasterizes crisp bitmaps even on a minor ±6% resize (e.g., mouseUp).
+        let rebuildsBefore = controller.layerRebuildCount
+        controller.updateLayout(imageRect: CGRect(x: 0, y: 0, width: 318, height: 318), forceRebuild: false)
+        XCTAssertEqual(controller.layerRebuildCount, rebuildsBefore)
+        controller.updateLayout(imageRect: CGRect(x: 0, y: 0, width: 318, height: 318), forceRebuild: true)
+        XCTAssertEqual(controller.layerRebuildCount, rebuildsBefore + 1)
+
+        // activeTiltDegrees rotates screen velocity/gravity accurately into tilted widget coordinates.
+        let rotated = GooglyEyesOverlayController.rotateScreenVectorToLocal(CGVector(dx: 0, dy: -100), tiltDegrees: 90)
+        XCTAssertEqual(rotated.dx, -100, accuracy: 0.01)
+        XCTAssertEqual(rotated.dy, 0, accuracy: 0.01)
+    }
+
+    func testFrameMaterialNarrowFilmNegativeMarkingsAndApertureSilhouetteHelpers() throws {
+        let seed = UUID(uuidString: "55AA1122-3344-5566-7788-99AABBCCDDEE")!
+
+        // Narrow to wide widths must never overlap markings horizontally or overflow outer bounds.
+        for width in [CGFloat(72), 95, 120, 150, 260] {
+            let outer = CGRect(x: 0, y: 0, width: width, height: 140)
+            let photo = FrameMaterialRenderer.innerPhotoRect(in: outer, material: .filmNegativeStrip)
+            let placements = FrameMaterialRenderer.filmNegativeMarkingsLayout(
+                outer: outer,
+                photo: photo,
+                leftIndex: "12A",
+                rightIndex: "13A",
+                fontSize: 7.5
+            )
+            for isTop in [true, false] {
+                let row = placements.filter { $0.isTop == isTop }.sorted { $0.x < $1.x }
+                for item in row {
+                    XCTAssertGreaterThanOrEqual(item.x, outer.minX, "width=\(width)")
+                    XCTAssertLessThanOrEqual(item.x + item.width, outer.maxX, "width=\(width)")
+                }
+                for i in 1..<row.count {
+                    XCTAssertGreaterThanOrEqual(row[i].x, row[i - 1].x + row[i - 1].width + 5.5, "Overlap at width=\(width)")
+                }
+            }
+            if width <= 115 {
+                XCTAssertFalse(placements.contains { $0.text == "ARRAS 400" }, "Tight width \(width) should drop ARRAS 400 to avoid overlap")
+            }
+        }
+
+        // innerPhotoRect accurately inverts framePadding across all Pro materials.
+        let photoSize = CGSize(width: 280, height: 210)
+        for material in FrameMaterialStyle.allCases where material != .none {
+            let pad = FrameMaterialRenderer.framePadding(for: material, photoSize: photoSize)
+            let outer = CGRect(x: 0, y: 0, width: photoSize.width + pad.left + pad.right, height: photoSize.height + pad.top + pad.bottom)
+            let inner = FrameMaterialRenderer.innerPhotoRect(in: outer, material: material)
+            XCTAssertEqual(inner.minX, pad.left, accuracy: 0.05, material.rawValue)
+            XCTAssertEqual(inner.minY, pad.bottom, accuracy: 0.05, material.rawValue)
+            XCTAssertEqual(inner.width, photoSize.width, accuracy: 0.1, material.rawValue)
+            XCTAssertEqual(inner.height, photoSize.height, accuracy: 0.1, material.rawValue)
+
+            let silhouette = FrameMaterialRenderer.outerSilhouettePath(in: outer, material: material, seed: seed)
+            XCTAssertFalse(silhouette.isEmpty, material.rawValue)
+            XCTAssertTrue(silhouette.contains(CGPoint(x: outer.midX, y: outer.midY)), material.rawValue)
+        }
+    }
+
+    @MainActor
+    func testHangingFrameTopPinPendulumAnchorZeroClickGuardAndLiveLayoutUpdate() throws {
+        let widgetID = UUID(uuidString: "8B12E400-0102-0304-0506-0708090A0B0C")!
+        let bounds = CGRect(x: 0, y: 0, width: 240, height: 180)
+
+        // Nail & string and bulldog clip pivot strictly above the top frame edge (y > 1.0) at the hanging pin/eyelet.
+        let nailAnchor = HangingFrameOverlayController.pendulumAnchorPoint(for: .nailAndString, layerBounds: bounds, outerFrameRect: bounds)
+        XCTAssertEqual(nailAnchor.x, 0.5, accuracy: 0.001)
+        XCTAssertGreaterThan(nailAnchor.y, 1.05)
+
+        let clipAnchor = HangingFrameOverlayController.pendulumAnchorPoint(for: .bulldogClip, layerBounds: bounds, outerFrameRect: bounds)
+        XCTAssertEqual(clipAnchor.x, 0.5, accuracy: 0.001)
+        XCTAssertGreaterThan(clipAnchor.y, 1.05)
+
+        // Plain clicks (zero drag distance or near-zero velocity) must NOT trigger phantom swing.
+        let controller = HangingFrameOverlayController()
+        let parent = CALayer()
+        let targetLayer = CALayer()
+        targetLayer.bounds = bounds
+        targetLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        targetLayer.position = CGPoint(x: 200, y: 150)
+        parent.addSublayer(targetLayer)
+        controller.attach(to: targetLayer)
+        controller.update(settings: HangingFrameSettings(hardware: .nailAndString), photoRect: bounds, outerFrameRect: bounds, widgetID: widgetID, backingScale: 2.0)
+
+        XCTAssertFalse(controller.triggerReleaseSwing(on: targetLayer, horizontalVelocity: 0, baseTiltDegrees: 0, reduceMotion: false))
+        XCTAssertFalse(controller.triggerReleaseSwing(on: targetLayer, horizontalVelocity: 300, baseTiltDegrees: 0, reduceMotion: false, dragDistance: 1.5))
+
+        // Real drag release pivots around the nail head while preserving visual frame with zero jump.
+        let frameBefore = targetLayer.frame
+        XCTAssertTrue(controller.triggerReleaseSwing(on: targetLayer, horizontalVelocity: 420, baseTiltDegrees: 0, reduceMotion: false, dragDistance: 40))
+        XCTAssertEqual(targetLayer.anchorPoint.y, nailAnchor.y, accuracy: 0.001)
+        XCTAssertEqual(targetLayer.frame.origin.x, frameBefore.origin.x, accuracy: 0.05)
+        XCTAssertEqual(targetLayer.frame.origin.y, frameBefore.origin.y, accuracy: 0.05)
+
+        // updateLayoutOnly repositions overlayLayer without discarding cached hardware CGImage.
+        let cachedContents = try XCTUnwrap(controller.overlayLayer.contents as! CGImage?)
+        let resized = CGRect(x: 0, y: 0, width: 300, height: 220)
+        controller.updateLayoutOnly(photoRect: resized, outerFrameRect: resized)
+        XCTAssertEqual(controller.overlayLayer.frame, HangingFrameOverlayController.hardwareFrameRect(for: .nailAndString, photoRect: resized, outerFrameRect: resized))
+        XCTAssertTrue((controller.overlayLayer.contents as! CGImage?) === cachedContents)
+    }
+
     // MARK: - Pixel Verification Helpers
 
     private func renderContext(width: Int, height: Int, draw: (CGContext) -> Void) throws -> CGImage {

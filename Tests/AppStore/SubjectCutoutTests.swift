@@ -87,41 +87,51 @@ final class SubjectCutoutTests: XCTestCase {
         let sourceCG = try makeSolidImage(width: size, height: size, red: 0.16, green: 0.52, blue: 0.88)
         let mask = try makeCircularMask(width: size, height: size, radius: 48, alphaChannel: false)
 
+        let noOutlineSettings = SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: false, stickerOutlineColorHex: "#FFFFFF", stickerOutlineWidth: 10)
+        let withOutlineSettings = SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: true, stickerOutlineColorHex: "#FFFFFF", stickerOutlineWidth: 10)
+
         let noOutline = try XCTUnwrap(SubjectCutoutEngine.shared.renderStickerImage(
             from: sourceCG,
             mask: mask,
-            settings: SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: false, stickerOutlineColorHex: "#FFFFFF", stickerOutlineWidth: 10)
+            settings: noOutlineSettings
         ))
         let withOutline = try XCTUnwrap(SubjectCutoutEngine.renderStickerImage(
             from: sourceCG,
             mask: mask,
-            settings: SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: true, stickerOutlineColorHex: "#FFFFFF", stickerOutlineWidth: 10)
+            settings: withOutlineSettings
         ))
-
-        XCTAssertEqual(noOutline.size, CGSize(width: size, height: size))
-        XCTAssertEqual(withOutline.size, CGSize(width: size, height: size))
 
         let noOutlineCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: noOutline))
         let withOutlineCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: withOutline))
-        XCTAssertEqual([noOutlineCG.width, noOutlineCG.height, withOutlineCG.width, withOutlineCG.height], [size, size, size, size])
+        let noPad = Int(SubjectCutoutEngine.stickerPaddingPixels(imageExtent: CGRect(x: 0, y: 0, width: size, height: size), settings: noOutlineSettings, scale: 1.0).padPx)
+        let outPad = Int(SubjectCutoutEngine.stickerPaddingPixels(imageExtent: CGRect(x: 0, y: 0, width: size, height: size), settings: withOutlineSettings, scale: 1.0).padPx)
+
+        XCTAssertEqual(noOutlineCG.width, size + noPad * 2)
+        XCTAssertEqual(noOutlineCG.height, size + noPad * 2)
+        XCTAssertEqual(withOutlineCG.width, size + outPad * 2)
+        XCTAssertEqual(withOutlineCG.height, size + outPad * 2)
+        XCTAssertEqual(withOutline.size.width, CGFloat(withOutlineCG.width), accuracy: 0.01)
+        XCTAssertEqual(withOutline.size.height, CGFloat(withOutlineCG.height), accuracy: 0.01)
 
         let noBytes = try readRGBABytes(from: noOutlineCG)
         let outBytes = try readRGBABytes(from: withOutlineCG)
 
-        for (x, y) in [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)] {
-            XCTAssertEqual(pixel(in: noBytes, width: size, x: x, y: y).a, 0)
-            XCTAssertEqual(pixel(in: outBytes, width: size, x: x, y: y).a, 0)
+        for (x, y) in [(0, 0), (noOutlineCG.width - 1, 0), (0, noOutlineCG.height - 1), (noOutlineCG.width - 1, noOutlineCG.height - 1)] {
+            XCTAssertEqual(pixel(in: noBytes, width: noOutlineCG.width, x: x, y: y).a, 0)
+        }
+        for (x, y) in [(0, 0), (withOutlineCG.width - 1, 0), (0, withOutlineCG.height - 1), (withOutlineCG.width - 1, withOutlineCG.height - 1)] {
+            XCTAssertEqual(pixel(in: outBytes, width: withOutlineCG.width, x: x, y: y).a, 0)
         }
 
-        let centerNo = pixel(in: noBytes, width: size, x: size / 2, y: size / 2)
-        let centerOut = pixel(in: outBytes, width: size, x: size / 2, y: size / 2)
+        let centerNo = pixel(in: noBytes, width: noOutlineCG.width, x: noOutlineCG.width / 2, y: noOutlineCG.height / 2)
+        let centerOut = pixel(in: outBytes, width: withOutlineCG.width, x: withOutlineCG.width / 2, y: withOutlineCG.height / 2)
         XCTAssertEqual(centerNo.a, 255)
         XCTAssertEqual(centerOut.a, 255)
         XCTAssertGreaterThan(Int(centerOut.b), Int(centerOut.r) + 100)
 
         // 5px outside the 48px subject radius should be opaque white only with outline enabled.
-        let rimNo = pixel(in: noBytes, width: size, x: 153, y: 100)
-        let rimOut = pixel(in: outBytes, width: size, x: 153, y: 100)
+        let rimNo = pixel(in: noBytes, width: noOutlineCG.width, x: noPad + 153, y: noPad + 100)
+        let rimOut = pixel(in: outBytes, width: withOutlineCG.width, x: outPad + 153, y: outPad + 100)
         XCTAssertLessThan(rimNo.a, 80)
         XCTAssertGreaterThan(min(rimOut.r, rimOut.g, rimOut.b, rimOut.a), 240)
 
@@ -139,9 +149,10 @@ final class SubjectCutoutTests: XCTestCase {
             mask: alphaMask,
             settings: SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: true, stickerOutlineColorHex: "#FDE047", stickerOutlineWidth: 8)
         ))
-        let stickerBytes = try readRGBABytes(from: try XCTUnwrap(AppStoreGraphics.cgImage(from: sticker)))
-        XCTAssertEqual(pixel(in: stickerBytes, width: size, x: 0, y: 0).a, 0)
-        XCTAssertEqual(pixel(in: stickerBytes, width: size, x: size / 2, y: size / 2).a, 255)
+        let stickerCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: sticker))
+        let stickerBytes = try readRGBABytes(from: stickerCG)
+        XCTAssertEqual(pixel(in: stickerBytes, width: stickerCG.width, x: 0, y: 0).a, 0)
+        XCTAssertEqual(pixel(in: stickerBytes, width: stickerCG.width, x: stickerCG.width / 2, y: stickerCG.height / 2).a, 255)
 
         let bg = try XCTUnwrap(SubjectCutoutEngine.renderBackgroundImage(from: sourceCG, mask: alphaMask))
         let bgCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: bg))
@@ -470,6 +481,100 @@ final class SubjectCutoutTests: XCTestCase {
 
         controller.detach()
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, 0)
+    }
+
+    // MARK: - Wave A Unclipped Sticker Margins, Alpha Hit-Test & Parallax Lifecycle Tests
+
+    func testUnclippedStickerOutlineAtAllPhotoEdgesExpandedFrameAndHitTest() throws {
+        let size = 120
+        let sourceCG = try makeSolidImage(width: size, height: size, red: 0.22, green: 0.48, blue: 0.85)
+        // Subject touches ALL 4 edges of the photo (portrait reaching frame borders).
+        let fullEdgeMask = try makeSolidImage(width: size, height: size, red: 1, green: 1, blue: 1)
+        let settings = SubjectEffectSettings(
+            mode: .cutoutSticker,
+            stickerOutlineEnabled: true,
+            stickerOutlineColorHex: "#FFFFFF",
+            stickerOutlineWidth: 10
+        )
+
+        let rendered = try XCTUnwrap(SubjectCutoutEngine.renderStickerImageWithPadding(
+            from: sourceCG,
+            mask: fullEdgeMask,
+            settings: settings
+        ))
+        let cg = try XCTUnwrap(AppStoreGraphics.cgImage(from: rendered.image))
+        let pad = Int(SubjectCutoutEngine.stickerPaddingPixels(imageExtent: CGRect(x: 0, y: 0, width: size, height: size), settings: settings, scale: 1.0).padPx)
+        XCTAssertGreaterThan(pad, 10)
+        XCTAssertEqual(cg.width, size + pad * 2)
+        XCTAssertEqual(cg.height, size + pad * 2)
+        XCTAssertEqual(rendered.paddingNormalized.left, CGFloat(pad) / CGFloat(size), accuracy: 0.0001)
+        XCTAssertEqual(rendered.paddingNormalized.top, CGFloat(pad) / CGFloat(size), accuracy: 0.0001)
+
+        // Verify white outline extends cleanly OUTSIDE original photo edge into expanded margin on all 4 sides.
+        let bytes = try readRGBABytes(from: cg)
+        let leftMargin = pixel(in: bytes, width: cg.width, x: pad - 5, y: cg.height / 2)
+        let rightMargin = pixel(in: bytes, width: cg.width, x: pad + size + 4, y: cg.height / 2)
+        let topMargin = pixel(in: bytes, width: cg.width, x: cg.width / 2, y: pad - 5)
+        let bottomMargin = pixel(in: bytes, width: cg.width, x: cg.width / 2, y: pad + size + 4)
+        for sample in [leftMargin, rightMargin, topMargin, bottomMargin] {
+            XCTAssertGreaterThan(min(sample.r, sample.g, sample.b, sample.a), 235, "Outline must extend unclipped into margin")
+        }
+
+        // Compose layers and verify expandedStickerFrame & alpha hit-testing.
+        let circularMask = try makeCircularMask(width: size, height: size, radius: 36, alphaChannel: false)
+        let result = SubjectCutoutEngine.composeLayers(from: sourceCG, mask: circularMask, settings: settings)
+        let photoRect = CGRect(x: 50, y: 60, width: 240, height: 240)
+        let expanded = result.expandedStickerFrame(around: photoRect)
+        XCTAssertEqual(expanded.midX, photoRect.midX, accuracy: 0.01)
+        XCTAssertEqual(expanded.midY, photoRect.midY, accuracy: 0.01)
+        XCTAssertGreaterThan(expanded.width, photoRect.width + 20)
+        XCTAssertTrue(result.containsSubject(atNormalizedPoint: CGPoint(x: 0.5, y: 0.5)))
+        XCTAssertFalse(result.containsSubject(atNormalizedPoint: CGPoint(x: 0.02, y: 0.02)))
+
+        // Sticker expansion points helper matches ceil(outline + blur * 3).
+        XCTAssertEqual(SubjectCutoutEngine.stickerContentExpansionPoints(outlineWidth: 8, shadowBlur: 6), 26, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testParallaxDeinitCleansUpPointerObserverNotifiesForegroundOffsetAndPreservesPoseOnRelayout() throws {
+        let baseline = DesktopPointerMonitor.shared.observerCount
+        let bgImage = NSImage(cgImage: try makeSolidImage(width: 120, height: 120, red: 0.2, green: 0.3, blue: 0.4), size: CGSize(width: 120, height: 120))
+        let fgImage = NSImage(cgImage: try makeSolidImage(width: 120, height: 120, red: 0.9, green: 0.5, blue: 0.2), size: CGSize(width: 120, height: 120))
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 180))
+
+        // Deallocation without explicit detach() must release DesktopPointerMonitor observer immediately.
+        do {
+            let scoped = SubjectParallaxOverlayController()
+            scoped.reduceMotionOverride = false
+            scoped.attach(to: host, backgroundImage: bgImage, foregroundImage: fgImage, strength: 1.0)
+            XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline + 1)
+        }
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
+
+        let controller = SubjectParallaxOverlayController()
+        controller.reduceMotionOverride = false
+        controller.windowFrameProvider = { NSRect(x: 200, y: 200, width: 240, height: 180) }
+        var reportedOffsets: [CGPoint] = []
+        controller.onForegroundOffsetChanged = { reportedOffsets.append($0) }
+        controller.attach(to: host, backgroundImage: bgImage, foregroundImage: fgImage, strength: 1.0)
+        defer { controller.detach() }
+
+        // Matched contentsGravity & unclipped foregroundLayer so Googly Eyes follow smoothly.
+        XCTAssertEqual(controller.backgroundLayer.contentsGravity, controller.foregroundLayer.contentsGravity)
+        XCTAssertFalse(controller.foregroundLayer.masksToBounds)
+
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 760, y: 620))
+        let shiftedTransform = controller.foregroundLayer.transform
+        XCTAssertFalse(CATransform3DEqualToTransform(shiftedTransform, CATransform3DIdentity))
+        XCTAssertEqual(reportedOffsets.count, 1)
+        XCTAssertGreaterThan(hypot(reportedOffsets[0].x, reportedOffsets[0].y), 1.0)
+
+        // Calling update() (as during relayout) preserves current parallax pose instead of snapping flat.
+        controller.update(backgroundImage: bgImage, foregroundImage: fgImage, frame: host.bounds, strength: 1.0)
+        XCTAssertTrue(CATransform3DEqualToTransform(controller.foregroundLayer.transform, shiftedTransform))
+
+        controller.snapToIdentityImmediately()
+        XCTAssertEqual(reportedOffsets.last, .zero)
     }
 
     // MARK: - Synthetic Image & Pixel Helpers
