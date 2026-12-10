@@ -41,8 +41,8 @@ struct FrameInspector: View {
         if let initialTab {
             resolved = initialTab
         } else if item.googlyEyes?.isEnabled == true
-            || item.subjectEffect?.isEnabled == true
-            || item.frameMaterial != .none
+            || item.subjectEffect?.isActive == true
+            || item.resolvedFrameMaterial != .none
             || item.hangingFrame != nil
             || item.filmLab != nil
             || item.backNote?.hasContent == true {
