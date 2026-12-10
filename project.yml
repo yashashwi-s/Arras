@@ -164,6 +164,7 @@ targets:
       - path: Tests/AppStore/SubjectCutoutTests.swift
       - path: Tests/AppStore/BackNoteAndFilmCaptionTests.swift
       - path: Tests/AppStore/SetupAutomationTests.swift
+      - path: Tests/AppStore/StarterExamplesAppStoreTests.swift
     dependencies:
       - target: ArrasAppStore
     settings:

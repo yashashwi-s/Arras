@@ -65,6 +65,14 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   - **Starter Credits & Universal Purchase:** Arras Pro includes 4 starter
     credits for upcoming AI tools (never double-granted to early paid buyers)
     and Universal Purchase coverage for Mac and the upcoming iOS companion.
+- Add 4 App Store showcase Starter Examples backed by a bundled pet portrait
+  asset — free **Googly Eyes** plus Pro **Instant Film with a Note**, **Hanging
+  Frame**, and **Sticker Cutout** (10 examples total in the App Store edition,
+  with live Pro preview gating and updated *More to explore* guides) — alongside
+  direct photo-row **Effects** entry points, visual effect cards, on-device
+  Apple Vision status lines, desktop right-click and status-menu Appearance and
+  Googly Eyes shortcuts, inline Smart Setup Switching inside Setups, and a
+  dismissible one-time **New in 2.6** card.
 - Add guided two-way migration from the direct-download edition with exact
   widget/collage/slideshow counts, atomic per-item validation, and sandbox
   reconnection for linked Finder folders and Photos albums.

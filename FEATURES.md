@@ -174,11 +174,11 @@ then use the controls below to make the desktop yours.
 
 | What you want to do | Where to start | What you can do |
 | --- | --- | --- |
-| Try a finished look | Settings → Add → Try an Example | Six editable scenes with bundled original AI-generated still artwork: a simple photo, print frame, glass collage, labeled moodboard, animation, and slideshow. Photo Tools → Replace Image swaps in your own picture while keeping its styling. |
-| Add Googly Eyes | Photo row → Appearance → Googly Eyes (App Store) | Turn on Classic Googly Eyes for free on people and pets; Pro adds Sleepy blink, Cross-eyed, Watch each other, eye scale, and iris colour. |
-| Decorate your desktop | Preferences → Desktop Decorations (Pro, App Store) | Choose Snow, String lights, Diwali diyas, Holi colour dust, Halloween cobwebs, Spring petals, Autumn leaves, or Monsoon rain. |
-| Develop instant film | Photo row → Appearance → Film Lab (Pro, App Store) | Pick from 6 film stocks and 3 develop speeds; drag-shake a developing 1-minute print to speed it up. |
-| Hang or frame a photo | Photo row → Appearance → Hanging / Materials (Pro, App Store) | Add 5 hanging hardware styles with release swing and slightly crooked tilt, or 6 procedural frame materials. |
+| Try a finished look | Settings → Add → Try an Example | Ten editable scenes in the Mac App Store edition (six core scenes plus free Googly Eyes and Pro Instant Film with a Note, Hanging Frame, and Sticker Cutout previews; six core scenes in the final direct edition) with bundled original artwork. Photo Tools → Replace Image swaps in your own picture while keeping its styling. |
+| Add Googly Eyes | Photo row → Effects, desktop right-click menu, or status-menu widget submenu (App Store) | Turn on Classic Googly Eyes for free on people and pets with live Vision detection status; Pro adds Sleepy blink, Cross-eyed, Watch each other, eye scale, and iris colour. |
+| Decorate your desktop | Status menu → Decorations, or Preferences → Desktop Decorations (Pro, App Store) | Choose Snow, String lights, Diwali diyas, Holi colour dust, Halloween cobwebs, Spring petals, Autumn leaves, or Monsoon rain. |
+| Develop instant film | Photo row → Effects → Film Lab (Pro, App Store) | Pick from 6 film stocks and 3 develop speeds with visual cards; drag-shake a developing 1-minute print to speed it up, or right-click to flip to a Back Note. |
+| Hang or frame a photo | Photo row → Effects → Hanging / Materials (Pro, App Store) | Add 5 hanging hardware styles with release swing and slightly crooked tilt, 6 procedural frame materials, or on-device Sticker Cutout and 3D Depth Parallax. |
 | Build a photo collage | Add → Create Collage | Group independently editable photos; drag the background to move the group, hover for corner grips to resize, or drag a photo to rearrange or detach it. Adjust background, spacing, border, captions, and freely placed labels with font controls. |
 | Reuse your styling | Settings → Tools, or a photo’s actions menu | Copy Appearance and paste onto another photo or a selected group. Content, position, and reference edits stay independent. |
 | Choose a look visually | Photo row → Appearance, or Edit Collage | Photo previews show Thin Frame, Print, Plain, Soft Shadow, Dark Mat, and Warm Paper, with a live preview of your photo. Collage cards show System Glass, White Polaroid, Gallery, Ink, and Transparent; changes preview on the desktop before Apply. |
@@ -186,7 +186,7 @@ then use the controls below to make the desktop yours.
 | Keep a changing collection | Add → From Photos Collection, or a linked folder | Refresh from a Photos album or a Finder folder. Cancel, Escape, or closing the progress window stops an import without replacing an existing snapshot. Retained local snapshots remain useful offline. |
 | Edit a slideshow | Photo row → Edit Slideshow | Reorder, add, and remove images; choose playback order, interval, and sizing. A slideshow can also belong to a collage. |
 | Arrange precisely | Select photos using their row circles | Align, distribute, and nudge eligible photos. Undo/redo also covers photo and collage movement, resizing, and group membership changes. Locked or hidden photos stay put. |
-| Keep alternate desktops | Settings → Saved Setups | Save, rename, duplicate, and switch named setups. Restore the previous desktop after a switch. Global preferences are not part of a setup. |
+| Keep alternate desktops | Settings → Setups | Save, rename, duplicate, and switch named setups, or configure Smart Setup Switching (Pro, App Store) inline in Setups or in Preferences. Restore the previous desktop after a switch. Global preferences are not part of a setup. |
 | Recover a mistake | Right-click a photo → Undo/Redo, Arras menu, or Settings → Restore | Recover the most recent removal even after relaunch. Arrangement undo is session history, not a universal undo for every setting. Cmd+Z works with Settings focused or the Arras menu open. |
 | Find a widget | Search and filters above the photo list | Find photos and collages by name, filter the list, and inspect why a widget is hidden. |
 | Pin a screenshot, PDF, or clipboard image | Preferences → Menu bar | Enable Capture Screen Region, Add PDF Page, or Paste as Widget, then use Add in the Arras menu. Screen capture is a one-time screenshot and uses macOS Screen Recording permission. |
@@ -289,8 +289,10 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   these shared values and link to Edit Collage; each photo keeps its standalone
   depth and Space settings for detaching. Individual appearance, movement, size,
   visibility, and personal locks remain available.
-- Use the widget's right-click menu for locking, stack order, and removal. The
-  Settings row and menu-bar widget submenu expose the broader controls.
+- Use the widget's right-click menu for locking, stack order, and removal; in
+  the Mac App Store edition, the right-click menu and menu-bar widget submenu
+  also provide direct Appearance/Effects, Googly Eyes, and Back Note flip
+  commands. The Settings row exposes the broader controls.
 - Snap to display edges and centers and other Arras widgets. Snapping to other
   applications' windows is optional. Hold Command to disable snapping
   temporarily; hold Shift to constrain a move to one axis. Solid and dotted
@@ -329,9 +331,13 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 - Common controls live in the widget row. Appearance separates visual Looks from
   fine-grained Adjust controls, with a live photo preview and an accessible
   Advanced disclosure.
-- In the Mac App Store edition, Appearance also exposes free **Googly Eyes**
-  (Classic) and optional **Arras Pro** Frame Materials, Hanging Frames, Film
-  Lab, and Googly Eyes styles.
+- In the Mac App Store edition, each photo row also provides a direct **Effects**
+  button that opens Appearance on the **Effects** tab with visual effect cards,
+  live Apple Vision detection status lines, free **Googly Eyes** (Classic), and
+  optional **Arras Pro** Frame Materials, Hanging Frames, Film Lab, Cutout
+  Stickers & 3D Depth Parallax, Back-of-Photo Notes, and Googly Eyes styles. A
+  dismissible one-time **New in 2.6** card highlights these additions on first
+  launch.
 
 ### Media and import
 
