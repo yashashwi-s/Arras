@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import CoreImage
 import Foundation
+import QuartzCore
 
 // MARK: - Shared App Store Graphics & Deterministic Primitives
 
@@ -54,6 +55,12 @@ enum AppStoreGraphics {
         return ctx
     }
 
+    static func defaultBackingScale() -> CGFloat {
+        guard Thread.isMainThread else { return 2.0 }
+        let factor = MainActor.assumeIsolated { NSScreen.main?.backingScaleFactor ?? 2.0 }
+        return clampFinite(factor, min: 1.0, max: 3.0, fallback: 2.0)
+    }
+
     static func renderImage(
         size: CGSize,
         scale: CGFloat? = nil,
@@ -63,7 +70,14 @@ enum AppStoreGraphics {
               size.width.isFinite, size.height.isFinite else {
             return nil
         }
-        let resolvedScale = scale ?? (max(size.width, size.height) > 1200 ? 1.0 : 2.0)
+        let resolvedScale: CGFloat
+        if let scale {
+            resolvedScale = scale
+        } else if max(size.width, size.height) > 1600 {
+            resolvedScale = 1.0
+        } else {
+            resolvedScale = defaultBackingScale()
+        }
         guard let ctx = makeBitmapContext(size: size, scale: resolvedScale) else { return nil }
         draw(ctx)
         guard let cg = ctx.makeImage() else { return nil }
@@ -129,8 +143,8 @@ final class DesktopPointerMonitor {
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var currentEventMask: NSEvent.EventTypeMask = []
-    private var lastDispatchedAt: TimeInterval = 0
-    private let minDispatchInterval: TimeInterval = 1.0 / 60.0
+    private var lastDispatchedAt: CFTimeInterval?
+    let minDispatchInterval: CFTimeInterval = 1.0 / 60.0
 
     var observerCount: Int { entries.count }
     var isMonitoring: Bool { globalMonitor != nil || localMonitor != nil }
@@ -155,7 +169,24 @@ final class DesktopPointerMonitor {
 
     /// Deterministic test hook bypassing OS event taps and frame throttling.
     func simulatePointerMove(to screenPoint: NSPoint) {
-        dispatch(screenPoint, force: true)
+        guard !entries.isEmpty else { return }
+        deliver(screenPoint)
+    }
+
+    /// Synchronous main-thread throttle gate used by AppKit event monitors and tests.
+    /// Drops >90% of high-polling-rate events with zero heap allocations.
+    @discardableResult
+    func dispatchThrottled(
+        at location: @autoclosure () -> NSPoint,
+        now: CFTimeInterval = CACurrentMediaTime()
+    ) -> Bool {
+        guard !entries.isEmpty else { return false }
+        if let lastDispatchedAt, now - lastDispatchedAt < minDispatchInterval {
+            return false
+        }
+        lastDispatchedAt = now
+        deliver(location())
+        return true
     }
 
     private func desiredEventMask() -> NSEvent.EventTypeMask {
@@ -172,15 +203,27 @@ final class DesktopPointerMonitor {
         guard !mask.isEmpty else { return }
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
-            let location = NSEvent.mouseLocation
-            Task { @MainActor [weak self] in
-                self?.dispatch(location, force: false)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    _ = self?.dispatchThrottled(at: NSEvent.mouseLocation)
+                }
+            } else {
+                let location = NSEvent.mouseLocation
+                Task { @MainActor [weak self] in
+                    _ = self?.dispatchThrottled(at: location)
+                }
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            let location = NSEvent.mouseLocation
-            Task { @MainActor [weak self] in
-                self?.dispatch(location, force: false)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    _ = self?.dispatchThrottled(at: NSEvent.mouseLocation)
+                }
+            } else {
+                let location = NSEvent.mouseLocation
+                Task { @MainActor [weak self] in
+                    _ = self?.dispatchThrottled(at: location)
+                }
             }
             return event
         }
@@ -196,14 +239,13 @@ final class DesktopPointerMonitor {
             self.localMonitor = nil
         }
         currentEventMask = []
+        lastDispatchedAt = nil
     }
 
-    private func dispatch(_ screenPoint: NSPoint, force: Bool) {
-        guard !entries.isEmpty else { return }
-        if !force {
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now - lastDispatchedAt >= minDispatchInterval else { return }
-            lastDispatchedAt = now
+    private func deliver(_ screenPoint: NSPoint) {
+        if entries.count == 1, let only = entries.values.first {
+            only.handler(screenPoint)
+            return
         }
         let snapshot = Array(entries.values)
         for entry in snapshot {

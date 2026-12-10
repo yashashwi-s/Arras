@@ -206,14 +206,88 @@ actor GooglyEyesFaceDetector {
     }
 }
 
+// MARK: - Shared Sleepy Blink Scheduler
+
+/// Single shared tolerant timer driving one-shot `.sleepyBlink` eyelid animations across all
+/// active googly-eye widgets. Replaces `.repeatCount = .infinity` Core Animation keyframes so
+/// WindowServer does not composite idle windows continuously at 60/120 Hz.
+@MainActor
+final class GooglyBlinkScheduler {
+    static let shared = GooglyBlinkScheduler()
+    static let blinkInterval: TimeInterval = 4.5
+    static let blinkTolerance: TimeInterval = 1.0
+    static let blinkDuration: CFTimeInterval = 0.45
+
+    private struct Entry {
+        weak var controller: GooglyEyesOverlayController?
+    }
+
+    private var entries: [ObjectIdentifier: Entry] = [:]
+    private var timer: Timer?
+
+    var registeredCount: Int {
+        pruneDeallocated()
+        return entries.count
+    }
+
+    var isTimerRunning: Bool { timer != nil }
+
+    private init() {}
+
+    func register(_ controller: GooglyEyesOverlayController) {
+        entries[ObjectIdentifier(controller)] = Entry(controller: controller)
+        reconcileTimer()
+    }
+
+    func unregister(_ controller: GooglyEyesOverlayController) {
+        entries.removeValue(forKey: ObjectIdentifier(controller))
+        pruneDeallocated()
+        reconcileTimer()
+    }
+
+    /// Deterministic hook used by the shared timer and unit tests to fire one blink cycle.
+    func fireBlinkCycleNow() {
+        pruneDeallocated()
+        guard !entries.isEmpty else {
+            reconcileTimer()
+            return
+        }
+        for controller in entries.values.compactMap(\.controller) {
+            controller.triggerOneShotBlink()
+        }
+    }
+
+    private func pruneDeallocated() {
+        entries = entries.filter { $0.value.controller != nil }
+    }
+
+    private func reconcileTimer() {
+        if entries.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            let scheduled = Timer(timeInterval: Self.blinkInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.fireBlinkCycleNow()
+                }
+            }
+            scheduled.tolerance = Self.blinkTolerance
+            RunLoop.main.add(scheduled, forMode: .common)
+            timer = scheduled
+        }
+    }
+}
+
 // MARK: - Googly Eyes Overlay Controller
 
-/// Interactive `CALayer` googly-eye overlay driven by `DesktopPointerMonitor.shared`
-/// and render-server `CAKeyframeAnimation` wobble/blink (zero idle timers).
+/// Interactive `CALayer` googly-eye overlay driven by `DesktopPointerMonitor.shared`,
+/// one-shot render-server wobble animations, and the shared tolerant `GooglyBlinkScheduler`.
 @MainActor
 final class GooglyEyesOverlayController {
-    private static let blinkAnimationKey = "googlySleepyBlink"
-    private static let wobbleAnimationKey = "googlyPupilWobble"
+    static let blinkAnimationKey = "googlySleepyBlink"
+    static let wobbleAnimationKey = "googlyPupilWobble"
+    nonisolated static let gazeDeltaDeadband: CGFloat = 0.25
+    nonisolated static let diameterReuseToleranceRatio: CGFloat = 0.10
 
     private enum Palette {
         static let scleraFill = AppStoreGraphics.sRGBColor(0.98, 0.975, 0.96)
@@ -238,10 +312,14 @@ final class GooglyEyesOverlayController {
     }
 
     private struct EyeNode {
-        let layout: EyeLayout
-        let rootLayer, pupilCarrierLayer: CALayer
-        let eyelidLayer: CALayer?
-        let interiorMid: CGFloat
+        var layout: EyeLayout
+        let builtDiameter: CGFloat
+        let rootLayer: CALayer
+        let interiorLayer: CALayer
+        let pupilCarrierLayer: CALayer
+        let sheenLayer: CAShapeLayer
+        let eyelidLayer: CAShapeLayer?
+        var interiorMid: CGFloat
     }
 
     let containerLayer = CALayer()
@@ -251,10 +329,16 @@ final class GooglyEyesOverlayController {
     private var pointerObserverID: UUID?
     private var reduceMotionObserver: NSObjectProtocol?
     private var eyeNodes: [EyeNode] = []
+    private var builtStyle: GooglyEyeStyle?
+    private var builtIrisColorHex: String?
+    private var builtScaleTenths: Int?
 
+    private(set) var isActive: Bool = true
     private(set) var effectiveSettings: GooglyEyesSettings?
     private(set) var clampedPairs: [DetectedEyePair] = []
     private(set) var currentImageRect: CGRect = .zero
+    private(set) var committedGazeCount: Int = 0
+    private(set) var layerRebuildCount: Int = 0
 
     var isAttached: Bool { containerLayer.superlayer != nil }
     var isTrackingPointer: Bool { pointerObserverID != nil }
@@ -273,6 +357,22 @@ final class GooglyEyesOverlayController {
         return (isPro || allowProPreview)
             ? GooglyEyesSettings(isEnabled: true, style: settings.style, scale: settings.scale, irisColorHex: settings.irisColorHex)
             : GooglyEyesSettings(isEnabled: true)
+    }
+
+    /// Gates pointer tracking, wobble animations, and sleepy-blink scheduling against
+    /// window occlusion and runtime activity policy.
+    func setActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        if !active {
+            withoutImplicitActions {
+                for node in eyeNodes {
+                    node.pupilCarrierLayer.removeAnimation(forKey: Self.wobbleAnimationKey)
+                    node.eyelidLayer?.removeAnimation(forKey: Self.blinkAnimationKey)
+                }
+            }
+        }
+        updateSubscriptions()
     }
 
     func attach(to parentLayer: CALayer) {
@@ -304,31 +404,60 @@ final class GooglyEyesOverlayController {
             return
         }
 
-        effectiveSettings = resolved
-        clampedPairs = pairs.map { $0.clamped() }
+        let newClampedPairs = pairs.map { $0.clamped() }
         let scale = hostViewAndWindow()?.1.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        let irisColor = NSColor.fromHex(resolved.irisColorHex)?.cgColor ?? Palette.defaultIris
-        let customIris = resolved.irisColorHex.uppercased() != GooglyEyesSettings.defaultIrisColorHex
+        let scaleTenths = Int((scale * 10.0).rounded())
+        let normalizedHex = resolved.irisColorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let layouts = Self.resolvedEyeLayouts(pairs: newClampedPairs, settings: resolved, size: imageRect.size, minDiameter: 8)
+        let reduced = effectiveReduceMotion
 
-        withoutImplicitActions {
-            containerLayer.isHidden = false
-            containerLayer.frame = imageRect
-            clearEyeLayers()
-            for layout in Self.resolvedEyeLayouts(pairs: clampedPairs, settings: resolved, size: imageRect.size, minDiameter: 8) {
-                let node = buildEyeNode(layout: layout, style: resolved.style, irisColor: irisColor, customIris: customIris, scale: scale, reduced: effectiveReduceMotion)
-                containerLayer.addSublayer(node.rootLayer)
-                eyeNodes.append(node)
+        if canReuseExistingNodes(
+            layouts: layouts,
+            pairs: newClampedPairs,
+            style: resolved.style,
+            normalizedHex: normalizedHex,
+            scaleTenths: scaleTenths
+        ) {
+            effectiveSettings = resolved
+            clampedPairs = newClampedPairs
+            withoutImplicitActions {
+                containerLayer.isHidden = false
+                containerLayer.frame = imageRect
+                for index in eyeNodes.indices {
+                    updateEyeNode(&eyeNodes[index], with: layouts[index], reduced: reduced)
+                }
             }
+        } else {
+            effectiveSettings = resolved
+            clampedPairs = newClampedPairs
+            let irisColor = NSColor.fromHex(resolved.irisColorHex)?.cgColor ?? Palette.defaultIris
+            let customIris = normalizedHex != GooglyEyesSettings.defaultIrisColorHex
+
+            withoutImplicitActions {
+                containerLayer.isHidden = false
+                containerLayer.frame = imageRect
+                clearEyeLayers()
+                for layout in layouts {
+                    let node = buildEyeNode(layout: layout, style: resolved.style, irisColor: irisColor, customIris: customIris, scale: scale)
+                    containerLayer.addSublayer(node.rootLayer)
+                    eyeNodes.append(node)
+                }
+            }
+            builtStyle = resolved.style
+            builtIrisColorHex = normalizedHex
+            builtScaleTenths = scaleTenths
+            layerRebuildCount += 1
         }
+
         updateSubscriptions()
-        if !effectiveReduceMotion { updateGaze(forScreenPoint: NSEvent.mouseLocation) }
+        if isActive && !reduced { updateGaze(forScreenPoint: NSEvent.mouseLocation) }
     }
 
     // MARK: - Drag & Drop Wobble
 
     @discardableResult
     func applyImpulse(velocity: CGVector, reduceMotion: Bool? = nil) -> Bool {
-        guard !(reduceMotion ?? effectiveReduceMotion), !eyeNodes.isEmpty, velocity.dx.isFinite, velocity.dy.isFinite else { return false }
+        guard isActive, !(reduceMotion ?? effectiveReduceMotion), !eyeNodes.isEmpty, velocity.dx.isFinite, velocity.dy.isFinite else { return false }
         let speed = hypot(velocity.dx, velocity.dy)
         guard speed > 1 else { return false }
         let dx = velocity.dx / speed, dy = velocity.dy / speed, strength = min(1.0, speed / 900.0)
@@ -342,12 +471,22 @@ final class GooglyEyesOverlayController {
 
     @discardableResult
     func triggerDropWobble(reduceMotion: Bool? = nil) -> Bool {
-        guard !(reduceMotion ?? effectiveReduceMotion), !eyeNodes.isEmpty else { return false }
+        guard isActive, !(reduceMotion ?? effectiveReduceMotion), !eyeNodes.isEmpty else { return false }
         for (i, node) in eyeNodes.enumerated() {
             let sign: CGFloat = i.isMultiple(of: 2) ? 1 : -1
             installWobble(on: node.pupilCarrierLayer, ampX: node.layout.maxTravel * 0.42 * sign, ampY: -node.layout.maxTravel * 0.78, duration: 0.72)
         }
         return true
+    }
+
+    /// Fires a crisp one-shot 0.45s eyelid blink animation across all `.sleepyBlink` nodes.
+    func triggerOneShotBlink() {
+        guard hasActiveOverlay, isActive, !effectiveReduceMotion,
+              effectiveSettings?.style == .sleepyBlink else { return }
+        for node in eyeNodes {
+            guard let lid = node.eyelidLayer else { continue }
+            lid.add(makeOneShotBlinkAnimation(pairIndex: node.layout.pairIndex), forKey: Self.blinkAnimationKey)
+        }
     }
 
     private func installWobble(on layer: CALayer, ampX: CGFloat, ampY: CGFloat, duration: CFTimeInterval) {
@@ -386,7 +525,7 @@ final class GooglyEyesOverlayController {
             reduceMotionObserver = nil
         }
 
-        let shouldTrack = hasActiveOverlay && !effectiveReduceMotion
+        let shouldTrack = hasActiveOverlay && isActive && !effectiveReduceMotion
         if shouldTrack && pointerObserverID == nil {
             pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: true) { [weak self] pt in
                 self?.updateGaze(forScreenPoint: pt)
@@ -395,34 +534,49 @@ final class GooglyEyesOverlayController {
             DesktopPointerMonitor.shared.removeObserver(id)
             pointerObserverID = nil
         }
+
+        let shouldBlink = shouldTrack && effectiveSettings?.style == .sleepyBlink
+        if shouldBlink {
+            GooglyBlinkScheduler.shared.register(self)
+        } else {
+            GooglyBlinkScheduler.shared.unregister(self)
+        }
     }
 
     private func handleReduceMotionChange() {
         updateSubscriptions()
         guard !eyeNodes.isEmpty else { return }
-        let reduced = effectiveReduceMotion
-        withoutImplicitActions {
-            for node in eyeNodes {
-                if reduced {
+        if effectiveReduceMotion {
+            withoutImplicitActions {
+                for node in eyeNodes {
                     node.pupilCarrierLayer.removeAnimation(forKey: Self.wobbleAnimationKey)
                     node.eyelidLayer?.removeAnimation(forKey: Self.blinkAnimationKey)
                     node.pupilCarrierLayer.position = CGPoint(x: node.interiorMid + node.layout.restOffset.x, y: node.interiorMid + node.layout.restOffset.y)
-                } else if effectiveSettings?.style == .sleepyBlink, let lid = node.eyelidLayer, lid.animation(forKey: Self.blinkAnimationKey) == nil {
-                    lid.add(makeSleepyBlinkAnimation(pairIndex: node.layout.pairIndex), forKey: Self.blinkAnimationKey)
                 }
             }
         }
     }
 
     func updateGaze(forScreenPoint screenPoint: CGPoint) {
-        guard let settings = effectiveSettings, !eyeNodes.isEmpty, !effectiveReduceMotion else { return }
+        guard let settings = effectiveSettings, !eyeNodes.isEmpty, isActive, !effectiveReduceMotion else { return }
         let localPointer = resolveLocalPoint(fromScreenPoint: screenPoint)
+
+        var maxDelta: CGFloat = 0
+        for node in eyeNodes {
+            let offset = Self.pupilOffset(for: settings.style, eyeCenter: node.layout.center, maxTravel: node.layout.maxTravel, restOffset: node.layout.restOffset, pointerInContainer: localPointer)
+            let current = node.pupilCarrierLayer.position
+            let delta = hypot((node.interiorMid + offset.x) - current.x, (node.interiorMid + offset.y) - current.y)
+            if delta > maxDelta { maxDelta = delta }
+        }
+        guard maxDelta >= Self.gazeDeltaDeadband else { return }
+
         withoutImplicitActions {
             for node in eyeNodes {
                 let offset = Self.pupilOffset(for: settings.style, eyeCenter: node.layout.center, maxTravel: node.layout.maxTravel, restOffset: node.layout.restOffset, pointerInContainer: localPointer)
                 node.pupilCarrierLayer.position = CGPoint(x: node.interiorMid + offset.x, y: node.interiorMid + offset.y)
             }
         }
+        committedGazeCount += 1
     }
 
     private func hostViewAndWindow() -> (NSView, NSWindow)? {
@@ -442,7 +596,85 @@ final class GooglyEyesOverlayController {
             ?? CGPoint(x: viewPoint.x - containerLayer.frame.origin.x, y: viewPoint.y - containerLayer.frame.origin.y)
     }
 
-    // MARK: - Layer Construction
+    // MARK: - Layer Construction & In-Place Reuse
+
+    private func canReuseExistingNodes(
+        layouts: [EyeLayout],
+        pairs: [DetectedEyePair],
+        style: GooglyEyeStyle,
+        normalizedHex: String,
+        scaleTenths: Int
+    ) -> Bool {
+        guard !eyeNodes.isEmpty,
+              eyeNodes.count == layouts.count,
+              clampedPairs == pairs,
+              builtStyle == style,
+              builtIrisColorHex == normalizedHex,
+              builtScaleTenths == scaleTenths else {
+            return false
+        }
+        for (node, layout) in zip(eyeNodes, layouts) {
+            if abs(layout.diameter - node.builtDiameter) > node.builtDiameter * Self.diameterReuseToleranceRatio {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func updateEyeNode(_ node: inout EyeNode, with layout: EyeLayout, reduced: Bool) {
+        let d = layout.diameter
+        let diameterChanged = abs(d - node.layout.diameter) > 0.01
+
+        node.rootLayer.position = layout.center
+
+        if diameterChanged {
+            let bounds = CGRect(origin: .zero, size: CGSize(width: d, height: d))
+            let innerFrame = bounds.insetBy(dx: d * 0.03, dy: d * 0.03)
+            let newMid = innerFrame.width * 0.5
+            let pd = d * 0.46
+
+            let oldMid = node.interiorMid
+            let oldOffset = CGPoint(
+                x: node.pupilCarrierLayer.position.x - oldMid,
+                y: node.pupilCarrierLayer.position.y - oldMid
+            )
+            let travelScale = node.layout.maxTravel > 0.001 ? (layout.maxTravel / node.layout.maxTravel) : 1.0
+
+            node.rootLayer.bounds = bounds
+            node.rootLayer.shadowRadius = max(1.2, d * 0.08)
+            node.rootLayer.shadowOffset = CGSize(width: 0, height: -max(0.8, d * 0.04))
+            node.rootLayer.shadowPath = CGPath(ellipseIn: bounds, transform: nil)
+
+            node.interiorLayer.frame = innerFrame
+            node.interiorLayer.cornerRadius = newMid
+
+            node.pupilCarrierLayer.bounds = CGRect(origin: .zero, size: CGSize(width: pd, height: pd))
+            if reduced {
+                node.pupilCarrierLayer.position = CGPoint(x: newMid + layout.restOffset.x, y: newMid + layout.restOffset.y)
+            } else {
+                node.pupilCarrierLayer.position = CGPoint(
+                    x: newMid + oldOffset.x * travelScale,
+                    y: newMid + oldOffset.y * travelScale
+                )
+            }
+
+            node.sheenLayer.frame = CGRect(origin: .zero, size: innerFrame.size)
+            node.sheenLayer.path = CGPath(ellipseIn: CGRect(x: d * 0.17, y: d * 0.61, width: d * 0.44, height: d * 0.22), transform: nil)
+
+            if let lid = node.eyelidLayer {
+                lid.bounds = CGRect(origin: .zero, size: innerFrame.size)
+                lid.position = CGPoint(x: newMid, y: innerFrame.height)
+                lid.path = CGPath(rect: CGRect(x: -2, y: 0, width: innerFrame.width + 4, height: innerFrame.height), transform: nil)
+                lid.lineWidth = max(1.0, d * 0.05)
+            }
+
+            node.interiorMid = newMid
+        } else if reduced {
+            node.pupilCarrierLayer.position = CGPoint(x: node.interiorMid + layout.restOffset.x, y: node.interiorMid + layout.restOffset.y)
+        }
+
+        node.layout = layout
+    }
 
     private func clearEyeLayers() {
         for node in eyeNodes {
@@ -451,9 +683,12 @@ final class GooglyEyesOverlayController {
             node.rootLayer.removeFromSuperlayer()
         }
         eyeNodes.removeAll()
+        builtStyle = nil
+        builtIrisColorHex = nil
+        builtScaleTenths = nil
     }
 
-    private func buildEyeNode(layout: EyeLayout, style: GooglyEyeStyle, irisColor: CGColor, customIris: Bool, scale: CGFloat, reduced: Bool) -> EyeNode {
+    private func buildEyeNode(layout: EyeLayout, style: GooglyEyeStyle, irisColor: CGColor, customIris: Bool, scale: CGFloat) -> EyeNode {
         let d = layout.diameter
         let bounds = CGRect(origin: .zero, size: CGSize(width: d, height: d))
 
@@ -496,7 +731,7 @@ final class GooglyEyesOverlayController {
         sheen.contentsScale = scale
         interior.addSublayer(sheen)
 
-        var eyelid: CALayer?
+        var eyelid: CAShapeLayer?
         if style == .sleepyBlink {
             let lid = CAShapeLayer()
             lid.anchorPoint = CGPoint(x: 0.5, y: 1.0)
@@ -510,20 +745,30 @@ final class GooglyEyesOverlayController {
             lid.transform = CATransform3DMakeScale(1, 0.40, 1)
             interior.addSublayer(lid)
             eyelid = lid
-            if !reduced { lid.add(makeSleepyBlinkAnimation(pairIndex: layout.pairIndex), forKey: Self.blinkAnimationKey) }
         }
-        return EyeNode(layout: layout, rootLayer: root, pupilCarrierLayer: pupilCarrier, eyelidLayer: eyelid, interiorMid: interiorMid)
+        return EyeNode(
+            layout: layout,
+            builtDiameter: d,
+            rootLayer: root,
+            interiorLayer: interior,
+            pupilCarrierLayer: pupilCarrier,
+            sheenLayer: sheen,
+            eyelidLayer: eyelid,
+            interiorMid: interiorMid
+        )
     }
 
-    private func makeSleepyBlinkAnimation(pairIndex: Int) -> CAKeyframeAnimation {
+    private func makeOneShotBlinkAnimation(pairIndex: Int) -> CAKeyframeAnimation {
         let anim = CAKeyframeAnimation(keyPath: "transform.scale.y")
-        anim.values = [0.40, 0.40, 1.02, 0.38, 0.40]
-        anim.keyTimes = [0.0, 0.88, 0.93, 0.98, 1.0]
-        anim.duration = 4.6 + Double(pairIndex % 3) * 0.7
-        anim.repeatCount = .infinity
-        anim.isRemovedOnCompletion = false
-        anim.timingFunctions = [.linear, .easeIn, .easeOut, .easeInEaseOut].map { CAMediaTimingFunction(name: $0) }
-        anim.timeOffset = Double(pairIndex) * 1.15
+        anim.values = [0.40, 1.02, 0.38, 0.40]
+        anim.keyTimes = [0.0, 0.42, 0.82, 1.0]
+        anim.duration = GooglyBlinkScheduler.blinkDuration
+        anim.repeatCount = 1
+        anim.isRemovedOnCompletion = true
+        anim.timingFunctions = [.easeIn, .easeOut, .easeInEaseOut].map { CAMediaTimingFunction(name: $0) }
+        if pairIndex > 0 {
+            anim.beginTime = CACurrentMediaTime() + Double(pairIndex % 3) * 0.12
+        }
         return anim
     }
 

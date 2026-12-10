@@ -191,14 +191,121 @@ final class SubjectCutoutTests: XCTestCase {
 
         let entryCount = await SubjectCutoutEngine.shared.cachedEntryCount
         let maskCount = await SubjectCutoutEngine.shared.cachedMaskCount
-        XCTAssertEqual(entryCount, SubjectCutoutEngine.maxCacheEntries)
+        let totalBytes = await SubjectCutoutEngine.shared.cachedTotalBytes
+        XCTAssertGreaterThan(entryCount, 0)
+        XCTAssertLessThanOrEqual(entryCount, SubjectCutoutEngine.maxCacheEntries)
         XCTAssertEqual(maskCount, 1)
+        XCTAssertGreaterThan(totalBytes, 0)
+        XCTAssertLessThanOrEqual(totalBytes, SubjectCutoutEngine.maxCacheBytes + SubjectCutoutEngine.maxMaskCacheBytes)
 
-        await SubjectCutoutEngine.shared.clearCache()
+        // Memory-pressure purge clears both result and Vision mask caches immediately.
+        await SubjectCutoutEngine.shared.handleMemoryPressure()
         let clearedEntries = await SubjectCutoutEngine.shared.cachedEntryCount
         let clearedMasks = await SubjectCutoutEngine.shared.cachedMaskCount
+        let clearedBytes = await SubjectCutoutEngine.shared.cachedTotalBytes
         XCTAssertEqual(clearedEntries, 0)
         XCTAssertEqual(clearedMasks, 0)
+        XCTAssertEqual(clearedBytes, 0)
+    }
+
+    func testCutoutEngineByteBudgetEvictsAndTracksExactCosts() async throws {
+        // Each 128x128 RGBA8 bitmap is 65,536 bytes; a 160 KB result budget holds at most 2 entries.
+        let byteLimit = 160 * 1024
+        let engine = SubjectCutoutEngine(maxCacheBytes: byteLimit, maxMaskCacheBytes: 64 * 1024)
+        let cg = try makeSolidImage(width: 128, height: 128, red: 0.3, green: 0.4, blue: 0.5)
+        let image = NSImage(cgImage: cg, size: CGSize(width: 128, height: 128))
+        let expectedSingleCost = cg.bytesPerRow * cg.height
+
+        for step in 0..<6 {
+            let settings = SubjectEffectSettings(
+                mode: .cutoutSticker,
+                stickerOutlineEnabled: true,
+                stickerOutlineColorHex: String(format: "#%06X", step + 1),
+                stickerOutlineWidth: 4
+            )
+            let result = await engine.extractLayers(from: image, filename: "budget-\(step).png", settings: settings)
+            XCTAssertEqual(SubjectCutoutEngine.estimatedByteCost(of: result), expectedSingleCost)
+        }
+
+        let resultBytes = await engine.cachedResultBytes
+        let entryCount = await engine.cachedEntryCount
+        XCTAssertGreaterThan(entryCount, 0)
+        XCTAssertLessThanOrEqual(resultBytes, byteLimit)
+        XCTAssertLessThanOrEqual(entryCount, byteLimit / expectedSingleCost)
+
+        await engine.handleMemoryPressure()
+        let purgedBytes = await engine.cachedTotalBytes
+        let purgedEntries = await engine.cachedEntryCount
+        let purgedMasks = await engine.cachedMaskCount
+        XCTAssertEqual(purgedBytes, 0)
+        XCTAssertEqual(purgedEntries, 0)
+        XCTAssertEqual(purgedMasks, 0)
+    }
+
+    func testTargetPixelSizeDownsamplingAndModeSpecificComposition() async throws {
+        // Downsampling clamps target bounds to 64...1440 px and preserves aspect ratio.
+        let largeCG = try makeSolidImage(width: 2000, height: 1000, red: 0.2, green: 0.5, blue: 0.7)
+        let fitted = SubjectCutoutEngine.downsampledImage(largeCG, fitting: CGSize(width: 800, height: 800))
+        XCTAssertEqual(fitted.width, 800)
+        XCTAssertEqual(fitted.height, 400)
+
+        let clampedHigh = SubjectCutoutEngine.downsampledImage(largeCG, fitting: CGSize(width: 4000, height: 4000))
+        XCTAssertEqual(clampedHigh.width, 1440)
+        XCTAssertEqual(clampedHigh.height, 720)
+
+        let clampedLow = SubjectCutoutEngine.downsampledImage(largeCG, fitting: CGSize(width: 12, height: 12))
+        XCTAssertEqual(clampedLow.width, 64)
+        XCTAssertEqual(clampedLow.height, 32)
+
+        // Small images are never upscaled.
+        let smallCG = try makeSolidImage(width: 120, height: 80, red: 0.5, green: 0.5, blue: 0.5)
+        let unchanged = SubjectCutoutEngine.downsampledImage(smallCG, fitting: CGSize(width: 800, height: 800))
+        XCTAssertEqual(unchanged.width, 120)
+        XCTAssertEqual(unchanged.height, 80)
+
+        // extractLayers respects targetPixelSize and shrinks retained bitmap memory dramatically.
+        let engine = SubjectCutoutEngine()
+        let largeImage = NSImage(cgImage: largeCG, size: CGSize(width: 400, height: 200))
+        let downsampledResult = await engine.extractLayers(
+            from: largeImage,
+            filename: "large-downsample.png",
+            settings: SubjectEffectSettings(mode: .cutoutSticker),
+            targetPixelSize: CGSize(width: 400, height: 400)
+        )
+        let resultCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: downsampledResult.cutoutImage))
+        XCTAssertEqual(resultCG.width, 400)
+        XCTAssertEqual(resultCG.height, 200)
+        XCTAssertEqual(downsampledResult.cutoutImage.size, CGSize(width: 400, height: 200))
+        let downsampledBytes = await engine.cachedResultBytes
+        XCTAssertLessThan(downsampledBytes, largeCG.bytesPerRow * largeCG.height / 10)
+
+        // Mode-specific rendering skips unused CI pipelines and shares cutoutImage for the unused slot.
+        let size = 160
+        let sourceCG = try makeSolidImage(width: size, height: size, red: 0.16, green: 0.52, blue: 0.88)
+        let mask = try makeCircularMask(width: size, height: size, radius: 42, alphaChannel: false)
+
+        let stickerResult = SubjectCutoutEngine.composeLayers(
+            from: sourceCG,
+            mask: mask,
+            settings: SubjectEffectSettings(mode: .cutoutSticker, stickerOutlineEnabled: true, stickerOutlineColorHex: "#FFFFFF", stickerOutlineWidth: 8)
+        )
+        XCTAssertTrue(stickerResult.hasDetectedSubject)
+        XCTAssertTrue(stickerResult.backgroundImage === stickerResult.cutoutImage)
+        XCTAssertFalse(stickerResult.stickerImage === stickerResult.cutoutImage)
+
+        let parallaxResult = SubjectCutoutEngine.composeLayers(
+            from: sourceCG,
+            mask: mask,
+            settings: SubjectEffectSettings(mode: .depthParallax, parallaxStrength: 1.0)
+        )
+        XCTAssertTrue(parallaxResult.hasDetectedSubject)
+        XCTAssertTrue(parallaxResult.stickerImage === parallaxResult.cutoutImage)
+        XCTAssertFalse(parallaxResult.backgroundImage === parallaxResult.cutoutImage)
+
+        let parallaxBgCG = try XCTUnwrap(AppStoreGraphics.cgImage(from: parallaxResult.backgroundImage))
+        let parallaxBgBytes = try readRGBABytes(from: parallaxBgCG)
+        XCTAssertEqual(pixel(in: parallaxBgBytes, width: size, x: 0, y: 0).a, 255)
+        XCTAssertEqual(pixel(in: parallaxBgBytes, width: size, x: size / 2, y: size / 2).a, 255)
     }
 
     // MARK: - Parallax Offset Math
@@ -304,6 +411,65 @@ final class SubjectCutoutTests: XCTestCase {
         XCTAssertFalse(controllerB.isTrackingPointer)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, 0)
         XCTAssertFalse(DesktopPointerMonitor.shared.isMonitoring)
+    }
+
+    @MainActor
+    func testParallaxSetActiveAndSubPixelDeadband() throws {
+        let initialCount = DesktopPointerMonitor.shared.observerCount
+        let bgImage = NSImage(cgImage: try makeSolidImage(width: 120, height: 120, red: 0.2, green: 0.3, blue: 0.4), size: CGSize(width: 120, height: 120))
+        let fgImage = NSImage(cgImage: try makeSolidImage(width: 120, height: 120, red: 0.9, green: 0.5, blue: 0.2), size: CGSize(width: 120, height: 120))
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 180))
+        let simulatedFrame = NSRect(x: 200, y: 200, width: 240, height: 180)
+
+        let controller = SubjectParallaxOverlayController()
+        controller.reduceMotionOverride = false
+        controller.windowFrameProvider = { simulatedFrame }
+        controller.attach(to: host, backgroundImage: bgImage, foregroundImage: fgImage, strength: 1.0)
+        defer { controller.detach() }
+
+        XCTAssertTrue(controller.isActive)
+        XCTAssertTrue(controller.isTrackingPointer)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, initialCount + 1)
+        XCTAssertEqual(controller.committedTransformCount, 0)
+
+        // Large pointer move commits transform once.
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 820, y: 650))
+        XCTAssertEqual(controller.committedTransformCount, 1)
+        let frozenFG = controller.foregroundLayer.transform
+        let frozenBG = controller.backgroundLayer.transform
+        XCTAssertFalse(CATransform3DEqualToTransform(frozenFG, CATransform3DIdentity))
+
+        // Tiny pointer micro-moves inside deadband (< 0.1 pt foreground shift & < 0.05 deg tilt) skip CATransaction.
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 820.5, y: 650.5))
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 821.0, y: 650.2))
+        XCTAssertEqual(controller.committedTransformCount, 1)
+        XCTAssertTrue(CATransform3DEqualToTransform(controller.foregroundLayer.transform, frozenFG))
+
+        // setActive(false) immediately unsubscribes from DesktopPointerMonitor and freezes pose.
+        controller.setActive(false)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(controller.isTrackingPointer)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, initialCount)
+        XCTAssertTrue(CATransform3DEqualToTransform(controller.foregroundLayer.transform, frozenFG))
+        XCTAssertTrue(CATransform3DEqualToTransform(controller.backgroundLayer.transform, frozenBG))
+
+        // Direct pointer updates while inactive are ignored and keep pose frozen.
+        controller.updateParallax(forScreenPoint: NSPoint(x: 0, y: 0))
+        XCTAssertEqual(controller.committedTransformCount, 1)
+        XCTAssertTrue(CATransform3DEqualToTransform(controller.foregroundLayer.transform, frozenFG))
+
+        // setActive(true) re-subscribes and resumes tracking cleanly.
+        controller.setActive(true)
+        XCTAssertTrue(controller.isActive)
+        XCTAssertTrue(controller.isTrackingPointer)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, initialCount + 1)
+
+        DesktopPointerMonitor.shared.simulatePointerMove(to: NSPoint(x: 20, y: 40))
+        XCTAssertEqual(controller.committedTransformCount, 2)
+        XCTAssertFalse(CATransform3DEqualToTransform(controller.foregroundLayer.transform, frozenFG))
+
+        controller.detach()
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, 0)
     }
 
     // MARK: - Synthetic Image & Pixel Helpers

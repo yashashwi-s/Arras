@@ -187,6 +187,123 @@ final class GooglyAndFrameTests: XCTestCase {
         XCTAssertNil(controller.containerLayer.superlayer)
     }
 
+    @MainActor
+    func testGooglyEyesSetActiveSleepyBlinkZeroInfinityDeadbandAndResizeReuse() throws {
+        let baselineObservers = DesktopPointerMonitor.shared.observerCount
+        let controller = GooglyEyesOverlayController()
+        controller.reduceMotionOverride = false
+        controller.convertScreenPointToLocal = { $0 }
+        controller.attach(to: CALayer())
+        defer { controller.detach() }
+
+        let sleepySettings = GooglyEyesSettings(isEnabled: true, style: .sleepyBlink, scale: 1.0, irisColorHex: "#2563EB")
+        let pair = DetectedEyePair.fallbackPreviewPair
+        controller.configure(settings: sleepySettings, pairs: [pair], imageRect: CGRect(x: 0, y: 0, width: 300, height: 300), isPro: true)
+
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baselineObservers + 1)
+        XCTAssertTrue(GooglyBlinkScheduler.shared.isTimerRunning)
+        XCTAssertEqual(GooglyBlinkScheduler.shared.registeredCount, 1)
+        XCTAssertEqual(controller.layerRebuildCount, 1)
+
+        // Sleepy blink installs ZERO `.infinity` animations (before and after scheduled one-shot blink).
+        assertNoInfiniteAnimations(in: controller.containerLayer)
+        GooglyBlinkScheduler.shared.fireBlinkCycleNow()
+        assertNoInfiniteAnimations(in: controller.containerLayer)
+        let eyelidAnimations = collectAnimations(named: GooglyEyesOverlayController.blinkAnimationKey, in: controller.containerLayer)
+        XCTAssertEqual(eyelidAnimations.count, 2)
+        for anim in eyelidAnimations {
+            XCTAssertEqual(anim.repeatCount, 1)
+            XCTAssertTrue(anim.isRemovedOnCompletion)
+            XCTAssertEqual(anim.duration, GooglyBlinkScheduler.blinkDuration, accuracy: 0.001)
+        }
+
+        // Sub-pixel gaze deadband skips micro-moves (< 0.25 pt pupil delta) and commits macro-moves.
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 280, y: 260))
+        let countAfterMacro = controller.committedGazeCount
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 280.4, y: 260.3))
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 280.8, y: 260.1))
+        XCTAssertEqual(controller.committedGazeCount, countAfterMacro)
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 10, y: 20))
+        XCTAssertEqual(controller.committedGazeCount, countAfterMacro + 1)
+
+        // Resize within ±10% diameter bucket reuses the exact eye root layers without rebuilding bitmaps.
+        let rootLayersBeforeResize = try XCTUnwrap(controller.containerLayer.sublayers)
+        XCTAssertEqual(rootLayersBeforeResize.count, 2)
+        controller.configure(settings: sleepySettings, pairs: [pair], imageRect: CGRect(x: 0, y: 0, width: 318, height: 318), isPro: true)
+        XCTAssertEqual(controller.layerRebuildCount, 1)
+        let rootLayersAfterMinorResize = try XCTUnwrap(controller.containerLayer.sublayers)
+        XCTAssertEqual(rootLayersAfterMinorResize.count, 2)
+        XCTAssertTrue(rootLayersAfterMinorResize[0] === rootLayersBeforeResize[0])
+        XCTAssertTrue(rootLayersAfterMinorResize[1] === rootLayersBeforeResize[1])
+
+        // Resize >10% cleanly rebuilds crisp bitmaps.
+        controller.configure(settings: sleepySettings, pairs: [pair], imageRect: CGRect(x: 0, y: 0, width: 420, height: 420), isPro: true)
+        XCTAssertEqual(controller.layerRebuildCount, 2)
+
+        // setActive(false) drops pointer observer, clears wobble/blink animations, and tears down blink timer.
+        XCTAssertTrue(controller.triggerDropWobble(reduceMotion: false))
+        controller.setActive(false)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(controller.isTrackingPointer)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baselineObservers)
+        XCTAssertEqual(GooglyBlinkScheduler.shared.registeredCount, 0)
+        XCTAssertFalse(GooglyBlinkScheduler.shared.isTimerRunning)
+        XCTAssertTrue(collectAnimations(named: GooglyEyesOverlayController.wobbleAnimationKey, in: controller.containerLayer).isEmpty)
+        XCTAssertFalse(controller.triggerDropWobble(reduceMotion: false))
+
+        // setActive(true) re-subscribes pointer tracking and sleepy blink scheduler cleanly.
+        controller.setActive(true)
+        XCTAssertTrue(controller.isActive)
+        XCTAssertTrue(controller.isTrackingPointer)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baselineObservers + 1)
+        XCTAssertTrue(GooglyBlinkScheduler.shared.isTimerRunning)
+
+        controller.detach()
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, 0)
+        XCTAssertFalse(GooglyBlinkScheduler.shared.isTimerRunning)
+        XCTAssertEqual(GooglyBlinkScheduler.shared.registeredCount, 0)
+    }
+
+    @MainActor
+    func testDesktopPointerMonitorSynchronousThrottleAndRenderImageScale() throws {
+        var delivered: [NSPoint] = []
+        let observerID = DesktopPointerMonitor.shared.addObserver { point in
+            delivered.append(point)
+        }
+        defer { DesktopPointerMonitor.shared.removeObserver(observerID) }
+
+        var locationQueries = 0
+        func nextLocation(_ x: CGFloat) -> NSPoint {
+            locationQueries += 1
+            return NSPoint(x: x, y: 100)
+        }
+
+        // First event dispatches; rapid high-polling-rate events within 1/60s drop without querying location.
+        XCTAssertTrue(DesktopPointerMonitor.shared.dispatchThrottled(at: nextLocation(10), now: 100.0))
+        XCTAssertFalse(DesktopPointerMonitor.shared.dispatchThrottled(at: nextLocation(20), now: 100.002))
+        XCTAssertFalse(DesktopPointerMonitor.shared.dispatchThrottled(at: nextLocation(30), now: 100.010))
+        XCTAssertEqual(delivered.count, 1)
+        XCTAssertEqual(locationQueries, 1)
+
+        // Once >= minDispatchInterval elapses, the next event dispatches synchronously.
+        XCTAssertTrue(DesktopPointerMonitor.shared.dispatchThrottled(
+            at: nextLocation(40),
+            now: 100.0 + DesktopPointerMonitor.shared.minDispatchInterval + 0.001
+        ))
+        XCTAssertEqual(delivered.count, 2)
+        XCTAssertEqual(locationQueries, 2)
+
+        // Explicit scale is honored; nil scale caps to 1.0 only above 1600 pt.
+        let explicit1x = try XCTUnwrap(AppStoreGraphics.renderImage(size: CGSize(width: 100, height: 80), scale: 1.0) { _ in })
+        XCTAssertEqual(AppStoreGraphics.cgImage(from: explicit1x)?.width, 100)
+
+        let explicit2x = try XCTUnwrap(AppStoreGraphics.renderImage(size: CGSize(width: 1700, height: 100), scale: 2.0) { _ in })
+        XCTAssertEqual(AppStoreGraphics.cgImage(from: explicit2x)?.width, 3400)
+
+        let cappedLarge = try XCTUnwrap(AppStoreGraphics.renderImage(size: CGSize(width: 1700, height: 100), scale: nil) { _ in })
+        XCTAssertEqual(AppStoreGraphics.cgImage(from: cappedLarge)?.width, 1700)
+    }
+
     func testGooglyEyesPreviewRendersPixelsForAllStylesAndPetEstimatorClamps() throws {
         let pair = DetectedEyePair.fallbackPreviewPair
         let secondPair = DetectedEyePair(leftEyeCenter: CGPoint(x: 0.68, y: 0.52), rightEyeCenter: CGPoint(x: 0.86, y: 0.52), baseDiameter: 0.11)
@@ -379,5 +496,26 @@ final class GooglyAndFrameTests: XCTestCase {
         let length = CFDataGetLength(data)
         let bpp = max(4, image.bitsPerPixel / 8)
         return stride(from: 3, to: length, by: bpp).reduce(0) { $0 + (ptr[$1] > 8 ? 1 : 0) }
+    }
+
+    private func assertNoInfiniteAnimations(in layer: CALayer, file: StaticString = #filePath, line: UInt = #line) {
+        for key in layer.animationKeys() ?? [] {
+            if let animation = layer.animation(forKey: key) {
+                XCTAssertNotEqual(animation.repeatCount, .infinity, "Unexpected infinite animation '\(key)'", file: file, line: line)
+                XCTAssertFalse(animation.repeatCount.isInfinite, "Unexpected infinite animation '\(key)'", file: file, line: line)
+            }
+        }
+        for sublayer in layer.sublayers ?? [] {
+            assertNoInfiniteAnimations(in: sublayer, file: file, line: line)
+        }
+    }
+
+    private func collectAnimations(named key: String, in layer: CALayer) -> [CAAnimation] {
+        var found: [CAAnimation] = []
+        if let anim = layer.animation(forKey: key) { found.append(anim) }
+        for sublayer in layer.sublayers ?? [] {
+            found.append(contentsOf: collectAnimations(named: key, in: sublayer))
+        }
+        return found
     }
 }

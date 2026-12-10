@@ -13,6 +13,105 @@ struct SubjectCutoutResult: @unchecked Sendable {
     let subjectBoundsNormalized: CGRect
 }
 
+// MARK: - Byte-Bounded Tracked NSCache
+
+/// Thread-safe `NSCache` wrapper that tracks retained entry count and byte cost accurately
+/// across automatic eviction and memory-pressure purges without re-entrant lock deadlocks.
+private final class TrackedByteCache<Value: Sendable>: NSObject, NSCacheDelegate, @unchecked Sendable {
+    private final class Box: @unchecked Sendable {
+        let value: Value
+        let cost: Int
+        let generation: UInt64
+        var isAccounted = true
+
+        init(value: Value, cost: Int, generation: UInt64) {
+            self.value = value
+            self.cost = cost
+            self.generation = generation
+        }
+    }
+
+    let totalCostLimit: Int
+    let countLimit: Int
+
+    private let cache = NSCache<NSString, Box>()
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+    private var count: Int = 0
+    private var bytes: Int = 0
+
+    init(totalCostLimit: Int, countLimit: Int) {
+        self.totalCostLimit = max(1, totalCostLimit)
+        self.countLimit = max(1, countLimit)
+        super.init()
+        cache.totalCostLimit = self.totalCostLimit
+        cache.countLimit = self.countLimit
+        cache.delegate = self
+    }
+
+    var entryCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    var totalBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return bytes
+    }
+
+    func object(forKey key: String) -> Value? {
+        cache.object(forKey: key as NSString)?.value
+    }
+
+    func insert(_ value: Value, forKey key: String, cost: Int) {
+        let safeCost = max(1, cost)
+        guard safeCost <= totalCostLimit else { return }
+
+        lock.lock()
+        let gen = generation
+        let box = Box(value: value, cost: safeCost, generation: gen)
+        count += 1
+        bytes += safeCost
+        lock.unlock()
+
+        let nsKey = key as NSString
+        cache.setObject(box, forKey: nsKey, cost: safeCost)
+
+        // Guard against NSCache silently declining to retain an entry without invoking willEvictObject.
+        if cache.object(forKey: nsKey) !== box {
+            lock.lock()
+            if box.generation == generation && box.isAccounted {
+                box.isAccounted = false
+                count = max(0, count - 1)
+                bytes = max(0, bytes - safeCost)
+            }
+            lock.unlock()
+        }
+    }
+
+    func removeAll() {
+        lock.lock()
+        generation &+= 1
+        count = 0
+        bytes = 0
+        lock.unlock()
+        cache.removeAllObjects()
+    }
+
+    func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
+        guard let box = obj as? Box else { return }
+        lock.lock()
+        if box.generation == generation && box.isAccounted {
+            box.isAccounted = false
+            count = max(0, count - 1)
+            bytes = max(0, bytes - box.cost)
+        }
+        lock.unlock()
+    }
+}
+
 // MARK: - Subject Cutout Engine
 
 /// On-device Apple Vision subject segmentation, die-cut sticker renderer, and parallax
@@ -20,116 +119,247 @@ struct SubjectCutoutResult: @unchecked Sendable {
 actor SubjectCutoutEngine {
     static let shared = SubjectCutoutEngine()
     static let maxCacheEntries = 64
+    static let maxCacheBytes = 96 * 1024 * 1024
+    static let maxMaskCacheEntries = 32
+    static let maxMaskCacheBytes = 24 * 1024 * 1024
     static let minimumDimensionPixels = 32
+    static let minTargetPixelDimension: CGFloat = 64
+    static let maxTargetPixelDimension: CGFloat = 1440
 
-    private struct CacheKey: Hashable {
-        let filename, outlineHex: String
-        let pixelWidth, pixelHeight, outlineWidthTenths: Int
-        let outlineEnabled: Bool
-    }
-
-    private struct MaskCacheKey: Hashable {
-        let filename: String
-        let pixelWidth, pixelHeight: Int
-    }
-
-    private struct CachedMask {
+    private struct CachedMask: @unchecked Sendable {
         let mask: CGImage?
         let boundsNormalized: CGRect
     }
 
-    private struct LRUCache<Key: Hashable, Value> {
-        let capacity: Int
-        private var storage: [Key: Value] = [:]
-        private var order: [Key] = []
+    private let resultCache: TrackedByteCache<SubjectCutoutResult>
+    /// Byte-bounded Vision mask cache so outline color/width or mode switches skip re-running Vision.
+    private let maskCache: TrackedByteCache<CachedMask>
+    private let memoryPressureSource: DispatchSourceMemoryPressure
 
-        var count: Int { storage.count }
+    init(
+        maxCacheBytes: Int = SubjectCutoutEngine.maxCacheBytes,
+        maxMaskCacheBytes: Int = SubjectCutoutEngine.maxMaskCacheBytes,
+        maxCacheEntries: Int = SubjectCutoutEngine.maxCacheEntries,
+        maxMaskCacheEntries: Int = SubjectCutoutEngine.maxMaskCacheEntries
+    ) {
+        let results = TrackedByteCache<SubjectCutoutResult>(
+            totalCostLimit: maxCacheBytes,
+            countLimit: maxCacheEntries
+        )
+        let masks = TrackedByteCache<CachedMask>(
+            totalCostLimit: maxMaskCacheBytes,
+            countLimit: maxMaskCacheEntries
+        )
+        self.resultCache = results
+        self.maskCache = masks
 
-        mutating func value(for key: Key) -> Value? {
-            guard let hit = storage[key] else { return nil }
-            touch(key)
-            return hit
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: DispatchQueue.global(qos: .utility)
+        )
+        source.setEventHandler { [weak results, weak masks] in
+            results?.removeAll()
+            masks?.removeAll()
         }
-
-        mutating func insert(_ value: Value, for key: Key) {
-            touch(key)
-            storage[key] = value
-            while order.count > capacity { storage.removeValue(forKey: order.removeFirst()) }
-        }
-
-        mutating func removeAll() {
-            storage.removeAll()
-            order.removeAll()
-        }
-
-        private mutating func touch(_ key: Key) {
-            if let idx = order.firstIndex(of: key) { order.remove(at: idx) }
-            order.append(key)
-        }
+        source.resume()
+        self.memoryPressureSource = source
     }
 
-    private var cache = LRUCache<CacheKey, SubjectCutoutResult>(capacity: maxCacheEntries)
-    /// Bounded mask cache so outline color/width tweaks skip re-running Vision inference.
-    private var maskCache = LRUCache<MaskCacheKey, CachedMask>(capacity: 16)
+    deinit {
+        memoryPressureSource.cancel()
+    }
 
-    var cachedEntryCount: Int { cache.count }
-    var cachedMaskCount: Int { maskCache.count }
+    var cachedEntryCount: Int { resultCache.entryCount }
+    var cachedMaskCount: Int { maskCache.entryCount }
+    var cachedResultBytes: Int { resultCache.totalBytes }
+    var cachedMaskBytes: Int { maskCache.totalBytes }
+    var cachedTotalBytes: Int { resultCache.totalBytes + maskCache.totalBytes }
 
     func clearCache() {
-        cache.removeAll()
+        resultCache.removeAll()
         maskCache.removeAll()
+    }
+
+    /// Evicts both result and Vision mask caches immediately (invoked on memory pressure and in tests).
+    func handleMemoryPressure() {
+        clearCache()
     }
 
     // MARK: - Layer Extraction
 
-    func extractLayers(from image: NSImage, filename: String, settings: SubjectEffectSettings) async -> SubjectCutoutResult {
-        guard let cgImage = AppStoreGraphics.cgImage(from: image) ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              cgImage.width >= Self.minimumDimensionPixels, cgImage.height >= Self.minimumDimensionPixels else {
+    func extractLayers(
+        from image: NSImage,
+        filename: String,
+        settings: SubjectEffectSettings,
+        targetPixelSize: CGSize? = nil
+    ) async -> SubjectCutoutResult {
+        guard let rawCG = AppStoreGraphics.cgImage(from: image) ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              rawCG.width >= Self.minimumDimensionPixels, rawCG.height >= Self.minimumDimensionPixels else {
             return Self.fallbackResult(for: image)
         }
 
-        let outlineWidth = AppStoreGraphics.clampFinite(settings.stickerOutlineWidth, min: 2, max: 14, fallback: 6)
-        let key = CacheKey(
-            filename: filename,
-            outlineHex: settings.stickerOutlineColorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
-            pixelWidth: cgImage.width,
-            pixelHeight: cgImage.height,
-            outlineWidthTenths: Int((outlineWidth * 10.0).rounded()),
-            outlineEnabled: settings.stickerOutlineEnabled
-        )
-        if let cached = cache.value(for: key) { return cached }
+        let displaySize = (image.size.width > 0 && image.size.height > 0 && image.size.width.isFinite && image.size.height.isFinite)
+            ? image.size : CGSize(width: rawCG.width, height: rawCG.height)
 
-        let maskKey = MaskCacheKey(filename: filename, pixelWidth: cgImage.width, pixelHeight: cgImage.height)
+        let workingCG: CGImage
+        let workingImage: NSImage
+        if let targetPixelSize {
+            let downsampled = Self.downsampledImage(rawCG, fitting: targetPixelSize)
+            workingCG = downsampled
+            workingImage = (downsampled === rawCG) ? image : NSImage(cgImage: downsampled, size: displaySize)
+        } else {
+            workingCG = rawCG
+            workingImage = image
+        }
+
+        guard settings.mode != .none else {
+            return Self.fallbackResult(for: workingImage)
+        }
+
+        let resultKey = Self.cacheKey(filename: filename, pixelWidth: workingCG.width, pixelHeight: workingCG.height, settings: settings)
+        if let cached = resultCache.object(forKey: resultKey) { return cached }
+
+        let maskKey = "\(filename)|\(workingCG.width)x\(workingCG.height)"
         let maskEntry: CachedMask
-        if let existing = maskCache.value(for: maskKey) {
+        if let existing = maskCache.object(forKey: maskKey) {
             maskEntry = existing
         } else {
-            let detected = Self.generateForegroundMask(for: cgImage)
+            let detected = Self.generateForegroundMask(for: workingCG)
             maskEntry = CachedMask(mask: detected?.mask, boundsNormalized: detected?.boundsNormalized ?? .zero)
-            maskCache.insert(maskEntry, for: maskKey)
+            let maskCost = maskEntry.mask.map { max(1, $0.bytesPerRow * $0.height) } ?? 64
+            maskCache.insert(maskEntry, forKey: maskKey, cost: maskCost)
         }
 
         guard let mask = maskEntry.mask else {
-            let fallback = Self.fallbackResult(for: image)
-            cache.insert(fallback, for: key)
+            let fallback = Self.fallbackResult(for: workingImage)
+            resultCache.insert(fallback, forKey: resultKey, cost: Self.estimatedByteCost(of: fallback))
             return fallback
         }
 
-        let displaySize = (image.size.width > 0 && image.size.height > 0 && image.size.width.isFinite && image.size.height.isFinite)
-            ? image.size : CGSize(width: cgImage.width, height: cgImage.height)
-        let cutout = Self.renderCutoutImage(from: cgImage, mask: mask, displaySize: displaySize) ?? image
-        let sticker = Self.renderStickerImage(from: cgImage, mask: mask, settings: settings, displaySize: displaySize) ?? cutout
-        let background = Self.renderBackgroundImage(from: cgImage, mask: mask, displaySize: displaySize) ?? image
-
-        let result = SubjectCutoutResult(
-            cutoutImage: cutout,
-            stickerImage: sticker,
-            backgroundImage: background,
-            hasDetectedSubject: true,
-            subjectBoundsNormalized: maskEntry.boundsNormalized
+        let result = Self.composeLayers(
+            from: workingCG,
+            mask: mask,
+            settings: settings,
+            displaySize: displaySize,
+            boundsNormalized: maskEntry.boundsNormalized,
+            fallbackImage: workingImage
         )
-        cache.insert(result, for: key)
+        resultCache.insert(result, forKey: resultKey, cost: Self.estimatedByteCost(of: result))
         return result
+    }
+
+    // MARK: - Downsampling, Mode Composition & Cost Accounting
+
+    /// Downsamples `cgImage` aspect-preservingly to fit `targetPixelSize` clamped to `64...1440` px.
+    /// Never upscales images that already fit within the target bounds.
+    nonisolated static func downsampledImage(_ cgImage: CGImage, fitting targetPixelSize: CGSize) -> CGImage {
+        guard targetPixelSize.width.isFinite, targetPixelSize.height.isFinite,
+              targetPixelSize.width > 0, targetPixelSize.height > 0 else {
+            return cgImage
+        }
+        let maxW = AppStoreGraphics.clamp(targetPixelSize.width, min: minTargetPixelDimension, max: maxTargetPixelDimension)
+        let maxH = AppStoreGraphics.clamp(targetPixelSize.height, min: minTargetPixelDimension, max: maxTargetPixelDimension)
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        let scale = min(1.0, min(maxW / srcW, maxH / srcH))
+        guard scale < 0.999 else { return cgImage }
+
+        let dstW = max(1, Int((srcW * scale).rounded()))
+        let dstH = max(1, Int((srcH * scale).rounded()))
+        guard dstW < cgImage.width || dstH < cgImage.height,
+              let ctx = CGContext(
+                  data: nil,
+                  width: dstW,
+                  height: dstH,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: AppStoreGraphics.sRGBColorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return cgImage
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+        return ctx.makeImage() ?? cgImage
+    }
+
+    /// Renders only the layer images required by `settings.mode`, skipping unused CI pipelines.
+    nonisolated static func composeLayers(
+        from cgImage: CGImage,
+        mask: CGImage,
+        settings: SubjectEffectSettings,
+        displaySize: CGSize? = nil,
+        boundsNormalized: CGRect = .zero,
+        fallbackImage: NSImage? = nil
+    ) -> SubjectCutoutResult {
+        let resolvedSize = displaySize ?? CGSize(width: cgImage.width, height: cgImage.height)
+        let fallback = fallbackImage ?? NSImage(cgImage: cgImage, size: resolvedSize)
+
+        switch settings.mode {
+        case .none:
+            return fallbackResult(for: fallback)
+
+        case .cutoutSticker:
+            let cutout = renderCutoutImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
+            let sticker = renderStickerImage(from: cgImage, mask: mask, settings: settings, displaySize: resolvedSize) ?? cutout
+            // Skip synthesizing the blurred parallax background in sticker mode.
+            return SubjectCutoutResult(
+                cutoutImage: cutout,
+                stickerImage: sticker,
+                backgroundImage: cutout,
+                hasDetectedSubject: true,
+                subjectBoundsNormalized: boundsNormalized
+            )
+
+        case .depthParallax:
+            let cutout = renderCutoutImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
+            let background = renderBackgroundImage(from: cgImage, mask: mask, displaySize: resolvedSize) ?? fallback
+            // Skip synthesizing the dilated die-cut sticker in 3D parallax mode.
+            return SubjectCutoutResult(
+                cutoutImage: cutout,
+                stickerImage: cutout,
+                backgroundImage: background,
+                hasDetectedSubject: true,
+                subjectBoundsNormalized: boundsNormalized
+            )
+        }
+    }
+
+    /// Sums exact `bytesPerRow * height` across distinct retained images in a cutout result.
+    nonisolated static func estimatedByteCost(of result: SubjectCutoutResult) -> Int {
+        var seenImages: Set<ObjectIdentifier> = []
+        var seenCGImages: Set<ObjectIdentifier> = []
+        var total = 0
+        for image in [result.cutoutImage, result.stickerImage, result.backgroundImage] {
+            guard seenImages.insert(ObjectIdentifier(image)).inserted else { continue }
+            if let cg = AppStoreGraphics.cgImage(from: image) ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                guard seenCGImages.insert(ObjectIdentifier(cg)).inserted else { continue }
+                total += max(1, cg.bytesPerRow * cg.height)
+            } else {
+                let w = max(1, Int(image.size.width.rounded()))
+                let h = max(1, Int(image.size.height.rounded()))
+                total += max(1, w * h * 4)
+            }
+        }
+        return max(1, total)
+    }
+
+    private nonisolated static func cacheKey(
+        filename: String,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        settings: SubjectEffectSettings
+    ) -> String {
+        switch settings.mode {
+        case .cutoutSticker:
+            let outlineEnabled = settings.stickerOutlineEnabled
+            let outlineWidth = AppStoreGraphics.clampFinite(settings.stickerOutlineWidth, min: 2, max: 14, fallback: 6)
+            let outlineTenths = outlineEnabled ? Int((outlineWidth * 10.0).rounded()) : 0
+            let outlineHex = outlineEnabled ? settings.stickerOutlineColorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() : ""
+            return "\(settings.mode.rawValue)|\(filename)|\(pixelWidth)x\(pixelHeight)|\(outlineEnabled ? 1 : 0)|\(outlineHex)|\(outlineTenths)"
+        case .depthParallax, .none:
+            return "\(settings.mode.rawValue)|\(filename)|\(pixelWidth)x\(pixelHeight)"
+        }
     }
 
     // MARK: - Deterministic Renderers
@@ -342,6 +572,16 @@ final class SubjectParallaxOverlayController {
     nonisolated static let maxForegroundShift: CGFloat = 9.0
     nonisolated static let maxBackgroundShift: CGFloat = 4.0
     nonisolated static let maxTiltDegrees: CGFloat = 3.5
+    nonisolated static let foregroundShiftDeadband: CGFloat = 0.1
+    nonisolated static let tiltDegreesDeadband: CGFloat = 0.05
+
+    private struct AppliedPose {
+        let foreground: CGPoint
+        let tiltX: CGFloat
+        let tiltY: CGFloat
+
+        static let zero = AppliedPose(foreground: .zero, tiltX: 0, tiltY: 0)
+    }
 
     let containerLayer = CALayer()
     let backgroundLayer = CALayer()
@@ -353,9 +593,12 @@ final class SubjectParallaxOverlayController {
     private weak var hostView: NSView?
     private var pointerObserverID: UUID?
     private var reduceMotionObserver: NSObjectProtocol?
+    private var lastAppliedPose: AppliedPose?
 
+    private(set) var isActive: Bool = true
     private(set) var parallaxStrength: CGFloat = 1.0
     private(set) var currentFrame: CGRect = .zero
+    private(set) var committedTransformCount: Int = 0
 
     var isAttached: Bool { containerLayer.superlayer != nil }
     var isTrackingPointer: Bool { pointerObserverID != nil }
@@ -372,6 +615,14 @@ final class SubjectParallaxOverlayController {
     }
 
     // MARK: - Lifecycle
+
+    /// Gates pointer tracking against window occlusion/runtime activity. When inactive,
+    /// immediately unsubscribes from `DesktopPointerMonitor.shared` while freezing the current pose.
+    func setActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        updateSubscriptions()
+    }
 
     func attach(to hostView: NSView, backgroundImage: NSImage, foregroundImage: NSImage, frame: NSRect? = nil, strength: CGFloat = 1.0) {
         hostView.wantsLayer = true
@@ -408,18 +659,21 @@ final class SubjectParallaxOverlayController {
             if reduced {
                 applyIdentityTransforms()
             } else {
-                containerLayer.sublayerTransform = Self.perspectiveTransform()
+                containerLayer.sublayerTransform = Self.makePerspectiveTransform()
                 backgroundLayer.transform = CATransform3DIdentity
                 foregroundLayer.transform = CATransform3DIdentity
             }
         }
+        lastAppliedPose = .zero
     }
 
     func updateFrame(_ frame: CGRect) {
         currentFrame = frame
+        let reduced = effectiveReduceMotion
         withoutImplicitActions {
             containerLayer.frame = frame
-            layoutSublayers(for: containerLayer.bounds, reduceMotion: effectiveReduceMotion)
+            layoutSublayers(for: containerLayer.bounds, reduceMotion: reduced)
+            containerLayer.sublayerTransform = reduced ? CATransform3DIdentity : Self.makePerspectiveTransform()
         }
     }
 
@@ -435,6 +689,7 @@ final class SubjectParallaxOverlayController {
         }
         hostView = nil
         currentFrame = .zero
+        lastAppliedPose = nil
         updateSubscriptions()
     }
 
@@ -446,19 +701,28 @@ final class SubjectParallaxOverlayController {
             snapToIdentityImmediately()
             return
         }
+        guard isActive else { return }
         guard let windowFrame = explicitWindowFrame ?? windowFrameProvider?() ?? hostWindow()?.frame else { return }
 
         let offsets = Self.parallaxOffsets(pointerInScreen: screenPoint, windowFrame: windowFrame, strength: parallaxStrength, reduceMotion: false)
+        if let last = lastAppliedPose {
+            let shiftDelta = hypot(offsets.foreground.x - last.foreground.x, offsets.foreground.y - last.foreground.y)
+            let tiltDelta = max(abs(offsets.tiltX - last.tiltX), abs(offsets.tiltY - last.tiltY))
+            if shiftDelta < Self.foregroundShiftDeadband && tiltDelta < Self.tiltDegreesDeadband {
+                return
+            }
+        }
+
         var tilt = CATransform3DIdentity
         if offsets.tiltX != 0 { tilt = CATransform3DRotate(tilt, offsets.tiltX * .pi / 180.0, 1, 0, 0) }
         if offsets.tiltY != 0 { tilt = CATransform3DRotate(tilt, offsets.tiltY * .pi / 180.0, 0, 1, 0) }
 
         withoutImplicitActions {
-            layoutSublayers(for: containerLayer.bounds, reduceMotion: false)
-            containerLayer.sublayerTransform = Self.perspectiveTransform()
             backgroundLayer.transform = CATransform3DTranslate(tilt, offsets.background.x, offsets.background.y, 0)
             foregroundLayer.transform = CATransform3DTranslate(tilt, offsets.foreground.x, offsets.foreground.y, 0)
         }
+        lastAppliedPose = AppliedPose(foreground: offsets.foreground, tiltX: offsets.tiltX, tiltY: offsets.tiltY)
+        committedTransformCount += 1
     }
 
     func snapToIdentityImmediately() {
@@ -466,6 +730,7 @@ final class SubjectParallaxOverlayController {
             layoutSublayers(for: containerLayer.bounds, reduceMotion: true)
             applyIdentityTransforms()
         }
+        lastAppliedPose = .zero
     }
 
     /// Computes bounded 3D depth parallax offsets and tilt angles (strictly zero under Reduce Motion).
@@ -490,6 +755,12 @@ final class SubjectParallaxOverlayController {
         return (CGPoint(x: nx * fg, y: ny * fg), CGPoint(x: -nx * bg, y: -ny * bg), -ny * tilt, nx * tilt)
     }
 
+    nonisolated static func makePerspectiveTransform() -> CATransform3D {
+        var t = CATransform3DIdentity
+        t.m34 = perspectiveM34
+        return t
+    }
+
     // MARK: - Private Helpers
 
     private func updateSubscriptions() {
@@ -504,7 +775,7 @@ final class SubjectParallaxOverlayController {
             reduceMotionObserver = nil
         }
 
-        let shouldTrack = isAttached && !effectiveReduceMotion
+        let shouldTrack = isAttached && isActive && !effectiveReduceMotion
         if shouldTrack && pointerObserverID == nil {
             pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: false) { [weak self] pt in
                 self?.updateParallax(forScreenPoint: pt)
@@ -517,7 +788,15 @@ final class SubjectParallaxOverlayController {
 
     private func handleReduceMotionChange() {
         updateSubscriptions()
-        if effectiveReduceMotion { snapToIdentityImmediately() }
+        if effectiveReduceMotion {
+            snapToIdentityImmediately()
+        } else if isAttached {
+            withoutImplicitActions {
+                layoutSublayers(for: containerLayer.bounds, reduceMotion: false)
+                containerLayer.sublayerTransform = Self.makePerspectiveTransform()
+            }
+            lastAppliedPose = .zero
+        }
     }
 
     private func layoutSublayers(for bounds: CGRect, reduceMotion: Bool) {
@@ -543,12 +822,6 @@ final class SubjectParallaxOverlayController {
         CATransaction.setDisableActions(true)
         body()
         CATransaction.commit()
-    }
-
-    private nonisolated static func perspectiveTransform() -> CATransform3D {
-        var t = CATransform3DIdentity
-        t.m34 = perspectiveM34
-        return t
     }
 
     private func hostWindow() -> NSWindow? {
