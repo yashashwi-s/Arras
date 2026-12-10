@@ -9,19 +9,55 @@ enum FrameMaterialRenderer {
 
     // MARK: - Bounded Image Cache
 
-    private final class CachedImage: @unchecked Sendable {
-        let image: CGImage
-        init(_ image: CGImage) { self.image = image }
+    private final class MaterialImageCache: @unchecked Sendable {
+        static let shared = MaterialImageCache()
+
+        private final class Entry: @unchecked Sendable {
+            let image: CGImage
+            init(_ image: CGImage) { self.image = image }
+        }
+
+        private let cache: NSCache<NSString, Entry>
+        private let memoryPressureSource: DispatchSourceMemoryPressure
+
+        private init() {
+            let cache = NSCache<NSString, Entry>()
+            cache.countLimit = 48
+            cache.totalCostLimit = 64 * 1024 * 1024
+            self.cache = cache
+
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: DispatchQueue.global(qos: .utility)
+            )
+            self.memoryPressureSource = source
+            source.setEventHandler { [weak self] in
+                self?.removeAll()
+            }
+            source.resume()
+        }
+
+        func image(forKey key: String) -> CGImage? {
+            cache.object(forKey: key as NSString)?.image
+        }
+
+        func insert(_ image: CGImage, forKey key: String) {
+            let cost = max(1, image.bytesPerRow * image.height)
+            cache.setObject(Entry(image), forKey: key as NSString, cost: cost)
+        }
+
+        func removeAll() {
+            cache.removeAllObjects()
+        }
     }
 
-    private static let cache: NSCache<NSString, CachedImage> = {
-        let c = NSCache<NSString, CachedImage>()
-        c.countLimit = 48
-        c.totalCostLimit = 64 * 1024 * 1024
-        return c
-    }()
+    static func clearCache() {
+        MaterialImageCache.shared.removeAll()
+    }
 
-    static func clearCache() { cache.removeAllObjects() }
+    static func handleMemoryPressure() {
+        MaterialImageCache.shared.removeAll()
+    }
 
     // MARK: - Frame Padding & Silhouette Masks
 
@@ -66,8 +102,8 @@ enum FrameMaterialRenderer {
               outerSize.width > 2, outerSize.height > 2 else { return nil }
 
         let safeScale = AppStoreGraphics.clampFinite(scale, min: 1.0, max: 3.0, fallback: 2.0)
-        let key = "\(material.rawValue)|\(Int(outerSize.width.rounded()))x\(Int(outerSize.height.rounded()))|\(Int(photoRect.minX.rounded())),\(Int(photoRect.minY.rounded())),\(Int(photoRect.width.rounded()))x\(Int(photoRect.height.rounded()))|\(seed.uuidString)|\(Int((safeScale * 10).rounded()))" as NSString
-        if let cached = cache.object(forKey: key) { return cached.image }
+        let key = "\(material.rawValue)|\(Int(outerSize.width.rounded()))x\(Int(outerSize.height.rounded()))|\(Int(photoRect.minX.rounded())),\(Int(photoRect.minY.rounded())),\(Int(photoRect.width.rounded()))x\(Int(photoRect.height.rounded()))|\(seed.uuidString)|\(Int((safeScale * 10).rounded()))"
+        if let cached = MaterialImageCache.shared.image(forKey: key) { return cached }
         guard let ctx = AppStoreGraphics.makeBitmapContext(size: outerSize, scale: safeScale) else { return nil }
 
         let outer = CGRect(origin: .zero, size: outerSize)
@@ -85,7 +121,7 @@ enum FrameMaterialRenderer {
         }
 
         guard let rendered = ctx.makeImage() else { return nil }
-        cache.setObject(CachedImage(rendered), forKey: key, cost: rendered.width * rendered.height * 4)
+        MaterialImageCache.shared.insert(rendered, forKey: key)
         return rendered
     }
 

@@ -13,9 +13,62 @@ final class HangingFrameOverlayController {
     let overlayLayer: CALayer = {
         let layer = CALayer()
         layer.masksToBounds = false
+        layer.contentsGravity = .resize
         layer.zPosition = 80
         return layer
     }()
+
+    // MARK: - Bounded Hardware Cache
+
+    private final class HardwareImageCache: @unchecked Sendable {
+        static let shared = HardwareImageCache()
+
+        private final class Entry: @unchecked Sendable {
+            let image: CGImage
+            init(_ image: CGImage) { self.image = image }
+        }
+
+        private let cache: NSCache<NSString, Entry>
+        private let memoryPressureSource: DispatchSourceMemoryPressure
+
+        private init() {
+            let cache = NSCache<NSString, Entry>()
+            cache.countLimit = 96
+            cache.totalCostLimit = 16 * 1024 * 1024
+            self.cache = cache
+
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: DispatchQueue.global(qos: .utility)
+            )
+            self.memoryPressureSource = source
+            source.setEventHandler { [weak self] in
+                self?.removeAll()
+            }
+            source.resume()
+        }
+
+        func image(forKey key: String) -> CGImage? {
+            cache.object(forKey: key as NSString)?.image
+        }
+
+        func insert(_ image: CGImage, forKey key: String) {
+            let cost = max(1, image.bytesPerRow * image.height)
+            cache.setObject(Entry(image), forKey: key as NSString, cost: cost)
+        }
+
+        func removeAll() {
+            cache.removeAllObjects()
+        }
+    }
+
+    nonisolated static func clearCache() {
+        HardwareImageCache.shared.removeAll()
+    }
+
+    nonisolated static func handleMemoryPressure() {
+        HardwareImageCache.shared.removeAll()
+    }
 
     private weak var containerLayer: CALayer?
     private(set) var activeSettings: HangingFrameSettings?
@@ -60,9 +113,124 @@ final class HangingFrameOverlayController {
         Self.effectiveTiltDegrees(baseTilt: baseTilt, settings: settings, widgetID: widgetID)
     }
 
-    func update(settings: HangingFrameSettings?, photoRect: CGRect, outerFrameRect: CGRect, widgetID: UUID, backingScale: CGFloat) {
+    /// Returns the tight bounding rectangle around the physical hanging hardware itself,
+    /// avoiding a full widget-sized transparent backing store.
+    nonisolated static func hardwareFrameRect(
+        for hardware: HangingHardwareKind,
+        photoRect: CGRect,
+        outerFrameRect: CGRect
+    ) -> CGRect {
         _ = photoRect
+        guard hardware != .none,
+              outerFrameRect.width.isFinite, outerFrameRect.height.isFinite,
+              outerFrameRect.minX.isFinite, outerFrameRect.maxY.isFinite,
+              outerFrameRect.width > 4, outerFrameRect.height > 4 else {
+            return .zero
+        }
+
+        switch hardware {
+        case .none:
+            return .zero
+
+        case .pushpin:
+            return CGRect(x: outerFrameRect.midX - 20, y: outerFrameRect.maxY - 18, width: 40, height: 36)
+
+        case .fridgeMagnet:
+            return CGRect(x: outerFrameRect.midX - 20, y: outerFrameRect.maxY - 24, width: 40, height: 38)
+
+        case .bulldogClip:
+            let jawW = AppStoreGraphics.clamp(outerFrameRect.width * 0.14, min: 24, max: 34)
+            let halfW = ceil(jawW * 0.5 + 7)
+            return CGRect(x: outerFrameRect.midX - halfW, y: outerFrameRect.maxY - 18, width: halfW * 2, height: 44)
+
+        case .washiTape:
+            let length = AppStoreGraphics.clamp(outerFrameRect.width * 0.22, min: 24, max: 44)
+            let width = AppStoreGraphics.clamp(outerFrameRect.width * 0.055, min: 9.5, max: 13.5)
+            let maxAngle: CGFloat = 0.44
+            let halfExtentX = (length * 0.5 + 0.5) * cos(0.32) + (width * 0.5) * sin(maxAngle)
+            let halfExtentY = (length * 0.5 + 0.5) * sin(maxAngle) + (width * 0.5) * cos(0.32)
+            let padX = ceil(max(0, halfExtentX - length * 0.26) + 4.0)
+            let top = ceil(halfExtentY - 1.5 + 3.0)
+            let bottom = ceil(halfExtentY + 1.5 + 4.5)
+            return CGRect(
+                x: outerFrameRect.minX - padX,
+                y: outerFrameRect.maxY - bottom,
+                width: outerFrameRect.width + padX * 2,
+                height: bottom + top
+            )
+
+        case .nailAndString:
+            let nailOffsetY = AppStoreGraphics.clamp(outerFrameRect.width * 0.10, min: 16, max: 25)
+            let inset = AppStoreGraphics.clamp(outerFrameRect.width * 0.14, min: 10, max: 28)
+            let leftX = min(outerFrameRect.minX + inset - 7, outerFrameRect.midX - 12)
+            let rightX = max(outerFrameRect.maxX - inset + 8, outerFrameRect.midX + 12)
+            let bottom: CGFloat = 10
+            let top = ceil(nailOffsetY + 9)
+            return CGRect(
+                x: leftX,
+                y: outerFrameRect.maxY - bottom,
+                width: max(24, rightX - leftX),
+                height: bottom + top
+            )
+        }
+    }
+
+    private nonisolated static func widthBucket(for kind: HangingHardwareKind, outerWidth: CGFloat) -> Int {
+        switch kind {
+        case .none, .pushpin, .fridgeMagnet:
+            return 0
+        case .bulldogClip:
+            // Jaw width clamps outside 171...244 pt, so reuse one entry across larger/smaller widths.
+            let effective = AppStoreGraphics.clamp(outerWidth, min: 171, max: 244)
+            return Int((effective / 4.0).rounded()) * 4
+        case .nailAndString, .washiTape:
+            guard outerWidth >= 32 else { return max(1, Int(outerWidth.rounded())) }
+            return Int((outerWidth / 4.0).rounded()) * 4
+        }
+    }
+
+    private nonisolated static func cachedHardwareImage(
+        kind: HangingHardwareKind,
+        outerFrameRect: CGRect,
+        widgetID: UUID,
+        scale: CGFloat
+    ) -> CGImage? {
+        let bucket = widthBucket(for: kind, outerWidth: outerFrameRect.width)
+        let scaleTenths = Int((scale * 10).rounded())
+        let cacheKey = "\(kind.rawValue)|\(bucket)|\(scaleTenths)|\(widgetID.uuidString)"
+        if let cached = HardwareImageCache.shared.image(forKey: cacheKey) {
+            return cached
+        }
+
+        let canonicalWidth: CGFloat = bucket > 0 ? max(8, CGFloat(bucket)) : 200
+        let canonicalOuter = CGRect(x: 0, y: 0, width: canonicalWidth, height: max(8, outerFrameRect.height))
+        let canonicalHardwareRect = hardwareFrameRect(for: kind, photoRect: canonicalOuter, outerFrameRect: canonicalOuter)
+        guard canonicalHardwareRect.width > 1, canonicalHardwareRect.height > 1 else { return nil }
+
+        let localOuter = canonicalOuter.offsetBy(dx: -canonicalHardwareRect.minX, dy: -canonicalHardwareRect.minY)
+        guard let rendered = renderHardwareImage(
+            kind: kind,
+            canvasSize: canonicalHardwareRect.size,
+            outerFrameRect: localOuter,
+            widgetID: widgetID,
+            scale: scale
+        ) else {
+            return nil
+        }
+
+        HardwareImageCache.shared.insert(rendered, forKey: cacheKey)
+        return rendered
+    }
+
+    func update(settings: HangingFrameSettings?, photoRect: CGRect, outerFrameRect: CGRect, widgetID: UUID, backingScale: CGFloat) {
         guard let settings, settings.isActive, outerFrameRect.width > 4, outerFrameRect.height > 4 else {
+            activeSettings = nil
+            withoutActions { overlayLayer.contents = nil; overlayLayer.isHidden = true }
+            return
+        }
+
+        let hardwareRect = Self.hardwareFrameRect(for: settings.hardware, photoRect: photoRect, outerFrameRect: outerFrameRect)
+        guard hardwareRect.width > 1, hardwareRect.height > 1 else {
             activeSettings = nil
             withoutActions { overlayLayer.contents = nil; overlayLayer.isHidden = true }
             return
@@ -70,19 +238,15 @@ final class HangingFrameOverlayController {
 
         activeSettings = settings
         let scale = AppStoreGraphics.clampFinite(backingScale, min: 1.0, max: 3.0, fallback: 2.0)
-        let marginX: CGFloat = 18, marginBottom: CGFloat = 8, marginTop = settings.hardware.topClearance + 10
-        let overlayFrame = CGRect(
-            x: outerFrameRect.minX - marginX, y: outerFrameRect.minY - marginBottom,
-            width: outerFrameRect.width + marginX * 2, height: outerFrameRect.height + marginBottom + marginTop
-        )
-        let rendered = Self.renderHardwareImage(
-            kind: settings.hardware, canvasSize: overlayFrame.size,
-            outerFrameRect: CGRect(x: marginX, y: marginBottom, width: outerFrameRect.width, height: outerFrameRect.height),
-            widgetID: widgetID, scale: scale
+        let rendered = Self.cachedHardwareImage(
+            kind: settings.hardware,
+            outerFrameRect: outerFrameRect,
+            widgetID: widgetID,
+            scale: scale
         )
         withoutActions {
             overlayLayer.isHidden = false
-            overlayLayer.frame = overlayFrame
+            overlayLayer.frame = hardwareRect
             overlayLayer.contentsScale = scale
             overlayLayer.contents = rendered
         }

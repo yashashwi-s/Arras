@@ -8,6 +8,132 @@ import Foundation
 /// Analog film rendering, stock framing, and real-time chemical development for Arras Pro Film Lab.
 enum FilmLabEngine {
 
+    // MARK: - Completed Print Cache
+
+    private final class FilmPrintCacheKey: NSObject, @unchecked Sendable {
+        let seed: UUID
+        let stock: FilmStockKind
+        let caption: String
+        let widthBucket: Int
+        let heightBucket: Int
+        let scaleTenths: Int
+        let extraImageCount: Int
+        private let cachedHash: Int
+
+        init(
+            seed: UUID,
+            stock: FilmStockKind,
+            caption: String,
+            widthBucket: Int,
+            heightBucket: Int,
+            scaleTenths: Int,
+            extraImageCount: Int
+        ) {
+            self.seed = seed
+            self.stock = stock
+            self.caption = caption
+            self.widthBucket = widthBucket
+            self.heightBucket = heightBucket
+            self.scaleTenths = scaleTenths
+            self.extraImageCount = extraImageCount
+
+            var hasher = Hasher()
+            hasher.combine(seed)
+            hasher.combine(stock.rawValue)
+            hasher.combine(caption)
+            hasher.combine(widthBucket)
+            hasher.combine(heightBucket)
+            hasher.combine(scaleTenths)
+            hasher.combine(extraImageCount)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? FilmPrintCacheKey else { return false }
+            return seed == other.seed
+                && stock == other.stock
+                && caption == other.caption
+                && widthBucket == other.widthBucket
+                && heightBucket == other.heightBucket
+                && scaleTenths == other.scaleTenths
+                && extraImageCount == other.extraImageCount
+        }
+    }
+
+    private final class CompletedPrintCache: @unchecked Sendable {
+        static let shared = CompletedPrintCache()
+
+        private struct WeakImage {
+            weak var value: NSImage?
+        }
+
+        private final class Entry: @unchecked Sendable {
+            let rendered: NSImage
+            weak var sourceImage: NSImage?
+            let extraImages: [WeakImage]
+
+            init(rendered: NSImage, sourceImage: NSImage, extraImages: [NSImage]) {
+                self.rendered = rendered
+                self.sourceImage = sourceImage
+                self.extraImages = extraImages.map { WeakImage(value: $0) }
+            }
+
+            func matches(sourceImage: NSImage, extraImages: [NSImage]) -> Bool {
+                guard self.sourceImage === sourceImage,
+                      self.extraImages.count == extraImages.count else {
+                    return false
+                }
+                return zip(self.extraImages, extraImages).allSatisfy { $0.value === $1 }
+            }
+        }
+
+        private let cache: NSCache<FilmPrintCacheKey, Entry>
+        private let memoryPressureSource: DispatchSourceMemoryPressure
+
+        private init() {
+            let cache = NSCache<FilmPrintCacheKey, Entry>()
+            cache.countLimit = 32
+            cache.totalCostLimit = 32 * 1024 * 1024
+            self.cache = cache
+
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: DispatchQueue.global(qos: .utility)
+            )
+            self.memoryPressureSource = source
+            source.setEventHandler { [weak self] in
+                self?.removeAll()
+            }
+            source.resume()
+        }
+
+        func image(forKey key: FilmPrintCacheKey, sourceImage: NSImage, extraImages: [NSImage]) -> NSImage? {
+            guard let entry = cache.object(forKey: key),
+                  entry.matches(sourceImage: sourceImage, extraImages: extraImages) else {
+                return nil
+            }
+            return entry.rendered
+        }
+
+        func insert(_ rendered: NSImage, forKey key: FilmPrintCacheKey, sourceImage: NSImage, extraImages: [NSImage], cost: Int) {
+            cache.setObject(Entry(rendered: rendered, sourceImage: sourceImage, extraImages: extraImages), forKey: key, cost: max(1, cost))
+        }
+
+        func removeAll() {
+            cache.removeAllObjects()
+        }
+    }
+
+    static func clearCache() {
+        CompletedPrintCache.shared.removeAll()
+    }
+
+    static func handleMemoryPressure() {
+        CompletedPrintCache.shared.removeAll()
+    }
+
     // MARK: - Stock Border Geometry
 
     static func stockBorderInsets(for stock: FilmStockKind, photoSize: CGSize) -> NSEdgeInsets {
@@ -36,15 +162,37 @@ enum FilmLabEngine {
         settings: FilmLabSettings,
         progress: Double,
         outerSize: CGSize,
-        seed: UUID
+        seed: UUID,
+        scale: CGFloat? = nil
     ) -> NSImage? {
         guard outerSize.width >= 2, outerSize.height >= 2,
               outerSize.width.isFinite, outerSize.height.isFinite else { return nil }
 
         let clampedProgress = AppStoreGraphics.clamp(progress.isFinite ? progress : 1.0, min: 0.0, max: 1.0)
-        let scale: CGFloat = max(outerSize.width, outerSize.height) > 1200 ? 1.0 : 2.0
+        let defaultScale: CGFloat = max(outerSize.width, outerSize.height) > 1200 ? 1.0 : 2.0
+        let resolvedScale: CGFloat = scale.map {
+            AppStoreGraphics.clampFinite($0, min: 1.0, max: 3.0, fallback: defaultScale)
+        } ?? defaultScale
 
-        return AppStoreGraphics.renderImage(size: outerSize, scale: scale) { ctx in
+        let sanitizedCaption = FilmLabSettings.sanitizeCaption(settings.caption)
+        let cacheKey: FilmPrintCacheKey? = clampedProgress >= 1.0
+            ? FilmPrintCacheKey(
+                seed: seed,
+                stock: settings.stock,
+                caption: sanitizedCaption ?? "",
+                widthBucket: Int(outerSize.width.rounded()),
+                heightBucket: Int(outerSize.height.rounded()),
+                scaleTenths: Int((resolvedScale * 10).rounded()),
+                extraImageCount: extraImages.count
+            )
+            : nil
+
+        if let cacheKey,
+           let cached = CompletedPrintCache.shared.image(forKey: cacheKey, sourceImage: image, extraImages: extraImages) {
+            return cached
+        }
+
+        let renderedImage = AppStoreGraphics.renderImage(size: outerSize, scale: resolvedScale) { ctx in
             let outerRect = CGRect(origin: .zero, size: outerSize)
             let insets = stockBorderInsets(for: settings.stock, photoSize: outerSize)
             let innerRect = CGRect(
@@ -56,7 +204,7 @@ enum FilmLabEngine {
             drawStockPaperBase(in: ctx, outerRect: outerRect, innerRect: innerRect, stock: settings.stock, seed: seed)
 
             for (index, panel) in panels(for: settings.stock, innerRect: innerRect, pool: [image] + extraImages).enumerated() {
-                drawPhotoAperture(in: ctx, panel: panel, stock: settings.stock, progress: clampedProgress, scale: scale, seed: seed, panelIndex: index)
+                drawPhotoAperture(in: ctx, panel: panel, stock: settings.stock, progress: clampedProgress, scale: resolvedScale, seed: seed, panelIndex: index)
             }
 
             if settings.stock == .halfFramePair {
@@ -66,7 +214,7 @@ enum FilmLabEngine {
             let isTomorrowBlank = settings.developSpeed == .tomorrow && clampedProgress < 0.05
             if settings.developSpeed == .tomorrow && clampedProgress <= 0.0001 {
                 drawTomorrowChinLabel(in: ctx, outerRect: outerRect, chinHeight: insets.bottom, stock: settings.stock)
-            } else if !isTomorrowBlank, insets.bottom >= 18, let caption = FilmLabSettings.sanitizeCaption(settings.caption) {
+            } else if !isTomorrowBlank, insets.bottom >= 18, let caption = sanitizedCaption {
                 drawChinCaption(caption, in: ctx, outerRect: outerRect, chinHeight: insets.bottom, stock: settings.stock, progress: clampedProgress)
             }
 
@@ -76,6 +224,20 @@ enum FilmLabEngine {
             ctx.setLineWidth(1.0)
             ctx.strokePath()
         }
+        guard let rendered = renderedImage else { return nil }
+
+        if let cacheKey {
+            let cost: Int = {
+                if let cg = AppStoreGraphics.cgImage(from: rendered) {
+                    return cg.bytesPerRow * cg.height
+                }
+                let pw = max(1, Int((outerSize.width * resolvedScale).rounded()))
+                let ph = max(1, Int((outerSize.height * resolvedScale).rounded()))
+                return pw * ph * 4
+            }()
+            CompletedPrintCache.shared.insert(rendered, forKey: cacheKey, sourceImage: image, extraImages: extraImages, cost: cost)
+        }
+        return rendered
     }
 
     // MARK: - Panel Layout
@@ -518,12 +680,13 @@ final class FilmDevelopmentScheduler {
     private let calendar: Calendar
     private var trackedItems: [UUID: FilmLabSettings] = [:]
     private var lastDeliveredProgress: [UUID: Double] = [:]
-    private var tickTimer: Timer?
-    private var wakeTimer: Timer?
+    nonisolated(unsafe) private var tickTimer: Timer?
+    nonisolated(unsafe) private var wakeTimer: Timer?
     private(set) var nextMorningWakeDate: Date?
     nonisolated(unsafe) private var wakeObservers: [NSObjectProtocol] = []
 
     var isTicking: Bool { tickTimer != nil }
+    var tickTimerTolerance: TimeInterval? { tickTimer?.tolerance }
     var hasScheduledMorningWake: Bool { wakeTimer != nil }
     var trackedCount: Int { trackedItems.count }
 
@@ -532,7 +695,7 @@ final class FilmDevelopmentScheduler {
         let center = NSWorkspace.shared.notificationCenter
         wakeObservers = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                Self.runOnMain {
                     guard let self, !self.trackedItems.isEmpty else { return }
                     self.evaluateTick(now: Date())
                 }
@@ -541,13 +704,15 @@ final class FilmDevelopmentScheduler {
     }
 
     deinit {
+        tickTimer?.invalidate()
+        wakeTimer?.invalidate()
         let center = NSWorkspace.shared.notificationCenter
         for token in wakeObservers { center.removeObserver(token) }
     }
 
-    func sync(items: [(id: UUID, settings: FilmLabSettings)], now: Date = Date()) {
+    func sync(items: [(id: UUID, settings: FilmLabSettings)], pausedIDs: Set<UUID> = [], now: Date = Date()) {
         var nextTracked: [UUID: FilmLabSettings] = [:], nextLast: [UUID: Double] = [:]
-        for entry in items {
+        for entry in items where !pausedIDs.contains(entry.id) {
             let p = entry.settings.developmentProgress(at: now, calendar: calendar)
             if p < 1.0 {
                 nextTracked[entry.id] = entry.settings
@@ -625,7 +790,7 @@ final class FilmDevelopmentScheduler {
 
         if needsTick {
             if tickTimer == nil {
-                tickTimer = makeTimer(interval: 1.0, tolerance: 0.2, repeats: true) { $0.evaluateTick(now: Date()) }
+                tickTimer = makeTimer(interval: 1.0, tolerance: 0.25, repeats: true) { $0.evaluateTick(now: Date()) }
             }
         } else {
             tickTimer?.invalidate(); tickTimer = nil
@@ -648,11 +813,21 @@ final class FilmDevelopmentScheduler {
 
     private func makeTimer(interval: TimeInterval, tolerance: TimeInterval, repeats: Bool, action: @escaping @MainActor (FilmDevelopmentScheduler) -> Void) -> Timer {
         let timer = Timer(timeInterval: interval, repeats: repeats) { [weak self] _ in
-            Task { @MainActor [weak self] in if let self { action(self) } }
+            Self.runOnMain {
+                if let self { action(self) }
+            }
         }
         timer.tolerance = tolerance
         RunLoop.main.add(timer, forMode: .common)
         return timer
+    }
+
+    private nonisolated static func runOnMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            Task { @MainActor in work() }
+        }
     }
 
     private func invalidateTimers() {

@@ -242,9 +242,85 @@ final class SetupAutomationTests: XCTestCase {
         XCTAssertFalse(controller.hasAppearanceObserver)
         XCTAssertFalse(controller.hasScheduledTimeTransition)
         XCTAssertFalse(controller.hasWakeObserver)
+        XCTAssertFalse(controller.hasTimeZoneObserver)
+        XCTAssertFalse(controller.hasSystemClockObserver)
         currentAppearance = .light
         XCTAssertFalse(controller.evaluateAndApply())
         XCTAssertEqual(activatedIDs, [lightID, darkID])
+    }
+
+    @MainActor
+    func testTimeZoneAndSystemClockObserversLifecycleAndRecalculation() {
+        let (daytimeID, eveningID, lightID) = (UUID(), UUID(), UUID())
+        var hasPro = false
+        var currentDate = makeUTCDate(2026, 12, 10, hour: 10)
+        var activatedIDs: [UUID] = []
+
+        let controller = makeController(
+            hasPro: { hasPro },
+            now: { currentDate }
+        )
+        defer { controller.teardownObserversAndTimers() }
+        controller.activateSetupHandler = { activatedIDs.append($0); return true }
+
+        // Non-Pro keeps timezone and system clock observers torn down even if time rules are configured.
+        controller.configuration = SetupAutomationConfiguration(
+            appearanceRulesEnabled: true,
+            lightModeSetupID: lightID,
+            timeRulesEnabled: true,
+            daytimeSetupID: daytimeID,
+            eveningSetupID: eveningID,
+            daytimeStartMinutes: 7 * 60,
+            eveningStartMinutes: 19 * 60
+        )
+        XCTAssertFalse(controller.hasTimeZoneObserver)
+        XCTAssertFalse(controller.hasSystemClockObserver)
+        XCTAssertFalse(controller.hasScheduledTimeTransition)
+
+        // Unlocking Pro installs timezone/clock observers and schedules the next boundary.
+        hasPro = true
+        controller.reconcileProAccess()
+        XCTAssertTrue(controller.hasTimeZoneObserver)
+        XCTAssertTrue(controller.hasSystemClockObserver)
+        XCTAssertTrue(controller.hasScheduledTimeTransition)
+        XCTAssertEqual(controller.nextScheduledTransitionDate, makeUTCDate(2026, 12, 10, hour: 19))
+        XCTAssertEqual(activatedIDs, [daytimeID])
+
+        // System clock change across evening boundary immediately re-evaluates and reschedules.
+        currentDate = makeUTCDate(2026, 12, 10, hour: 20, minute: 15)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(activatedIDs, [daytimeID, eveningID])
+        XCTAssertEqual(controller.nextScheduledTransitionDate, makeUTCDate(2026, 12, 11, hour: 7))
+
+        // Timezone change into daytime immediately re-evaluates and reschedules.
+        currentDate = makeUTCDate(2026, 12, 11, hour: 8, minute: 30)
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        XCTAssertEqual(activatedIDs, [daytimeID, eveningID, daytimeID])
+        XCTAssertEqual(controller.nextScheduledTransitionDate, makeUTCDate(2026, 12, 11, hour: 19))
+
+        // Disabling time rules tears down timezone/clock observers while leaving appearance rules intact.
+        controller.configuration.timeRulesEnabled = false
+        XCTAssertFalse(controller.hasTimeZoneObserver)
+        XCTAssertFalse(controller.hasSystemClockObserver)
+        XCTAssertFalse(controller.hasWakeObserver)
+        XCTAssertFalse(controller.hasScheduledTimeTransition)
+        let countBeforeDisabledNotification = activatedIDs.count
+        currentDate = makeUTCDate(2026, 12, 11, hour: 21)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        XCTAssertEqual(activatedIDs.count, countBeforeDisabledNotification)
+
+        // Re-enabling time rules restores observers; losing Pro access tears them down cleanly.
+        controller.configuration.timeRulesEnabled = true
+        XCTAssertTrue(controller.hasTimeZoneObserver)
+        XCTAssertTrue(controller.hasSystemClockObserver)
+
+        hasPro = false
+        controller.reconcileProAccess()
+        XCTAssertFalse(controller.hasTimeZoneObserver)
+        XCTAssertFalse(controller.hasSystemClockObserver)
+        XCTAssertFalse(controller.hasWakeObserver)
+        XCTAssertFalse(controller.hasScheduledTimeTransition)
     }
 
     @MainActor

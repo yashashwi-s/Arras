@@ -259,4 +259,179 @@ final class BackNoteAndFilmCaptionTests: XCTestCase {
         ))
         XCTAssertEqual(midFrame.size, outerSize)
     }
+
+    // MARK: - Hanging Frame Tight Bounds, Caching, Explicit Scale & Memory Pressure
+
+    private func nonTransparentPixelCount(in image: CGImage) -> Int {
+        guard let data = image.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return 0 }
+        let length = CFDataGetLength(data)
+        let bpp = max(4, image.bitsPerPixel / 8)
+        return stride(from: 3, to: length, by: bpp).reduce(0) { $0 + (ptr[$1] > 8 ? 1 : 0) }
+    }
+
+    @MainActor
+    func testHangingHardwareOverlayUsesTightBoundingRectAndReusesCachedImage() throws {
+        HangingFrameOverlayController.clearCache()
+        let widgetID = UUID(uuidString: "77777777-8888-9999-AAAA-BBBBBBBBBBBB")!
+        let largeFrame = CGRect(x: 40, y: 40, width: 600, height: 800)
+        let largeArea = largeFrame.width * largeFrame.height
+        let container = CALayer()
+        let controller = HangingFrameOverlayController()
+        let secondController = HangingFrameOverlayController()
+        controller.attach(to: container)
+        secondController.attach(to: container)
+        defer {
+            controller.detach()
+            secondController.detach()
+        }
+
+        for kind in HangingHardwareKind.allCases where kind != .none {
+            let expectedRect = HangingFrameOverlayController.hardwareFrameRect(for: kind, photoRect: largeFrame, outerFrameRect: largeFrame)
+            controller.update(
+                settings: HangingFrameSettings(hardware: kind),
+                photoRect: largeFrame,
+                outerFrameRect: largeFrame,
+                widgetID: widgetID,
+                backingScale: 2.0
+            )
+            XCTAssertFalse(controller.overlayLayer.isHidden, kind.rawValue)
+            XCTAssertEqual(controller.overlayLayer.frame, expectedRect, kind.rawValue)
+
+            let overlayArea = controller.overlayLayer.frame.width * controller.overlayLayer.frame.height
+            XCTAssertLessThan(overlayArea, largeArea * 0.25, "\(kind.rawValue) overlay area should stay strictly below 25% of a 600x800 widget")
+
+            let firstCG = try XCTUnwrap(controller.overlayLayer.contents as! CGImage?, kind.rawValue)
+            XCTAssertGreaterThan(nonTransparentPixelCount(in: firstCG), 40, "\(kind.rawValue) should draw unclipped visible pixels")
+
+            // Identical hardware on a shifted/resized-height frame reuses the exact cached CGImage.
+            let shiftedFrame = CGRect(x: 120, y: 80, width: 600, height: 640)
+            secondController.update(
+                settings: HangingFrameSettings(hardware: kind),
+                photoRect: shiftedFrame,
+                outerFrameRect: shiftedFrame,
+                widgetID: widgetID,
+                backingScale: 2.0
+            )
+            let cachedCG = try XCTUnwrap(secondController.overlayLayer.contents as! CGImage?, kind.rawValue)
+            XCTAssertTrue(firstCG === cachedCG, "\(kind.rawValue) should hit the hardware NSCache")
+        }
+
+        // Memory pressure clears cached hardware images so the next update renders a fresh bitmap.
+        controller.update(
+            settings: HangingFrameSettings(hardware: .pushpin),
+            photoRect: largeFrame,
+            outerFrameRect: largeFrame,
+            widgetID: widgetID,
+            backingScale: 2.0
+        )
+        let beforePurge = try XCTUnwrap(controller.overlayLayer.contents as! CGImage?)
+        HangingFrameOverlayController.handleMemoryPressure()
+        controller.update(
+            settings: HangingFrameSettings(hardware: .pushpin),
+            photoRect: largeFrame,
+            outerFrameRect: largeFrame,
+            widgetID: widgetID,
+            backingScale: 2.0
+        )
+        let afterPurge = try XCTUnwrap(controller.overlayLayer.contents as! CGImage?)
+        XCTAssertFalse(beforePurge === afterPurge)
+    }
+
+    func testBackNoteCacheReusesCardRespectsExplicitScaleAndPurgesOnMemoryPressure() throws {
+        PhotoBackNoteRenderer.clearCache()
+        let seed = UUID(uuidString: "12345678-1234-1234-1234-123456789ABC")!
+        let cardSize = CGSize(width: 260, height: 200)
+        let note = PhotoBackNote(
+            text: "Fog lifted just before lunch on the ridge.",
+            dateLabel: "October 2026",
+            locationLabel: "Marin Headlands",
+            paperStyle: .archivalCream,
+            useHandwritingFont: true
+        )
+
+        let first2x = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(note: note, outerSize: cardSize, cornerRadius: 8, seed: seed, scale: 2.0))
+        let cached2x = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(note: note, outerSize: cardSize, cornerRadius: 8, seed: seed, scale: 2.0))
+        XCTAssertTrue(first2x === cached2x)
+        let cg2x = try XCTUnwrap(AppStoreGraphics.cgImage(from: first2x))
+        XCTAssertEqual(cg2x.width, 520)
+        XCTAssertEqual(cg2x.height, 400)
+
+        let rendered1x = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(note: note, outerSize: cardSize, cornerRadius: 8, seed: seed, scale: 1.0))
+        XCTAssertFalse(rendered1x === first2x)
+        let cg1x = try XCTUnwrap(AppStoreGraphics.cgImage(from: rendered1x))
+        XCTAssertEqual(cg1x.width, 260)
+        XCTAssertEqual(cg1x.height, 200)
+
+        var editedNote = note
+        editedNote.text = "Sunny afternoon by the harbour."
+        let editedCard = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(note: editedNote, outerSize: cardSize, cornerRadius: 8, seed: seed, scale: 2.0))
+        XCTAssertFalse(editedCard === first2x)
+
+        PhotoBackNoteRenderer.handleMemoryPressure()
+        let afterPurge = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(note: note, outerSize: cardSize, cornerRadius: 8, seed: seed, scale: 2.0))
+        XCTAssertFalse(afterPurge === first2x)
+        XCTAssertEqual(try XCTUnwrap(averageLuminance(of: afterPurge)), try XCTUnwrap(averageLuminance(of: first2x)), accuracy: 0.001)
+    }
+
+    @MainActor
+    func testFilmLabExplicitScaleCompletedPrintCacheMaterialMemoryPressureAndScheduler() throws {
+        FilmLabEngine.clearCache()
+        FrameMaterialRenderer.clearCache()
+        let photo = makeTestPhoto()
+        let replacementPhoto = makeTestPhoto(width: 140, height: 110)
+        let seed = UUID(uuidString: "DEADBEEF-0000-1111-2222-333344445555")!
+        let outerSize = CGSize(width: 220, height: 260)
+        let settings = FilmLabSettings(stock: .classicInstant, developSpeed: .instant, caption: "Coast highway")
+
+        let print1x = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: photo, settings: settings, progress: 1.0, outerSize: outerSize, seed: seed, scale: 1.0))
+        let cg1x = try XCTUnwrap(AppStoreGraphics.cgImage(from: print1x))
+        XCTAssertEqual(cg1x.width, 220)
+        XCTAssertEqual(cg1x.height, 260)
+
+        let print2x = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: photo, settings: settings, progress: 1.0, outerSize: outerSize, seed: seed, scale: 2.0))
+        let cg2x = try XCTUnwrap(AppStoreGraphics.cgImage(from: print2x))
+        XCTAssertEqual(cg2x.width, 440)
+        XCTAssertEqual(cg2x.height, 520)
+
+        // Completed prints hit cache for identical inputs; swapped photo or partial progress bypasses stale cache.
+        let cached2x = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: photo, settings: settings, progress: 1.0, outerSize: outerSize, seed: seed, scale: 2.0))
+        XCTAssertTrue(cached2x === print2x)
+
+        let swappedPrint = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: replacementPhoto, settings: settings, progress: 1.0, outerSize: outerSize, seed: seed, scale: 2.0))
+        XCTAssertFalse(swappedPrint === print2x)
+
+        let developingA = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: photo, settings: settings, progress: 0.5, outerSize: outerSize, seed: seed, scale: 1.0))
+        let developingB = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: photo, settings: settings, progress: 0.5, outerSize: outerSize, seed: seed, scale: 1.0))
+        XCTAssertFalse(developingA === developingB)
+
+        FilmLabEngine.handleMemoryPressure()
+        let afterFilmPurge = try XCTUnwrap(FilmLabEngine.renderFilmFrame(image: replacementPhoto, settings: settings, progress: 1.0, outerSize: outerSize, seed: seed, scale: 2.0))
+        XCTAssertFalse(afterFilmPurge === swappedPrint)
+
+        // FrameMaterialRenderer caches and drops cached bitmaps on memory pressure.
+        let matRect = CGRect(x: 16, y: 16, width: 200, height: 150)
+        let matSize = CGSize(width: 232, height: 182)
+        let mat1 = try XCTUnwrap(FrameMaterialRenderer.renderMaterialImage(material: .walnut, outerSize: matSize, photoRect: matRect, seed: seed, scale: 2.0))
+        let mat2 = try XCTUnwrap(FrameMaterialRenderer.renderMaterialImage(material: .walnut, outerSize: matSize, photoRect: matRect, seed: seed, scale: 2.0))
+        XCTAssertTrue(mat1 === mat2)
+        FrameMaterialRenderer.handleMemoryPressure()
+        let matAfterPurge = try XCTUnwrap(FrameMaterialRenderer.renderMaterialImage(material: .walnut, outerSize: matSize, photoRect: matRect, seed: seed, scale: 2.0))
+        XCTAssertFalse(mat1 === matAfterPurge)
+
+        // FilmDevelopmentScheduler skips paused/occluded items cleanly and sets generous 0.25s tolerance.
+        let scheduler = FilmDevelopmentScheduler()
+        defer { scheduler.stopAll() }
+        let now = Date()
+        let developingID = UUID()
+        let developingSettings = FilmLabSettings(stock: .classicInstant, developSpeed: .oneMinute, exposureStartedAt: now)
+
+        scheduler.sync(items: [(developingID, developingSettings)], pausedIDs: [developingID], now: now)
+        XCTAssertFalse(scheduler.isTicking)
+        XCTAssertEqual(scheduler.trackedCount, 0)
+
+        scheduler.sync(items: [(developingID, developingSettings)], now: now)
+        XCTAssertTrue(scheduler.isTicking)
+        XCTAssertEqual(scheduler.trackedCount, 1)
+        XCTAssertEqual(scheduler.tickTimerTolerance ?? 0, 0.25, accuracy: 0.001)
+    }
 }

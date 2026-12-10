@@ -54,6 +54,8 @@ final class SetupAutomationController: ObservableObject {
     var hasAppearanceObserver: Bool { appearanceObservation != nil }
     var hasScheduledTimeTransition: Bool { transitionTimer != nil }
     var hasWakeObserver: Bool { wakeObserver != nil }
+    var hasTimeZoneObserver: Bool { timeZoneObserver != nil }
+    var hasSystemClockObserver: Bool { systemClockObserver != nil }
     private(set) var nextScheduledTransitionDate: Date?
 
     private let defaults: UserDefaults
@@ -66,6 +68,8 @@ final class SetupAutomationController: ObservableObject {
     nonisolated(unsafe) private var appearanceObservation: NSKeyValueObservation?
     nonisolated(unsafe) private var transitionTimer: Timer?
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var timeZoneObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var systemClockObserver: NSObjectProtocol?
 
     private nonisolated static let darkAppearanceNames: [NSAppearance.Name] = [
         .darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark
@@ -81,7 +85,7 @@ final class SetupAutomationController: ObservableObject {
         hasProAccessProvider: (@MainActor () -> Bool)? = nil,
         currentAppearanceProvider: (@MainActor () -> SetupAppearanceCondition)? = nil,
         now: @escaping () -> Date = Date.init,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) {
         self.defaults = defaults
         self.hasProAccessProvider = hasProAccessProvider ?? { ArrasProStore.shared.hasProAccess }
@@ -96,6 +100,8 @@ final class SetupAutomationController: ObservableObject {
         appearanceObservation?.invalidate()
         transitionTimer?.invalidate()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let timeZoneObserver { NotificationCenter.default.removeObserver(timeZoneObserver) }
+        if let systemClockObserver { NotificationCenter.default.removeObserver(systemClockObserver) }
     }
 
     func reconcileProAccess() {
@@ -245,9 +251,23 @@ final class SetupAutomationController: ObservableObject {
     private func startTimeTransitionMonitoring() {
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.handleTimeBoundaryOrWake() }
+                Self.runOnMain { self?.handleTimeBoundaryOrWake() }
+            }
+        }
+        if timeZoneObserver == nil {
+            timeZoneObserver = NotificationCenter.default.addObserver(
+                forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil
+            ) { [weak self] _ in
+                Self.runOnMain { self?.handleTimeBoundaryOrWake() }
+            }
+        }
+        if systemClockObserver == nil {
+            systemClockObserver = NotificationCenter.default.addObserver(
+                forName: .NSSystemClockDidChange, object: nil, queue: nil
+            ) { [weak self] _ in
+                Self.runOnMain { self?.handleTimeBoundaryOrWake() }
             }
         }
         scheduleNextTimeTransitionTimer()
@@ -260,6 +280,14 @@ final class SetupAutomationController: ObservableObject {
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
+        }
+        if let timeZoneObserver {
+            NotificationCenter.default.removeObserver(timeZoneObserver)
+            self.timeZoneObserver = nil
+        }
+        if let systemClockObserver {
+            NotificationCenter.default.removeObserver(systemClockObserver)
+            self.systemClockObserver = nil
         }
     }
 
@@ -274,7 +302,7 @@ final class SetupAutomationController: ObservableObject {
 
         let delay = max(1.0, nextDate.timeIntervalSince(current))
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleTimeBoundaryOrWake() }
+            Self.runOnMain { self?.handleTimeBoundaryOrWake() }
         }
         timer.tolerance = min(30.0, delay * 0.02)
         RunLoop.main.add(timer, forMode: .common)
@@ -286,6 +314,14 @@ final class SetupAutomationController: ObservableObject {
         guard hasProAccessProvider(), configuration.timeRulesEnabled else { stopTimeTransitionMonitoring(); return }
         evaluateAndApply()
         scheduleNextTimeTransitionTimer()
+    }
+
+    private nonisolated static func runOnMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            Task { @MainActor in work() }
+        }
     }
 
     // MARK: - Persistence

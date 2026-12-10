@@ -9,16 +9,160 @@ import QuartzCore
 /// Renders archival back-of-photo note cards for Arras Pro's flip-over notes.
 enum PhotoBackNoteRenderer {
 
+    // MARK: - Bounded Back-Card Cache
+
+    private final class BackCardCacheKey: NSObject, @unchecked Sendable {
+        let note: PhotoBackNote?
+        let widthBucket: Int
+        let heightBucket: Int
+        let cornerRadiusTenths: Int
+        let scaleTenths: Int
+        let seed: UUID
+        private let cachedHash: Int
+
+        init(
+            note: PhotoBackNote?,
+            widthBucket: Int,
+            heightBucket: Int,
+            cornerRadiusTenths: Int,
+            scaleTenths: Int,
+            seed: UUID
+        ) {
+            self.note = note
+            self.widthBucket = widthBucket
+            self.heightBucket = heightBucket
+            self.cornerRadiusTenths = cornerRadiusTenths
+            self.scaleTenths = scaleTenths
+            self.seed = seed
+
+            var hasher = Hasher()
+            if let note {
+                hasher.combine(true)
+                hasher.combine(note.text)
+                hasher.combine(note.dateLabel)
+                hasher.combine(note.locationLabel)
+                hasher.combine(note.paperStyle.rawValue)
+                hasher.combine(note.useHandwritingFont)
+            } else {
+                hasher.combine(false)
+            }
+            hasher.combine(widthBucket)
+            hasher.combine(heightBucket)
+            hasher.combine(cornerRadiusTenths)
+            hasher.combine(scaleTenths)
+            hasher.combine(seed)
+            self.cachedHash = hasher.finalize()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? BackCardCacheKey else { return false }
+            return note == other.note
+                && widthBucket == other.widthBucket
+                && heightBucket == other.heightBucket
+                && cornerRadiusTenths == other.cornerRadiusTenths
+                && scaleTenths == other.scaleTenths
+                && seed == other.seed
+        }
+    }
+
+    private final class BackCardCache: @unchecked Sendable {
+        static let shared = BackCardCache()
+
+        private let cache: NSCache<BackCardCacheKey, NSImage>
+        private let memoryPressureSource: DispatchSourceMemoryPressure
+
+        private init() {
+            let cache = NSCache<BackCardCacheKey, NSImage>()
+            cache.countLimit = 48
+            cache.totalCostLimit = 24 * 1024 * 1024
+            self.cache = cache
+
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: DispatchQueue.global(qos: .utility)
+            )
+            self.memoryPressureSource = source
+            source.setEventHandler { [weak self] in
+                self?.removeAll()
+            }
+            source.resume()
+        }
+
+        func image(forKey key: BackCardCacheKey) -> NSImage? {
+            cache.object(forKey: key)
+        }
+
+        func insert(_ image: NSImage, forKey key: BackCardCacheKey, cost: Int) {
+            cache.setObject(image, forKey: key, cost: max(1, cost))
+        }
+
+        func removeAll() {
+            cache.removeAllObjects()
+        }
+    }
+
+    private static let resolvedHandwritingFontName: String? = {
+        for name in ["Bradley Hand", "Noteworthy", "Georgia-Italic"] {
+            if NSFont(name: name, size: 12) != nil { return name }
+        }
+        return nil
+    }()
+
+    static func clearCache() {
+        BackCardCache.shared.removeAll()
+    }
+
+    static func handleMemoryPressure() {
+        BackCardCache.shared.removeAll()
+    }
+
     // MARK: - Public API
 
-    /// Renders an archival card image (@2x up to 1200pt longest edge, @1x above).
-    static func renderBackCard(note: PhotoBackNote?, outerSize: CGSize, cornerRadius: CGFloat, seed: UUID) -> NSImage? {
-        AppStoreGraphics.renderImage(size: outerSize) { ctx in
+    /// Renders (or retrieves from the bounded cache) an archival back-note card image.
+    /// Defaults to @2x up to 1200pt longest edge and @1x above when `scale` is `nil`.
+    @discardableResult
+    static func renderBackCard(
+        note: PhotoBackNote?,
+        outerSize: CGSize,
+        cornerRadius: CGFloat,
+        seed: UUID,
+        scale: CGFloat? = nil
+    ) -> NSImage? {
+        guard outerSize.width >= 2, outerSize.height >= 2,
+              outerSize.width.isFinite, outerSize.height.isFinite else {
+            return nil
+        }
+
+        let defaultScale: CGFloat = max(outerSize.width, outerSize.height) > 1200 ? 1.0 : 2.0
+        let resolvedScale: CGFloat = scale.map {
+            AppStoreGraphics.clampFinite($0, min: 1.0, max: 3.0, fallback: defaultScale)
+        } ?? defaultScale
+        let radius = AppStoreGraphics.clampFinite(
+            cornerRadius,
+            min: 0,
+            max: min(outerSize.width, outerSize.height) * 0.5,
+            fallback: 0
+        )
+
+        let cacheKey = BackCardCacheKey(
+            note: note,
+            widthBucket: Int(outerSize.width.rounded()),
+            heightBucket: Int(outerSize.height.rounded()),
+            cornerRadiusTenths: Int((radius * 10).rounded()),
+            scaleTenths: Int((resolvedScale * 10).rounded()),
+            seed: seed
+        )
+        if let cached = BackCardCache.shared.image(forKey: cacheKey) {
+            return cached
+        }
+
+        let renderedImage = AppStoreGraphics.renderImage(size: outerSize, scale: resolvedScale) { ctx in
             ctx.setAllowsFontSmoothing(true)
             ctx.setShouldSmoothFonts(true)
 
             let outer = CGRect(origin: .zero, size: outerSize)
-            let radius = AppStoreGraphics.clampFinite(cornerRadius, min: 0, max: min(outerSize.width, outerSize.height) * 0.5, fallback: 0)
             let style = note?.paperStyle ?? .archivalCream
             let palette = PaperPalette.palette(for: style)
             let hasContent = note?.hasContent ?? false
@@ -41,12 +185,24 @@ enum PhotoBackNoteRenderer {
                 ctx.setStrokeColor(palette.hairlineColor); ctx.setLineWidth(1.0); ctx.strokePath()
             }
         }
+        guard let rendered = renderedImage else { return nil }
+
+        let cost: Int = {
+            if let cg = AppStoreGraphics.cgImage(from: rendered) {
+                return cg.bytesPerRow * cg.height
+            }
+            let pw = max(1, Int((outerSize.width * resolvedScale).rounded()))
+            let ph = max(1, Int((outerSize.height * resolvedScale).rounded()))
+            return pw * ph * 4
+        }()
+        BackCardCache.shared.insert(rendered, forKey: cacheKey, cost: cost)
+        return rendered
     }
 
     /// Preferred built-in macOS handwriting font with italic serif fallback.
     static func handwritingFont(size: CGFloat) -> NSFont {
-        for name in ["Bradley Hand", "Noteworthy", "Georgia-Italic"] {
-            if let font = NSFont(name: name, size: size) { return font }
+        if let name = resolvedHandwritingFontName, let font = NSFont(name: name, size: size) {
+            return font
         }
         if let desc = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif)?.withSymbolicTraits(.italic),
            let serif = NSFont(descriptor: desc, size: size) {
