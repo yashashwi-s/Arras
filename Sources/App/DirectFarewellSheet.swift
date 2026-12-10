@@ -37,6 +37,151 @@ private struct DirectMigrationSheetLayout<Body: View, Footer: View>: View {
     }
 }
 
+// MARK: - Direct Top-of-Window Migration Banner
+
+/// Prominent top banner shown in the final Direct (GitHub 2.6.0) Settings window.
+struct DirectMigrationBannerView: View {
+    @ObservedObject var manager: PhotoManager
+    var now: Date = Date()
+    var calendar: Calendar = .current
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isMoving = false
+    @State private var copiedOfferCode = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        let discountActive = MigrationOfferPolicy.isDiscountActive(now: now, calendar: calendar)
+        let offerCode = MigrationOfferPolicy.activeOfferCode(now: now, calendar: calendar)
+        let destinationURL = MigrationOfferPolicy.migrationDestinationURL(now: now, calendar: calendar)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().interpolation(.high)
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Arras has moved to the Mac App Store")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("direct-banner-title")
+
+                    Text("Arras is now free on the Mac App Store. This GitHub version won’t receive new features or updates — please move to the App Store edition for new features, updates, and your widgets in one click.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("direct-banner-body")
+                }
+            }
+
+            if discountActive, let offerCode {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Arras Pro ($9.99 once) adds seasonal decorations, Film Lab, hanging frames, frame materials, cutout stickers, 3D depth, and back-of-photo notes. Early users get 20% off ($7.99) until December 25 only.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("direct-banner-pro-discount")
+
+                    HStack(spacing: 8) {
+                        Text("Offer code:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(offerCode)
+                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("direct-banner-offer-code")
+                        Button(copiedOfferCode ? "Copied" : "Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(offerCode, forType: .string)
+                            copiedOfferCode = true
+                        }
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("direct-banner-copy-code")
+
+                        Spacer(minLength: 8)
+
+                        Button("Open 20% Off Link") {
+                            MigrationTelemetry.recordMoveClicked(source: .banner)
+                            NSWorkspace.shared.open(destinationURL)
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption.weight(.medium))
+                        .accessibilityIdentifier("direct-banner-discount-link")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button(action: startMove) {
+                    HStack(spacing: 6) {
+                        if isMoving { ProgressView().controlSize(.small) }
+                        Text(isMoving ? "Backing Up…" : MigrationOfferPolicy.farewellPrimaryButtonTitle(now: now, calendar: calendar))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(isMoving)
+                .accessibilityIdentifier("direct-banner-move-button")
+
+                if !discountActive {
+                    Button("Open App Store Page") {
+                        MigrationTelemetry.recordMoveClicked(source: .banner)
+                        NSWorkspace.shared.open(destinationURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .accessibilityIdentifier("direct-banner-store-link")
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("direct-banner-error")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsSectionSurface()
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isMoving)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("direct-migration-banner")
+    }
+
+    private func startMove() {
+        guard !isMoving else { return }
+        isMoving = true
+        errorMessage = nil
+        MigrationTelemetry.recordMoveClicked(source: .banner)
+        let (sourceDirectory, evaluationDate, evaluationCalendar) = (manager.storageDir, now, calendar)
+
+        Task { @MainActor in
+            defer { isMoving = false }
+            do {
+                _ = try await EditionMigrationCoordinator.performDirectMoveToAppStore(
+                    libraryDirectory: sourceDirectory, now: evaluationDate, calendar: evaluationCalendar
+                )
+                EditionMigrationCoordinator.markDirectFarewellShown()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
 // MARK: - Direct Farewell Sheet
 
 /// One-time first-launch sheet for the final Direct edition (2.6.0).

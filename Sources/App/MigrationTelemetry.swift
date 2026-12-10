@@ -14,6 +14,7 @@ enum MigrationTelemetry {
 
     enum Source: String, Encodable {
         case farewell
+        case banner
         case menu
         case handoff
     }

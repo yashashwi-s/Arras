@@ -24,6 +24,9 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if !ARRAS_APP_STORE
+            DirectMigrationBannerView(manager: manager)
+            #endif
             headerBar.disabled(manager.libraryRecoveryRequired)
             #if ARRAS_APP_STORE
             if let message = proStore.earlyBuyerMessage {
