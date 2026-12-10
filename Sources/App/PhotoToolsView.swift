@@ -11,7 +11,11 @@ struct PhotoToolsView: View {
     @State private var feedback: String?
 
     private enum Destination: String, Identifiable {
-        case appearance, reference, setups
+        case appearance
+        #if ARRAS_APP_STORE
+        case effects
+        #endif
+        case reference, setups
         var id: String { rawValue }
     }
     private var photos: [PhotoItem] { manager.photos.filter { $0.desktopCollage == nil } }
@@ -50,10 +54,21 @@ struct PhotoToolsView: View {
                         }
                         HStack {
                             Button("Appearance…", systemImage: "slider.horizontal.3") { destination = .appearance }
+                            #if ARRAS_APP_STORE
+                            Button("Effects…", systemImage: "sparkles") { destination = .effects }
+                                .accessibilityIdentifier("tools-effects-inspector")
+                                .accessibilityLabel("Edit effects")
+                                .accessibilityHint("Googly Eyes, cutout, film lab, frame materials, hanging frames, and back notes")
+                            #endif
                             Button("Reference Tools…", systemImage: "crop.rotate") { destination = .reference }
                         }.disabled(selected == nil)
+                        #if ARRAS_APP_STORE
+                        Text("Appearance changes shape, shadow, mat, border, and tilt. Effects adds Googly Eyes, cutouts, film lab, frame materials, hanging frames, and back notes. Reference Tools offers crop, rotation, flips, grayscale, notes, and source links.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        #else
                         Text("Appearance changes the frame, shadow, colors and hover behavior. Reference Tools offers crop, rotation, flips, grayscale, notes and source links.")
                             .font(.caption).foregroundStyle(.secondary)
+                        #endif
                     }
                     Button(selected?.spaceImageFilenames.isEmpty == false ? "Replace Current Slideshow Image…" : "Replace Image…", systemImage: "photo.badge.plus") {
                         replaceSelectedImage()
@@ -119,7 +134,15 @@ struct PhotoToolsView: View {
         .sheet(item: $destination) { target in
             switch target {
             case .appearance:
+                #if ARRAS_APP_STORE
+                if let selected { FrameInspector(item: selected, manager: manager, initialTab: .looks) }
+                #else
                 if let selected { FrameInspector(item: selected, manager: manager) }
+                #endif
+            #if ARRAS_APP_STORE
+            case .effects:
+                if let selected { FrameInspector(item: selected, manager: manager, initialTab: .effects) }
+            #endif
             case .reference:
                 if let selected { ReferenceInspector(item: selected, manager: manager) }
             case .setups:

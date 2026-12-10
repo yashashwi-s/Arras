@@ -208,6 +208,12 @@ struct SavedSetupsView: View {
     @State private var deleting: SavedDesktopSetup?
     @State private var error: String?
     @State private var discardingRecovery = false
+    #if ARRAS_APP_STORE
+    @ObservedObject private var setupAutomation = SetupAutomationController.shared
+    @ObservedObject private var proStore = ArrasProStore.shared
+    @State private var showingAutomation = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -261,6 +267,9 @@ struct SavedSetupsView: View {
                         .accessibilityLabel("Actions for \(setup.name)")
                     }
                 }
+                #if ARRAS_APP_STORE
+                .frame(minHeight: 110)
+                #endif
             }
             if library.previous != nil {
                 Button("Restore Previous Desktop") { perform { try manager.activateDesktopSetup() } }
@@ -272,6 +281,48 @@ struct SavedSetupsView: View {
                 }
                 .controlSize(.small)
             }
+            #if ARRAS_APP_STORE
+            Divider()
+            DisclosureGroup(
+                isExpanded: Binding(
+                    get: { showingAutomation },
+                    set: { expanded in
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                            showingAutomation = expanded
+                        }
+                    }
+                )
+            ) {
+                ScrollView {
+                    SetupAutomationView(
+                        controller: setupAutomation,
+                        proStore: proStore,
+                        setups: library.setups
+                    )
+                    .padding(.top, 8)
+                    .padding(.trailing, 4)
+                }
+                .frame(minHeight: 220, maxHeight: 320)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Switch Automatically")
+                        .font(.subheadline.weight(.semibold))
+                    if !proStore.hasProAccess {
+                        ProBadge()
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 0)
+                    if proStore.hasProAccess && setupAutomation.configuration.hasActiveRule {
+                        Text("Active")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(proStore.hasProAccess ? "Switch Automatically" : "Switch Automatically, Arras Pro")
+            .accessibilityIdentifier("saved-setups-automation-disclosure")
+            #endif
             Divider()
             HStack(alignment: .center, spacing: 20) {
                 Text("Switching keeps your previous desktop recoverable. Export an .arras backup to transfer between Macs.")
@@ -281,8 +332,13 @@ struct SavedSetupsView: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
+        #if ARRAS_APP_STORE
+        .padding(20).frame(width: 520)
+        .frame(height: showingAutomation ? Constants.editorHeight(640) : (library.setups.isEmpty ? nil : 470))
+        #else
         .padding(20).frame(width: 500)
         .frame(height: library.setups.isEmpty ? nil : 440)
+        #endif
         .onAppear { reload() }
         .alert("Discard Removal Recovery?", isPresented: $discardingRecovery) {
             Button("Discard Recovery", role: .destructive) { perform { try manager.discardRemovedWidgets() } }

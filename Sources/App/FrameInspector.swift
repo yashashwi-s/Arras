@@ -3,10 +3,45 @@ import AppKit
 
 /// Photo-first styling: compare complete looks, then fine-tune individual controls.
 #if ARRAS_APP_STORE
-enum FrameInspectorTab: String, Hashable {
+enum FrameInspectorTab: String, Hashable, Identifiable {
     case looks
     case effects
     case adjust
+    var id: String { rawValue }
+}
+
+enum EffectCategory: String, CaseIterable, Identifiable {
+    case googlyEyes
+    case subjectCutout
+    case filmLab
+    case frameMaterial
+    case hangingFrame
+    case backNote
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .googlyEyes: "Googly Eyes"
+        case .subjectCutout: "Cutout & 3D Depth"
+        case .filmLab: "Film Lab"
+        case .frameMaterial: "Frame Material"
+        case .hangingFrame: "Hanging Frame"
+        case .backNote: "Back Note"
+        }
+    }
+
+    var requiresPro: Bool { self != .googlyEyes }
+
+    static func firstActive(in item: PhotoItem) -> EffectCategory? {
+        if item.googlyEyes?.isEnabled == true { return .googlyEyes }
+        if item.subjectEffect?.isActive == true { return .subjectCutout }
+        if item.filmLab != nil { return .filmLab }
+        if item.resolvedFrameMaterial != .none { return .frameMaterial }
+        if item.hangingFrame?.isActive == true { return .hangingFrame }
+        if item.backNote?.hasContent == true { return .backNote }
+        return nil
+    }
 }
 
 extension Notification.Name {
@@ -21,6 +56,9 @@ struct FrameInspector: View {
     @ObservedObject var manager: PhotoManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if ARRAS_APP_STORE
+    @Environment(\.colorSchemeContrast) private var contrast
+    #endif
 
     @State private var showingAdvanced = false
     #if ARRAS_APP_STORE
@@ -30,27 +68,42 @@ struct FrameInspector: View {
         let previewPhoto: PhotoItem
         let onUnlocked: () -> Void
     }
+    private enum FaceDetectionState: Equatable {
+        case idle
+        case checking
+        case found([DetectedEyePair])
+    }
+    private enum SubjectDetectionState: Equatable {
+        case idle
+        case checking
+        case isolated
+        case noneFound
+    }
     @State private var selectedTab: FrameInspectorTab
+    @State private var selectedEffectCategory: EffectCategory
     @State private var proPreviewRequest: ProPreviewRequest?
+    @State private var faceDetectionState: FaceDetectionState = .idle
+    @State private var faceDetectionKey: String?
+    @State private var subjectDetectionState: SubjectDetectionState = .idle
+    @State private var subjectDetectionKey: String?
+    @State private var detectedCutoutPreviewImage: NSImage?
     @ObservedObject private var proStore = ArrasProStore.shared
 
     init(item: PhotoItem, manager: PhotoManager, initialTab: FrameInspectorTab? = nil) {
         self.item = item
         self.manager = manager
+        let current = manager.photos.first { $0.id == item.id } ?? item
+        let firstActive = EffectCategory.firstActive(in: current)
         let resolved: FrameInspectorTab
         if let initialTab {
             resolved = initialTab
-        } else if item.googlyEyes?.isEnabled == true
-            || item.subjectEffect?.isActive == true
-            || item.resolvedFrameMaterial != .none
-            || item.hangingFrame != nil
-            || item.filmLab != nil
-            || item.backNote?.hasContent == true {
+        } else if firstActive != nil {
             resolved = .effects
         } else {
             resolved = .looks
         }
         _selectedTab = State(initialValue: resolved)
+        _selectedEffectCategory = State(initialValue: firstActive ?? .googlyEyes)
     }
     #else
     @State private var showingAdjustments = false
@@ -145,7 +198,11 @@ struct FrameInspector: View {
                     .controlSize(.regular)
                     .accessibilityIdentifier("frame-reset")
                     .accessibilityLabel("Reset frame settings")
+                    #if ARRAS_APP_STORE
+                    .accessibilityHint("Opens a confirmation before returning every frame and effect setting to the Plain preset")
+                    #else
                     .accessibilityHint("Opens a confirmation before returning every frame setting to the Plain preset")
+                    #endif
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -161,6 +218,18 @@ struct FrameInspector: View {
         .focusSection()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("frame-inspector")
+        #if ARRAS_APP_STORE
+        .onAppear {
+            if selectedTab == .effects {
+                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .effects {
+                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
+            }
+        }
+        #endif
         .alert(
             "Reset Appearance?",
             isPresented: $showingResetConfirmation
@@ -178,7 +247,11 @@ struct FrameInspector: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
+            #if ARRAS_APP_STORE
+            Text("All shape, shadow, mat, border, fade, tilt, and 2.6 effect settings (Googly Eyes, Cutout & 3D Depth, Frame Material, Hanging Frame, Film Lab, and Back Note) will return to the Plain preset.")
+            #else
             Text("All shape, shadow, mat, border, fade and tilt changes will return to the Plain preset.")
+            #endif
         }
         #if ARRAS_APP_STORE
         .sheet(item: $proPreviewRequest) { request in
@@ -464,21 +537,417 @@ struct FrameInspector: View {
     }
 
     #if ARRAS_APP_STORE
-    // MARK: - App Store Effects (Googly Eyes, Frame Materials, Hanging, Film Lab)
+    // MARK: - App Store Effects (Googly Eyes, Cutout & 3D Depth, Film Lab, Frame Materials, Hanging, Back Note)
 
     @ViewBuilder
     private var appStoreEffectsSection: some View {
-        googlyEyesControls
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+            ForEach(EffectCategory.allCases) { category in
+                effectCategoryCard(category)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selectedEffectCategory)
+
         Divider().padding(.vertical, 2)
-        subjectCutoutControls
-        Divider().padding(.vertical, 2)
-        frameMaterialControls
-        Divider().padding(.vertical, 2)
-        hangingFrameControls
-        Divider().padding(.vertical, 2)
-        filmLabControls
-        Divider().padding(.vertical, 2)
-        backNoteControls
+
+        Group {
+            switch selectedEffectCategory {
+            case .googlyEyes:
+                googlyEyesControls
+            case .subjectCutout:
+                subjectCutoutControls
+            case .filmLab:
+                filmLabControls
+            case .frameMaterial:
+                frameMaterialControls
+            case .hangingFrame:
+                hangingFrameControls
+            case .backNote:
+                backNoteControls
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color(nsColor: .controlBackgroundColor).opacity(0.55),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.28 : 0.10), lineWidth: 1)
+        )
+    }
+
+    private func effectCategoryCard(_ category: EffectCategory) -> some View {
+        let isSelected = selectedEffectCategory == category
+        let status = effectCardStatus(for: category)
+        let showsProBadge = category.requiresPro && !proStore.hasProAccess
+        let cardShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let thumbShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                selectedEffectCategory = category
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                effectCardThumbnail(for: category)
+                    .frame(width: 112, height: 68)
+                    .background(Color(nsColor: .underPageBackgroundColor), in: thumbShape)
+                    .clipShape(thumbShape)
+                    .overlay(thumbShape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(category.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    Text(status.text)
+                        .font(.caption)
+                        .foregroundStyle(status.isPaused ? Color.orange : (status.isActive ? Color.accentColor : Color.secondary))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if showsProBadge {
+                        ProBadge()
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(0.6),
+                in: cardShape
+            )
+            .overlay(
+                cardShape.strokeBorder(
+                    isSelected ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.34 : 0.16),
+                    lineWidth: isSelected ? 1.5 : 1.0
+                )
+            )
+            .contentShape(cardShape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showsProBadge ? "\(category.title), Arras Pro" : category.title)
+        .accessibilityValue("\(status.text), \(isSelected ? "Selected" : "Not selected")")
+        .accessibilityHint("Shows \(category.title) controls")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("frame-effect-card-\(category.rawValue)")
+    }
+
+    private func effectCardStatus(for category: EffectCategory) -> (text: String, isActive: Bool, isPaused: Bool) {
+        let hasPro = proStore.hasProAccess
+        switch category {
+        case .googlyEyes:
+            guard let g = live.googlyEyes, g.isEnabled else { return ("Off", false, false) }
+            if !hasPro && g.style.requiresPro {
+                return ("\(g.style.displayName) (paused without Pro)", true, true)
+            }
+            return (g.style == .classic ? "On" : g.style.displayName, true, false)
+        case .subjectCutout:
+            guard let s = live.subjectEffect, s.isActive else { return ("Off", false, false) }
+            return hasPro
+                ? (s.mode.displayName, true, false)
+                : ("\(s.mode.displayName) (paused without Pro)", true, true)
+        case .filmLab:
+            guard let film = live.filmLab else { return ("Off", false, false) }
+            return hasPro
+                ? (film.stock.displayName, true, false)
+                : ("\(film.stock.displayName) (paused without Pro)", true, true)
+        case .frameMaterial:
+            let material = live.resolvedFrameMaterial
+            guard material != .none else { return ("Off", false, false) }
+            return hasPro
+                ? (material.displayName, true, false)
+                : ("\(material.displayName) (paused without Pro)", true, true)
+        case .hangingFrame:
+            guard let hanging = live.hangingFrame, hanging.isActive else { return ("Off", false, false) }
+            return hasPro
+                ? (hanging.hardware.displayName, true, false)
+                : ("\(hanging.hardware.displayName) (paused without Pro)", true, true)
+        case .backNote:
+            guard live.backNote?.hasContent == true else { return ("Off", false, false) }
+            return hasPro
+                ? ("On", true, false)
+                : ("On (paused without Pro)", true, true)
+        }
+    }
+
+    private func samplePhotoForCard(_ category: EffectCategory) -> PhotoItem {
+        var sample = live
+        switch category {
+        case .googlyEyes:
+            if sample.googlyEyes?.isEnabled != true {
+                sample.googlyEyes = GooglyEyesSettings(isEnabled: true, style: .classic)
+            }
+        case .subjectCutout:
+            sample.googlyEyes = nil
+            sample.filmLab = nil
+            sample.frameMaterial = nil
+            sample.hangingFrame = nil
+            if sample.subjectEffect?.isActive != true {
+                sample.subjectEffect = SubjectEffectSettings(mode: .cutoutSticker)
+            }
+        case .filmLab:
+            sample.googlyEyes = nil
+            sample.frameMaterial = nil
+            sample.subjectEffect = nil
+            sample.hangingFrame = nil
+            if let existing = live.filmLab {
+                sample.filmLab = FilmLabSettings(
+                    stock: existing.stock,
+                    developSpeed: .instant,
+                    exposureStartedAt: .distantPast,
+                    shakeBoost: 0,
+                    stripFilenames: existing.stripFilenames,
+                    caption: existing.caption
+                )
+            } else {
+                sample.filmLab = FilmLabSettings(
+                    stock: .classicInstant,
+                    developSpeed: .instant,
+                    exposureStartedAt: .distantPast
+                )
+            }
+        case .frameMaterial:
+            sample.googlyEyes = nil
+            sample.filmLab = nil
+            sample.subjectEffect = nil
+            sample.hangingFrame = nil
+            if sample.resolvedFrameMaterial == .none {
+                sample.frameMaterial = FrameMaterialStyle.walnut.rawValue
+            }
+        case .hangingFrame:
+            sample.googlyEyes = nil
+            if sample.hangingFrame?.isActive != true {
+                sample.hangingFrame = HangingFrameSettings(hardware: .pushpin, slightlyCrooked: true)
+            }
+        case .backNote:
+            sample.googlyEyes = nil
+            sample.hangingFrame = nil
+        }
+        return sample
+    }
+
+    @ViewBuilder
+    private func effectCardThumbnail(for category: EffectCategory) -> some View {
+        let thumbSize = NSSize(width: 112, height: 68)
+        switch category {
+        case .subjectCutout:
+            if let cutoutImage = detectedCutoutPreviewImage {
+                Image(nsImage: cutoutImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(4)
+                    .frame(width: thumbSize.width, height: thumbSize.height)
+            } else {
+                appearancePreview(samplePhotoForCard(.subjectCutout), size: thumbSize, allowProPreview: true)
+            }
+        case .backNote:
+            let noteForCard: PhotoBackNote = {
+                if let existing = live.backNote, existing.hasContent {
+                    return existing
+                }
+                return PhotoBackNote(
+                    text: "Write a memory on the back.",
+                    dateLabel: "Today",
+                    locationLabel: "",
+                    paperStyle: live.backNote?.paperStyle ?? .archivalCream,
+                    useHandwritingFont: live.backNote?.useHandwritingFont ?? true
+                )
+            }()
+            let backCard = PhotoBackNoteRenderer.renderBackCard(
+                note: noteForCard,
+                outerSize: CGSize(width: 80, height: 52),
+                cornerRadius: 4,
+                seed: live.id,
+                scale: 2.0
+            )
+            ZStack {
+                appearancePreview(samplePhotoForCard(.backNote), size: thumbSize, allowProPreview: true)
+                    .offset(x: -14, y: -2)
+                    .opacity(0.6)
+                if let backCard {
+                    Image(nsImage: backCard)
+                        .resizable()
+                        .frame(width: 80, height: 52)
+                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                        .offset(x: 10, y: 2)
+                }
+            }
+            .frame(width: thumbSize.width, height: thumbSize.height)
+            .clipped()
+        default:
+            appearancePreview(samplePhotoForCard(category), size: thumbSize, allowProPreview: true)
+        }
+    }
+
+    private func activeMediaFilename(for photo: PhotoItem) -> String {
+        if !photo.spaceImageFilenames.isEmpty {
+            let index = max(0, min(photo.folderImageIndex, photo.spaceImageFilenames.count - 1))
+            return photo.spaceImageFilenames[index]
+        }
+        return photo.filename
+    }
+
+    private var effectDetectionKey: String {
+        "\(live.id.uuidString)|\(activeMediaFilename(for: live))|\(live.reference.renderKey)"
+    }
+
+    private func runGooglyEyesDetection() async {
+        let key = effectDetectionKey
+        if faceDetectionKey == key, case .found = faceDetectionState { return }
+        guard live.desktopCollage == nil else {
+            faceDetectionKey = key
+            faceDetectionState = .found([])
+            return
+        }
+        let filename = activeMediaFilename(for: live)
+        guard PhotoManager.isManagedMediaFilename(filename) else {
+            faceDetectionKey = key
+            faceDetectionState = .found([])
+            return
+        }
+        faceDetectionState = .checking
+        let fileURL = manager.storageDir.appendingPathComponent(filename)
+        let reference = live.reference
+        let fallbackCG = manager.thumbnail(for: live, size: 600).flatMap { AppStoreGraphics.cgImage(from: $0) }
+
+        let pairs: [DetectedEyePair] = await Task.detached(priority: .userInitiated) {
+            let cgImage: CGImage?
+            if let loaded = NSImage(contentsOf: fileURL), loaded.size.width > 0, loaded.size.height > 0 {
+                let prepared = PhotoReferenceRenderer.image(loaded, settings: reference) ?? loaded
+                cgImage = AppStoreGraphics.cgImage(from: prepared)
+            } else {
+                cgImage = fallbackCG
+            }
+            guard let cgImage else { return [] }
+            return await GooglyEyesFaceDetector.shared.detectEyePairs(in: cgImage, filename: filename)
+        }.value
+
+        guard !Task.isCancelled else { return }
+        faceDetectionKey = key
+        faceDetectionState = .found(pairs)
+    }
+
+    private func runSubjectCutoutDetection() async {
+        let key = effectDetectionKey
+        if subjectDetectionKey == key,
+           subjectDetectionState == .isolated || subjectDetectionState == .noneFound {
+            return
+        }
+        guard live.desktopCollage == nil else {
+            subjectDetectionKey = key
+            subjectDetectionState = .noneFound
+            detectedCutoutPreviewImage = nil
+            return
+        }
+        let filename = activeMediaFilename(for: live)
+        guard PhotoManager.isManagedMediaFilename(filename) else {
+            subjectDetectionKey = key
+            subjectDetectionState = .noneFound
+            detectedCutoutPreviewImage = nil
+            return
+        }
+        subjectDetectionState = .checking
+        let fileURL = manager.storageDir.appendingPathComponent(filename)
+        let reference = live.reference
+        let probeSettings = (live.subjectEffect?.isActive == true)
+            ? (live.subjectEffect ?? SubjectEffectSettings(mode: .cutoutSticker))
+            : SubjectEffectSettings(mode: .cutoutSticker)
+        let fallbackCG = manager.thumbnail(for: live, size: 600).flatMap { AppStoreGraphics.cgImage(from: $0) }
+
+        let result: SubjectCutoutResult? = await Task.detached(priority: .userInitiated) {
+            let image: NSImage?
+            if let loaded = NSImage(contentsOf: fileURL), loaded.size.width > 0, loaded.size.height > 0 {
+                image = PhotoReferenceRenderer.image(loaded, settings: reference) ?? loaded
+            } else if let fallbackCG {
+                image = NSImage(cgImage: fallbackCG, size: NSSize(width: fallbackCG.width, height: fallbackCG.height))
+            } else {
+                image = nil
+            }
+            guard let image else { return nil }
+            return await SubjectCutoutEngine.shared.extractLayers(
+                from: image,
+                filename: filename,
+                settings: probeSettings,
+                targetPixelSize: CGSize(width: 512, height: 512)
+            )
+        }.value
+
+        guard !Task.isCancelled else { return }
+        subjectDetectionKey = key
+        if let result, result.hasDetectedSubject {
+            subjectDetectionState = .isolated
+            detectedCutoutPreviewImage = result.stickerImage
+        } else {
+            subjectDetectionState = .noneFound
+            detectedCutoutPreviewImage = nil
+        }
+    }
+
+    @ViewBuilder
+    private var googlyEyesDetectionStatusLine: some View {
+        switch faceDetectionState {
+        case .idle, .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Checking for faces and pets…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("googly-eyes-detection-status")
+        case .found(let pairs):
+            if pairs.isEmpty {
+                Text("No faces or pets found in this photo.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("googly-eyes-detection-status")
+            } else if pairs.count == 1 {
+                Text(pairs[0].isPet ? "Found 1 pet." : "Found 1 face.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("googly-eyes-detection-status")
+            } else {
+                Text("Found \(pairs.count) faces.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("googly-eyes-detection-status")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var subjectCutoutDetectionStatusLine: some View {
+        switch subjectDetectionState {
+        case .idle, .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Checking for a subject…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("subject-cutout-detection-status")
+        case .isolated:
+            Text("Subject isolated on device.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("subject-cutout-detection-status")
+        case .noneFound:
+            Text("No distinct subject found in this photo.")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .accessibilityIdentifier("subject-cutout-detection-status")
+        }
     }
 
     private var googlyEyesControls: some View {
@@ -505,6 +974,8 @@ struct FrameInspector: View {
             Text("Detects every face of people and pets in this photo. Eyes follow the pointer and wobble when dragged.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            googlyEyesDetectionStatusLine
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                 ForEach(GooglyEyeStyle.allCases, id: \.self) { style in
@@ -643,6 +1114,9 @@ struct FrameInspector: View {
                 }
             }
         }
+        .task(id: effectDetectionKey) {
+            await runGooglyEyesDetection()
+        }
     }
 
     private var frameMaterialControls: some View {
@@ -654,9 +1128,23 @@ struct FrameInspector: View {
                 Spacer()
             }
 
+            if live.filmLab != nil && live.subjectEffect?.mode == .cutoutSticker {
+                Text("Film Lab and Sticker cutout take precedence over Frame Material. Choosing a material replaces them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if live.filmLab != nil {
+                Text("Film Lab is active and takes precedence over Frame Material. Choosing a material replaces Film Lab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if live.subjectEffect?.mode == .cutoutSticker {
+                Text("Sticker cutout is active and takes precedence over Frame Material. Choosing a material replaces Sticker cutout.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(FrameMaterialStyle.allCases, id: \.self) { material in
-                    let isSelected = live.filmLab == nil && live.resolvedFrameMaterial == material
+                    let isSelected = live.filmLab == nil && live.subjectEffect?.mode != .cutoutSticker && live.resolvedFrameMaterial == material
                     let isLocked = material.requiresPro && !proStore.hasProAccess
                     Button {
                         if isLocked {
@@ -796,6 +1284,16 @@ struct FrameInspector: View {
                     }
                     .controlSize(.mini)
                 }
+            }
+
+            if live.resolvedFrameMaterial != .none {
+                Text("Film Lab replaces Frame Material.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if live.subjectEffect?.mode == .cutoutSticker {
+                Text("Film Lab replaces Sticker cutout.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -1010,6 +1508,17 @@ struct FrameInspector: View {
             Text("Separates the subject on device with Apple Vision. 3D depth stays still when Reduce Motion is enabled.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            subjectCutoutDetectionStatusLine
+
+            if live.resolvedFrameMaterial != .none || live.filmLab != nil {
+                Text("Sticker cutout replaces Frame Material and Film Lab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: effectDetectionKey) {
+            await runSubjectCutoutDetection()
         }
     }
 
@@ -1133,10 +1642,58 @@ struct FrameInspector: View {
 /// The source thumbnail already includes reference edits, so never apply them twice.
 @MainActor
 enum PhotoAppearancePreview {
+    private static let renderCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    private static func cacheKey(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool) -> NSString {
+        var parts: [String] = [
+            "\(ObjectIdentifier(thumbnail))",
+            "\(Int(thumbnail.size.width))x\(Int(thumbnail.size.height))",
+            photo.id.uuidString,
+            photo.filename,
+            "\(photo.folderImageIndex)",
+            photo.frameString,
+            photo.reference.renderKey,
+            "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))",
+            allowProPreview ? "p1" : "p0",
+            "\(photo.cornerRadius)|\(photo.shadowEnabled)|\(photo.shadowBlur)|\(photo.shadowOpacity)",
+            "\(photo.borderWidth)|\(photo.borderColorHex)|\(photo.borderStyle)|\(photo.borderGradientEnabled)|\(photo.borderGradientColorHex)",
+            "\(photo.matWidth)|\(photo.matColorHex)|\(photo.shapeMask)|\(photo.tiltDegrees)|\(photo.vignetteEnabled)",
+            "\(photo.focalPoint?.x ?? -1),\(photo.focalPoint?.y ?? -1)|\(photo.folderSizeMode)"
+        ]
+        #if ARRAS_APP_STORE
+        parts.append(ArrasProStore.shared.cachedHasProAccess ? "pro1" : "pro0")
+        if let g = photo.googlyEyes, g.isEnabled {
+            parts.append("g:\(g.style.rawValue),\(g.scale),\(g.irisColorHex)")
+        }
+        if photo.resolvedFrameMaterial != .none {
+            parts.append("m:\(photo.resolvedFrameMaterial.rawValue)")
+        }
+        if let h = photo.hangingFrame, h.isActive {
+            parts.append("h:\(h.hardware.rawValue),\(h.slightlyCrooked)")
+        }
+        if let f = photo.filmLab {
+            parts.append("f:\(f.stock.rawValue),\(f.caption ?? "")")
+        }
+        if let s = photo.subjectEffect, s.isActive {
+            parts.append("s:\(s.mode.rawValue),\(s.stickerOutlineEnabled),\(s.stickerOutlineWidth)")
+        }
+        #endif
+        return parts.joined(separator: ";") as NSString
+    }
+
     static func image(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool = false) -> NSImage? {
         let saved = NSRectFromString(photo.frameString).size
         let photoSize = saved.width > 0 && saved.height > 0 ? saved : thumbnail.size
         guard photoSize.width > 0, photoSize.height > 0, size.width > 0, size.height > 0 else { return nil }
+        let key = cacheKey(photo: photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview)
+        if let cached = renderCache.object(forKey: key) {
+            return cached
+        }
         #if ARRAS_APP_STORE
         let inset = DraggablePhotoView.requiredCanvasInset(
             photoSize: photoSize,
@@ -1173,6 +1730,8 @@ enum PhotoAppearancePreview {
         layer.render(in: context)
         let result = NSImage(size: size)
         result.addRepresentation(bitmap)
+        let cost = max(1, Int(size.width * 2) * Int(size.height * 2) * 4)
+        renderCache.setObject(result, forKey: key, cost: cost)
         return result
     }
 }

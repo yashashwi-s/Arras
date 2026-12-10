@@ -75,7 +75,12 @@ struct PhotoRowView: View {
     @State private var draftName = ""
     @FocusState private var nameFocused: Bool
     @State private var isHovering = false
+    #if ARRAS_APP_STORE
+    @State private var frameInspectorTab: FrameInspectorTab?
+    @ObservedObject private var proStore = ArrasProStore.shared
+    #else
     @State private var showingFrameSheet = false
+    #endif
     @State private var showingReferenceSheet = false
     @State private var showingMoreOptions = false
     @AppStorage("backup.archivalQuality") private var archivalQuality = false
@@ -104,9 +109,15 @@ struct PhotoRowView: View {
         }
         .background(rowBackground)
         .onHover { isHovering = $0 }
+        #if ARRAS_APP_STORE
+        .sheet(item: $frameInspectorTab) { tab in
+            FrameInspector(item: item, manager: manager, initialTab: tab)
+        }
+        #else
         .sheet(isPresented: $showingFrameSheet) {
             FrameInspector(item: item, manager: manager)
         }
+        #endif
         .sheet(isPresented: $showingReferenceSheet) {
             ReferenceInspector(item: item, manager: manager)
         }
@@ -291,11 +302,24 @@ struct PhotoRowView: View {
     private var photoExpandedPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                #if ARRAS_APP_STORE
+                Button("Appearance…") { frameInspectorTab = .looks }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("photo-frame-inspector")
+                    .accessibilityLabel("Edit frame")
+                    .accessibilityHint("Looks, effects, and shape, shadow, mat, border, and tilt adjustments")
+                Button("Effects…") { frameInspectorTab = .effects }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("photo-effects-inspector")
+                    .accessibilityLabel("Edit effects")
+                    .accessibilityHint("Googly Eyes, cutout, film lab, frame materials, hanging frames, and back notes")
+                #else
                 Button("Appearance…") { showingFrameSheet = true }
                     .controlSize(.small)
                     .accessibilityIdentifier("photo-frame-inspector")
                     .accessibilityLabel("Edit frame")
                     .accessibilityHint("Shape, corners, shadow, mat, border and tilt")
+                #endif
                 if !item.spaceImageFilenames.isEmpty {
                     Button("Edit Slideshow…") { onEditSlideshow?(item.id) }
                         .controlSize(.small)
@@ -706,10 +730,37 @@ struct PhotoRowView: View {
         if inheritedLock { parts.append("locked by collage") } else if item.isLocked { parts.append("locked") }
         if item.opacity < 1.0 { parts.append("\(Int(item.opacity * 100))%") }
         #if ARRAS_APP_STORE
-        if item.googlyEyes?.isEnabled == true { parts.append("googly eyes") }
-        if let film = item.filmLab { parts.append(film.stock.displayName.lowercased()) }
-        else if item.resolvedFrameMaterial != .none { parts.append(item.resolvedFrameMaterial.displayName.lowercased()) }
-        if let hanging = item.hangingFrame, hanging.isActive { parts.append(hanging.hardware.displayName.lowercased()) }
+        let hasPro = proStore.cachedHasProAccess
+        var pausedProEffects: [String] = []
+        if let googly = item.googlyEyes, googly.isEnabled {
+            parts.append("googly eyes")
+            if !hasPro && googly.style.requiresPro {
+                pausedProEffects.append(googly.style.displayName.lowercased())
+            }
+        }
+        if let subject = item.subjectEffect, subject.isActive {
+            let label = subject.mode == .cutoutSticker ? "cutout sticker" : "3D depth"
+            if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+        }
+        if item.subjectEffect?.mode != .cutoutSticker {
+            if let film = item.filmLab {
+                let label = film.stock.displayName.lowercased()
+                if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+            } else if item.resolvedFrameMaterial != .none {
+                let label = item.resolvedFrameMaterial.displayName.lowercased()
+                if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+            }
+        }
+        if let hanging = item.hangingFrame, hanging.isActive {
+            let label = hanging.hardware.displayName.lowercased()
+            if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+        }
+        if item.backNote?.hasContent == true {
+            if hasPro { parts.append("back note") } else { pausedProEffects.append("back note") }
+        }
+        if !pausedProEffects.isEmpty {
+            parts.append("\(pausedProEffects.joined(separator: ", ")) (paused without Pro)")
+        }
         #endif
         return parts.isEmpty ? "On desktop" : parts.joined(separator: " · ")
     }
