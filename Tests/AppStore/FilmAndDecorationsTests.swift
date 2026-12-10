@@ -249,29 +249,46 @@ final class FilmAndDecorationsTests: XCTestCase {
     @MainActor
     func testDecorationsControllerPersistsPreferencesAndRespectsProPresenceAndReduceMotion() {
         var hasPro = true, reduceMotion = false
+        var env = RuntimeActivityEnvironment()
         let controller = DesktopDecorationsController(
             defaults: defaults, managesWindows: false,
-            hasProAccessProvider: { hasPro }, reduceMotionProvider: { reduceMotion }
+            hasProAccessProvider: { hasPro },
+            reduceMotionProvider: { reduceMotion },
+            runtimeEnvironmentProvider: { env }
         )
 
         XCTAssertEqual(controller.activeDecoration, .none)
         XCTAssertEqual(controller.stringLightsMode, .warm)
         XCTAssertEqual(controller.intensity, DesktopDecorationsController.defaultIntensity, accuracy: 0.001)
         XCTAssertTrue(controller.shouldHideOverlays)
-        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating || controller.hasMouseMonitor)
+        XCTAssertFalse(controller.requiresAnimationTimer)
+        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating || controller.isTimerRunning || controller.hasMouseMonitor)
 
+        // Static String Lights modes require zero animation timer; twinkle and chase do animate.
         controller.setActiveDecoration(.stringLights)
+        XCTAssertFalse(controller.requiresAnimationTimer)
+        controller.stringLightsMode = .multicolour
+        XCTAssertFalse(controller.requiresAnimationTimer)
+        controller.stringLightsMode = .twinkle
+        XCTAssertTrue(controller.requiresAnimationTimer)
         controller.stringLightsMode = .chase
+        XCTAssertTrue(controller.requiresAnimationTimer)
+
         controller.intensity = 1.4
         XCTAssertEqual(controller.intensity, 1.0, accuracy: 0.001)
         XCTAssertFalse(controller.shouldHideOverlays)
+        XCTAssertFalse(controller.shouldPauseMotion)
 
-        let restored = DesktopDecorationsController(defaults: defaults, managesWindows: false, hasProAccessProvider: { hasPro })
+        let restored = DesktopDecorationsController(
+            defaults: defaults, managesWindows: false,
+            hasProAccessProvider: { hasPro },
+            runtimeEnvironmentProvider: { env }
+        )
         XCTAssertEqual(restored.activeDecoration, .stringLights)
         XCTAssertEqual(restored.stringLightsMode, .chase)
         XCTAssertEqual(restored.intensity, 1.0, accuracy: 0.001)
 
-        // Presence hiding suppresses overlays; Reduce Motion keeps static eligibility while pausing motion.
+        // Presence hiding suppresses overlays; Reduce Motion and RuntimeActivity blockers pause motion.
         controller.setPresenceHidden(true)
         XCTAssertTrue(controller.shouldHideOverlays && controller.shouldPauseMotion)
         controller.setPresenceHidden(false)
@@ -282,21 +299,47 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertTrue(controller.shouldPauseMotion)
         reduceMotion = false
 
+        env.isLowPowerModeEnabled = true
+        XCTAssertTrue(controller.shouldPauseMotion)
+        env = RuntimeActivityEnvironment()
+
+        env.isRunningOnLowBattery = true
+        XCTAssertTrue(controller.shouldPauseMotion)
+        env = RuntimeActivityEnvironment()
+
+        env.thermalState = .serious
+        XCTAssertTrue(controller.shouldPauseMotion)
+        env = RuntimeActivityEnvironment()
+
+        env.isSleeping = true
+        XCTAssertTrue(controller.shouldPauseMotion)
+        env = RuntimeActivityEnvironment()
+
+        controller.setCoveredByApps(true)
+        XCTAssertTrue(controller.isCoveredByApps)
+        XCTAssertTrue(controller.shouldPauseMotion)
+        controller.setCoveredByApps(false)
+        XCTAssertFalse(controller.shouldPauseMotion)
+
         // Pro expiration immediately hides overlays and keeps runtime idle.
         hasPro = false
         controller.reconcileProAccess()
         XCTAssertTrue(controller.shouldHideOverlays)
-        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating || controller.hasMouseMonitor)
+        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating || controller.isTimerRunning || controller.hasMouseMonitor)
     }
 
     @MainActor
     func testSnowUsesSharedPointerMonitorAndTearsDownWhenPausedHiddenOrOff() {
         guard !NSScreen.screens.isEmpty else { return }
         var hasPro = true, reduceMotion = false
+        let env = RuntimeActivityEnvironment()
         let baseline = DesktopPointerMonitor.shared.observerCount
         let controller = DesktopDecorationsController(
             defaults: defaults, managesWindows: true,
-            hasProAccessProvider: { hasPro }, reduceMotionProvider: { reduceMotion }
+            hasProAccessProvider: { hasPro },
+            reduceMotionProvider: { reduceMotion },
+            runtimeEnvironmentProvider: { env },
+            panelOcclusionProvider: { _ in false }
         )
         defer { controller.teardown() }
 
@@ -305,40 +348,273 @@ final class FilmAndDecorationsTests: XCTestCase {
 
         // Snow installs exactly one shared pointer observer + animation timer + overlay panels.
         controller.setActiveDecoration(.snow)
-        XCTAssertTrue(controller.hasActiveOverlays && controller.isAnimating && controller.hasMouseMonitor)
+        XCTAssertTrue(controller.hasActiveOverlays && controller.isTimerRunning && controller.isAnimating && controller.hasMouseMonitor)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline + 1)
 
         // Reduce Motion keeps static panels while stopping timer and removing pointer tap.
         reduceMotion = true
         controller.reconcileProAccess()
         XCTAssertTrue(controller.hasActiveOverlays)
-        XCTAssertFalse(controller.isAnimating || controller.hasMouseMonitor)
+        XCTAssertFalse(controller.isTimerRunning || controller.isAnimating || controller.hasMouseMonitor)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
 
-        // Non-Snow decorations do not register a pointer observer.
+        // Static String Lights (warm & multicolour) render once with ZERO animation timer;
+        // twinkle & chase animate without registering a pointer observer.
         reduceMotion = false
         controller.setActiveDecoration(.stringLights)
-        XCTAssertTrue(controller.hasActiveOverlays && controller.isAnimating)
+        controller.stringLightsMode = .warm
+        XCTAssertTrue(controller.hasActiveOverlays)
+        XCTAssertFalse(controller.requiresAnimationTimer)
+        XCTAssertFalse(controller.isTimerRunning || controller.isAnimating || controller.hasMouseMonitor)
+
+        controller.stringLightsMode = .multicolour
+        XCTAssertFalse(controller.requiresAnimationTimer)
+        XCTAssertFalse(controller.isTimerRunning || controller.isAnimating || controller.hasMouseMonitor)
+
+        controller.stringLightsMode = .twinkle
+        XCTAssertTrue(controller.requiresAnimationTimer)
+        XCTAssertTrue(controller.hasActiveOverlays && controller.isTimerRunning && controller.isAnimating)
         XCTAssertFalse(controller.hasMouseMonitor)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
 
+        controller.stringLightsMode = .chase
+        XCTAssertTrue(controller.requiresAnimationTimer)
+        XCTAssertTrue(controller.isTimerRunning && controller.isAnimating)
+        XCTAssertFalse(controller.hasMouseMonitor)
+
+        // Returning to static warm mode immediately stops the timer.
+        controller.stringLightsMode = .warm
+        XCTAssertFalse(controller.isTimerRunning || controller.isAnimating)
+
         // Presence hide, Pro expiration, and Off tear down all panels, timers, and observers.
         controller.setActiveDecoration(.snow)
+        XCTAssertTrue(controller.isTimerRunning && controller.hasMouseMonitor)
         controller.setPresenceHidden(true)
-        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating)
+        XCTAssertFalse(controller.hasActiveOverlays || controller.isTimerRunning || controller.isAnimating)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
 
         controller.setPresenceHidden(false)
         hasPro = false
         controller.reconcileProAccess()
-        XCTAssertFalse(controller.hasActiveOverlays)
+        XCTAssertFalse(controller.hasActiveOverlays || controller.isTimerRunning)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
 
         hasPro = true
         controller.reconcileProAccess()
         controller.setActiveDecoration(.none)
-        XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating)
+        XCTAssertFalse(controller.hasActiveOverlays || controller.isTimerRunning || controller.isAnimating)
         XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline)
+    }
+
+    @MainActor
+    func testRuntimeActivityBlockersOcclusionAndCoveredDesktopStopTimerAndPointerMonitor() {
+        guard !NSScreen.screens.isEmpty else { return }
+        var env = RuntimeActivityEnvironment()
+        var panelsOccluded = false
+        let baseline = DesktopPointerMonitor.shared.observerCount
+        let controller = DesktopDecorationsController(
+            defaults: defaults, managesWindows: true,
+            hasProAccessProvider: { true },
+            runtimeEnvironmentProvider: { env },
+            panelOcclusionProvider: { _ in panelsOccluded }
+        )
+        defer { controller.teardown() }
+
+        controller.setActiveDecoration(.snow)
+        XCTAssertTrue(controller.hasActiveOverlays)
+        let overlayWindows: [NSWindow] = controller.activeOverlayPanels
+        XCTAssertTrue(overlayWindows.allSatisfy { $0 is DesktopDecorationsPanel && $0 is DesktopDecorationsOverlayWindow })
+        XCTAssertTrue(controller.isTimerRunning && controller.hasMouseMonitor)
+        XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline + 1)
+
+        func assertPaused(_ label: String, expectOverlaysKept: Bool = true) {
+            XCTAssertTrue(controller.shouldPauseMotion, label)
+            XCTAssertFalse(controller.isTimerRunning, "\(label): timer must stop")
+            XCTAssertFalse(controller.isAnimating, "\(label): motion must stop")
+            XCTAssertFalse(controller.hasMouseMonitor, "\(label): pointer monitor must unsubscribe")
+            XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline, "\(label): shared observer count")
+            XCTAssertEqual(controller.hasActiveOverlays, expectOverlaysKept, label)
+        }
+
+        func assertResumed(_ label: String) {
+            XCTAssertFalse(controller.shouldPauseMotion, label)
+            XCTAssertTrue(controller.hasActiveOverlays, label)
+            XCTAssertTrue(controller.isTimerRunning && controller.isAnimating, "\(label): timer must resume")
+            XCTAssertTrue(controller.hasMouseMonitor, "\(label): pointer monitor must resume")
+            XCTAssertEqual(DesktopPointerMonitor.shared.observerCount, baseline + 1, label)
+        }
+
+        // 1. Low Power Mode: stops timer & pointer monitor and renders ONE calm static snapshot.
+        env.isLowPowerModeEnabled = true
+        controller.reconcileRuntimeActivity()
+        assertPaused("Low Power Mode")
+        let invalidationsAfterLPM = controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }
+
+        // Adding .serious thermal while already in calm static snapshot triggers ZERO extra redraws.
+        env.thermalState = .serious
+        controller.reconcileRuntimeActivity()
+        assertPaused("Low Power Mode + serious thermal")
+        XCTAssertEqual(controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }, invalidationsAfterLPM)
+
+        // Reset to nominal resumes live animation.
+        env = RuntimeActivityEnvironment()
+        controller.reconcileRuntimeActivity()
+        assertResumed("After LPM + thermal cleared")
+
+        // 2. Low battery (<=20% unplugged) pauses completely.
+        env.isRunningOnLowBattery = true
+        controller.reconcileRuntimeActivity()
+        assertPaused("Low Battery")
+        env.isRunningOnLowBattery = false
+        controller.reconcileRuntimeActivity()
+        assertResumed("After Low Battery cleared")
+
+        // 3. Thermal state: .fair keeps running; .serious and .critical pause completely.
+        env.thermalState = .fair
+        controller.reconcileRuntimeActivity()
+        assertResumed("Thermal .fair")
+
+        env.thermalState = .serious
+        controller.reconcileRuntimeActivity()
+        assertPaused("Thermal .serious")
+
+        env.thermalState = .critical
+        controller.reconcileRuntimeActivity()
+        assertPaused("Thermal .critical")
+
+        env.thermalState = .nominal
+        controller.reconcileRuntimeActivity()
+        assertResumed("Thermal .nominal")
+
+        // 4. Sleeping pauses completely with ZERO redraws.
+        let invalidationsBeforeSleep = controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }
+        env.isSleeping = true
+        controller.reconcileRuntimeActivity()
+        assertPaused("Sleeping")
+        XCTAssertEqual(controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }, invalidationsBeforeSleep)
+        env.isSleeping = false
+        controller.reconcileRuntimeActivity()
+        assertResumed("Wake from sleep")
+
+        // 5. Reduce Motion pauses completely.
+        env.shouldReduceMotion = true
+        controller.reconcileRuntimeActivity()
+        assertPaused("Reduce Motion")
+        env.shouldReduceMotion = false
+        controller.reconcileRuntimeActivity()
+        assertResumed("After Reduce Motion cleared")
+
+        // 6. Covered by apps stops timer & pointer monitor with ZERO redraws.
+        let invalidationsBeforeCover = controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }
+        controller.setCoveredByApps(true)
+        assertPaused("Covered by apps")
+        XCTAssertEqual(controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }, invalidationsBeforeCover)
+        controller.setCoveredByApps(false)
+        assertResumed("Uncovered from apps")
+
+        // 7. AppKit full occlusion notification on all overlay panels stops timer & pointer monitor with ZERO redraws.
+        let invalidationsBeforeOcclusion = controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }
+        panelsOccluded = true
+        for panel in controller.activeOverlayPanels {
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        }
+        assertPaused("All panels occluded")
+        XCTAssertEqual(controller.activeOverlayPanels.map { $0.decorationView.invalidationCount }, invalidationsBeforeOcclusion)
+
+        panelsOccluded = false
+        for panel in controller.activeOverlayPanels {
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        }
+        assertResumed("Panels visible again")
+
+        // 8. Presence suppression via RuntimeActivityEnvironment tears down panels completely.
+        env.isPresenceSuppressed = true
+        controller.reconcileRuntimeActivity()
+        assertPaused("Presence suppressed", expectOverlaysKept: false)
+    }
+
+    @MainActor
+    func testDirtyRectInvalidationCappedRatesAndNoAsyncLayerBacking() throws {
+        // Verify capped timer intervals and generous tolerance when live windows run.
+        let env = RuntimeActivityEnvironment()
+        let controller = DesktopDecorationsController(
+            defaults: defaults, managesWindows: !NSScreen.screens.isEmpty,
+            hasProAccessProvider: { true },
+            runtimeEnvironmentProvider: { env },
+            panelOcclusionProvider: { _ in false }
+        )
+        defer { controller.teardown() }
+
+        for particleKind in [DesktopDecorationKind.snow, .holiColourDust, .springPetals, .autumnLeaves, .monsoonRain] {
+            controller.setActiveDecoration(particleKind)
+            XCTAssertTrue(controller.requiresAnimationTimer, particleKind.rawValue)
+            XCTAssertEqual(try XCTUnwrap(controller.targetAnimationInterval), 1.0 / 12.0, accuracy: 0.0001, particleKind.rawValue)
+            if !NSScreen.screens.isEmpty {
+                let interval = try XCTUnwrap(controller.activeTimerInterval)
+                let tolerance = try XCTUnwrap(controller.activeTimerTolerance)
+                XCTAssertEqual(interval, 1.0 / 12.0, accuracy: 0.0001)
+                XCTAssertGreaterThanOrEqual(tolerance, max(0.025, interval * 0.35) - 0.0001)
+            }
+        }
+
+        controller.setActiveDecoration(.diwaliDiyas)
+        XCTAssertEqual(try XCTUnwrap(controller.targetAnimationInterval), 1.0 / 8.0, accuracy: 0.0001)
+        controller.setActiveDecoration(.halloweenCobwebs)
+        XCTAssertEqual(try XCTUnwrap(controller.targetAnimationInterval), 1.0 / 6.0, accuracy: 0.0001)
+        controller.setActiveDecoration(.stringLights)
+        controller.stringLightsMode = .warm
+        XCTAssertNil(controller.targetAnimationInterval)
+        controller.stringLightsMode = .multicolour
+        XCTAssertNil(controller.targetAnimationInterval)
+        controller.stringLightsMode = .twinkle
+        XCTAssertEqual(try XCTUnwrap(controller.targetAnimationInterval), 1.0 / 6.0, accuracy: 0.0001)
+        controller.stringLightsMode = .chase
+        XCTAssertEqual(try XCTUnwrap(controller.targetAnimationInterval), 1.0 / 6.0, accuracy: 0.0001)
+
+        // Verify no drawsAsynchronously extra backing store and tight dirty-rect invalidation.
+        let size = CGSize(width: 2560, height: 1440)
+        let viewArea = size.width * size.height
+        let frames = [CGRect(x: 160, y: 240, width: 220, height: 160)]
+        let view = DesktopDecorationView(frame: CGRect(origin: .zero, size: size), screenOrigin: .zero)
+        XCTAssertFalse(view.layer?.drawsAsynchronously ?? false)
+
+        // Static string lights perform zero invalidation on step().
+        for staticMode in [StringLightsMode.warm, .multicolour] {
+            view.configure(kind: .stringLights, stringLightsMode: staticMode, intensity: 0.7, reduceMotion: false, globalFrames: frames)
+            let before = view.invalidationCount
+            view.step(dt: 1.0 / 6.0, elapsed: 1.0)
+            XCTAssertEqual(view.invalidationCount, before, staticMode.rawValue)
+        }
+
+        // Frame-anchored animated effects invalidate ONLY padded widget frame / spider rects, never full 5K display.
+        for (kind, mode) in [
+            (DesktopDecorationKind.stringLights, StringLightsMode.twinkle),
+            (.stringLights, .chase),
+            (.diwaliDiyas, .warm),
+            (.halloweenCobwebs, .warm),
+        ] {
+            view.configure(kind: kind, stringLightsMode: mode, intensity: 0.75, reduceMotion: false, globalFrames: frames)
+            view.step(dt: 1.0 / 6.0, elapsed: 2.0)
+            XCTAssertFalse(view.lastInvalidationWasFullView, "\(kind.rawValue)-\(mode.rawValue)")
+            XCTAssertFalse(view.lastInvalidatedRects.isEmpty, "\(kind.rawValue)-\(mode.rawValue)")
+            let dirtyArea = view.lastInvalidatedRects.reduce(CGFloat(0)) { $0 + $1.width * $1.height }
+            XCTAssertLessThan(dirtyArea, viewArea * 0.10, "\(kind.rawValue)-\(mode.rawValue) dirty area should stay tightly frame-anchored")
+        }
+
+        // Snow brush-off invalidates only the brushed frame/puff area, not the full display.
+        view.configure(kind: .snow, stringLightsMode: .warm, intensity: 0.7, reduceMotion: false, globalFrames: frames)
+        view.renderStaticSnapshot()
+        view.handleGlobalPointerMove(CGPoint(x: 260, y: 402), velocity: CGVector(dx: 180, dy: 0))
+        XCTAssertFalse(view.lastInvalidationWasFullView)
+        let brushArea = view.lastInvalidatedRects.reduce(CGFloat(0)) { $0 + $1.width * $1.height }
+        XCTAssertLessThan(brushArea, viewArea * 0.05)
+
+        // Low-density particle step invalidates partial dirty rects (< 55% of view bounds).
+        view.configure(kind: .autumnLeaves, stringLightsMode: .warm, intensity: 0.2, reduceMotion: false, globalFrames: frames)
+        view.step(dt: 1.0 / 12.0, elapsed: 1.5)
+        XCTAssertFalse(view.lastInvalidationWasFullView)
+        let particleDirtyArea = view.lastInvalidatedRects.reduce(CGFloat(0)) { $0 + $1.width * $1.height }
+        XCTAssertLessThan(particleDirtyArea, viewArea * 0.55)
     }
 
     @MainActor
