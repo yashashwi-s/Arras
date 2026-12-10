@@ -19,7 +19,10 @@ struct ContentView: View {
     @State private var searchText = ""
     @State private var listFilter: WidgetListFilter = .all
     #if ARRAS_APP_STORE
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var proStore = ArrasProStore.shared
+    @AppStorage("arras.26.whatsNewDismissed") private var whatsNew26Dismissed = false
+    @State private var inspectorRequest: PhotoManager.FrameInspectorRequest?
     #endif
 
     var body: some View {
@@ -37,6 +40,9 @@ struct ContentView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                     .accessibilityIdentifier("early-buyer-quiet-notice")
+            }
+            if !whatsNew26Dismissed && !manager.libraryRecoveryRequired {
+                whatsNew26Card
             }
             #endif
             if let example = addedExample {
@@ -166,7 +172,142 @@ struct ContentView: View {
                 onMenuUpdate?()
             }
         }
+        #if ARRAS_APP_STORE
+        .onAppear {
+            scheduleConsumePendingInspectorRequest()
+        }
+        .onChange(of: manager.pendingFrameInspectorRequest) { _, request in
+            if request != nil {
+                scheduleConsumePendingInspectorRequest()
+            }
+        }
+        .onChange(of: manager.photos.map(\.id)) { _, ids in
+            if let active = inspectorRequest, !ids.contains(active.photoID) {
+                inspectorRequest = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openArrasFrameInspector)) { notification in
+            guard AppDelegate.current?.handlesFrameInspectorNotifications != true else { return }
+            let photoID = (notification.userInfo?["photoID"] as? UUID) ?? (notification.object as? UUID)
+            let tab = (notification.userInfo?["tab"] as? FrameInspectorTab)
+                ?? (notification.userInfo?["tab"] as? String).flatMap(FrameInspectorTab.init(rawValue:))
+            guard let photoID,
+                  !manager.libraryRecoveryRequired,
+                  let item = manager.photos.first(where: { $0.id == photoID && $0.desktopCollage == nil }) else {
+                return
+            }
+            manager.pendingFrameInspectorRequest = PhotoManager.FrameInspectorRequest(
+                photoID: photoID,
+                tab: tab ?? manager.defaultFrameInspectorTab(for: item)
+            )
+        }
+        .sheet(item: $inspectorRequest, onDismiss: {
+            inspectorRequest = nil
+            onMenuUpdate?()
+        }) { request in
+            if let item = manager.photos.first(where: { $0.id == request.photoID && $0.desktopCollage == nil }) {
+                FrameInspector(item: item, manager: manager, initialTab: request.tab)
+                    .id(request.id)
+            }
+        }
+        #endif
     }
+
+    #if ARRAS_APP_STORE
+    // MARK: - New in Arras 2.6
+
+    private var whatsNew26Card: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("New in Arras 2.6")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Dismiss") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                        whatsNew26Dismissed = true
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss New in Arras 2.6 notice")
+                .accessibilityIdentifier("dismiss-whats-new-26")
+            }
+            Text("Googly Eyes is free. Turn it on for any photo with a face or pet.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Try on a Photo…") {
+                    openWhatsNewEffects(preferVisible: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("whats-new-26-try-photo")
+                Button("See All Effects…") {
+                    openWhatsNewEffects(preferVisible: false)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("whats-new-26-see-effects")
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("whats-new-26-card")
+    }
+
+    private func openWhatsNewEffects(preferVisible: Bool) {
+        whatsNew26Dismissed = true
+        let target: PhotoItem?
+        if preferVisible {
+            target = manager.photos.first(where: { $0.desktopCollage == nil && $0.isVisible })
+                ?? manager.photos.first(where: { $0.desktopCollage == nil })
+        } else {
+            target = manager.photos.first(where: { $0.desktopCollage == nil })
+        }
+        if let target {
+            presentInspectorRequest(PhotoManager.FrameInspectorRequest(photoID: target.id, tab: .effects))
+        } else {
+            showingStarterExamples = true
+        }
+    }
+
+    private func scheduleConsumePendingInspectorRequest() {
+        guard manager.pendingFrameInspectorRequest != nil else { return }
+        DispatchQueue.main.async {
+            consumePendingInspectorRequest()
+        }
+    }
+
+    private func consumePendingInspectorRequest() {
+        guard let request = manager.pendingFrameInspectorRequest else { return }
+        manager.pendingFrameInspectorRequest = nil
+        guard !manager.libraryRecoveryRequired,
+              manager.photos.contains(where: { $0.id == request.photoID && $0.desktopCollage == nil }) else {
+            return
+        }
+        presentInspectorRequest(request)
+    }
+
+    private func presentInspectorRequest(_ request: PhotoManager.FrameInspectorRequest) {
+        let hadOtherSheet = showingPhotoTools || showingSavedSetups || showingStarterExamples || slideshowSelection != nil
+        if hadOtherSheet {
+            showingPhotoTools = false
+            showingSavedSetups = false
+            showingStarterExamples = false
+            slideshowSelection = nil
+            DispatchQueue.main.async {
+                inspectorRequest = request
+            }
+        } else {
+            inspectorRequest = request
+        }
+    }
+    #endif
 
     // MARK: - Header
 

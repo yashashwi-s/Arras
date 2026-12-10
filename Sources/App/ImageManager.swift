@@ -38,6 +38,23 @@ class PhotoManager: ObservableObject {
     @Published var arrangementUndo: [ArrangementChange] = []
     @Published var arrangementRedo: [ArrangementChange] = []
     @Published var collageEditorID: UUID?
+    #if ARRAS_APP_STORE
+    struct FrameInspectorRequest: Identifiable, Equatable {
+        let id: UUID
+        let photoID: UUID
+        let tab: FrameInspectorTab?
+
+        init(id: UUID = UUID(), photoID: UUID, tab: FrameInspectorTab? = nil) {
+            self.id = id
+            self.photoID = photoID
+            self.tab = tab
+        }
+    }
+
+    /// Pending FrameInspector launch queued by AppDelegate when routing from desktop or status
+    /// menus, so cold-opening the Settings window delivers the sheet on the first click.
+    @Published var pendingFrameInspectorRequest: FrameInspectorRequest?
+    #endif
     var collageDrags: [UUID: CollageDrag] = [:]
     var collageFlights: [UUID: CollageTransition] = [:]
     var collageMoveSnapshots: [UUID: CollageMoveSnapshot] = [:]
@@ -299,6 +316,168 @@ class PhotoManager: ObservableObject {
             }
             : []
         FilmDevelopmentScheduler.shared.sync(items: developingItems, pausedIDs: pausedIDs)
+    }
+
+    // MARK: - App Store Inspector Routing & Quick Effects
+
+    /// Resolves the initial `FrameInspector` tab for a photo when no explicit tab is requested:
+    /// `.effects` if any 2.6 effect is currently configured, otherwise `.looks`.
+    func defaultFrameInspectorTab(for item: PhotoItem) -> FrameInspectorTab {
+        let hasActiveEffect = item.googlyEyes?.isEnabled == true
+            || item.subjectEffect?.isActive == true
+            || item.resolvedFrameMaterial != .none
+            || item.hangingFrame?.isActive == true
+            || item.filmLab != nil
+            || item.backNote?.hasContent == true
+        return hasActiveEffect ? .effects : .looks
+    }
+
+    /// Posts `.openArrasFrameInspector` so `AppDelegate` activates Settings and presents
+    /// `FrameInspector` for this photo without giving `PhotoManager` direct Settings window ownership.
+    func requestFrameInspector(for id: UUID, tab: FrameInspectorTab? = nil) {
+        guard !libraryRecoveryRequired,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        let resolvedTab = tab ?? defaultFrameInspectorTab(for: item)
+        NotificationCenter.default.post(
+            name: .openArrasFrameInspector,
+            object: nil,
+            userInfo: ["photoID": id, "tab": resolvedTab]
+        )
+    }
+
+    func toggleGooglyEyes(_ id: UUID) {
+        guard let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        if item.googlyEyes?.isEnabled == true {
+            setGooglyEyes(id, nil)
+        } else {
+            var settings = item.googlyEyes ?? GooglyEyesSettings()
+            settings.isEnabled = true
+            if !ArrasProStore.shared.cachedHasProAccess {
+                settings = GooglyEyesSettings(isEnabled: true, style: .classic)
+            }
+            setGooglyEyes(id, settings)
+        }
+        AppDelegate.current?.rebuildMenu()
+    }
+
+    func toggleCutoutSticker(_ id: UUID) {
+        guard ArrasProStore.shared.cachedHasProAccess,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        if item.subjectEffect?.mode == .cutoutSticker {
+            setSubjectEffect(id, nil)
+        } else {
+            var settings = item.subjectEffect ?? SubjectEffectSettings()
+            settings.mode = .cutoutSticker
+            setSubjectEffect(id, settings)
+        }
+        AppDelegate.current?.rebuildMenu()
+    }
+
+    func toggleDepthParallax(_ id: UUID) {
+        guard ArrasProStore.shared.cachedHasProAccess,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        if item.subjectEffect?.mode == .depthParallax {
+            setSubjectEffect(id, nil)
+        } else {
+            var settings = item.subjectEffect ?? SubjectEffectSettings()
+            settings.mode = .depthParallax
+            setSubjectEffect(id, settings)
+        }
+        AppDelegate.current?.rebuildMenu()
+    }
+
+    func toggleInstantFilm(_ id: UUID) {
+        guard ArrasProStore.shared.cachedHasProAccess,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        if item.filmLab?.stock == .classicInstant {
+            setFilmLab(id, nil)
+        } else {
+            setFilmLab(id, FilmLabSettings(
+                stock: .classicInstant,
+                developSpeed: .oneMinute,
+                exposureStartedAt: Date(),
+                shakeBoost: 0,
+                stripFilenames: item.filmLab?.stripFilenames ?? [],
+                caption: item.filmLab?.caption
+            ))
+        }
+        AppDelegate.current?.rebuildMenu()
+    }
+
+    func togglePushpinHangingFrame(_ id: UUID) {
+        guard ArrasProStore.shared.cachedHasProAccess,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
+        if item.hangingFrame?.hardware == .pushpin {
+            setHangingFrame(id, nil)
+        } else {
+            setHangingFrame(id, HangingFrameSettings(hardware: .pushpin, slightlyCrooked: false))
+        }
+        AppDelegate.current?.rebuildMenu()
+    }
+
+    func makeProQuickEffectMenuItems(for id: UUID) -> [NSMenuItem] {
+        guard ArrasProStore.shared.cachedHasProAccess,
+              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else {
+            return []
+        }
+
+        let cutout = NSMenuItem(
+            title: "Cutout Sticker",
+            action: #selector(toggleCutoutStickerFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        cutout.target = self
+        cutout.representedObject = id
+        cutout.state = item.subjectEffect?.mode == .cutoutSticker ? .on : .off
+
+        let depth = NSMenuItem(
+            title: "3D Depth",
+            action: #selector(toggleDepthParallaxFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        depth.target = self
+        depth.representedObject = id
+        depth.state = item.subjectEffect?.mode == .depthParallax ? .on : .off
+
+        let instantFilm = NSMenuItem(
+            title: "Instant Film",
+            action: #selector(toggleInstantFilmFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        instantFilm.target = self
+        instantFilm.representedObject = id
+        instantFilm.state = item.filmLab?.stock == .classicInstant ? .on : .off
+
+        let pushpin = NSMenuItem(
+            title: "Hanging Frame (Pushpin)",
+            action: #selector(togglePushpinHangingFrameFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        pushpin.target = self
+        pushpin.representedObject = id
+        pushpin.state = item.hangingFrame?.hardware == .pushpin ? .on : .off
+
+        return [cutout, depth, instantFilm, pushpin]
+    }
+
+    @objc private func toggleCutoutStickerFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        toggleCutoutSticker(id)
+    }
+
+    @objc private func toggleDepthParallaxFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        toggleDepthParallax(id)
+    }
+
+    @objc private func toggleInstantFilmFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        toggleInstantFilm(id)
+    }
+
+    @objc private func togglePushpinHangingFrameFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        togglePushpinHangingFrame(id)
     }
     #endif
 
@@ -1154,6 +1333,21 @@ class PhotoManager: ObservableObject {
         }
         window.onVisualGeometryChanged = { [weak self] in
             self?.syncDesktopDecorationsAndFilmScheduler()
+        }
+        window.onOpenAppearance = { [weak self] in
+            self?.requestFrameInspector(for: item.id)
+        }
+        window.onOpenEffects = { [weak self] in
+            self?.requestFrameInspector(for: item.id, tab: .effects)
+        }
+        window.onToggleGooglyEyes = { [weak self] in
+            self?.toggleGooglyEyes(item.id)
+        }
+        window.isGooglyEyesEnabled = { [weak self] in
+            self?.photos.first(where: { $0.id == item.id })?.googlyEyes?.isEnabled == true
+        }
+        window.proQuickEffectMenuItems = { [weak self] in
+            self?.makeProQuickEffectMenuItems(for: item.id) ?? []
         }
         #endif
 

@@ -29,6 +29,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     private var directMigrationObserver: DirectMigrationObserver?
     #else
     private var directHandoffObserver: NSObjectProtocol?
+    private var frameInspectorObserver: NSObjectProtocol?
+    private(set) var handlesFrameInspectorNotifications = false
     private var proAccessCancellable: AnyCancellable?
     #endif
 
@@ -78,6 +80,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         }
 
         #if ARRAS_APP_STORE
+        frameInspectorObserver = NotificationCenter.default.addObserver(
+            forName: .openArrasFrameInspector,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let photoID = (notification.userInfo?["photoID"] as? UUID) ?? (notification.object as? UUID)
+            let tab = (notification.userInfo?["tab"] as? FrameInspectorTab)
+                ?? (notification.userInfo?["tab"] as? String).flatMap(FrameInspectorTab.init(rawValue:))
+            guard let photoID else { return }
+            MainActor.assumeIsolated {
+                self?.openFrameInspector(photoID: photoID, tab: tab)
+            }
+        }
+        handlesFrameInspectorNotifications = true
         if !isUITesting {
             let store = ArrasProStore.shared
             SetupAutomationController.shared.reconcileProAccess()
@@ -568,6 +584,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
 
                 submenu.addItem(.separator())
 
+                #if ARRAS_APP_STORE
+                if item.desktopCollage == nil {
+                    let appearanceItem = NSMenuItem(
+                        title: "Appearance…",
+                        action: #selector(openPhotoAppearance(_:)),
+                        keyEquivalent: ""
+                    )
+                    appearanceItem.target = self
+                    appearanceItem.tag = index
+                    submenu.addItem(appearanceItem)
+
+                    let googlyItem = NSMenuItem(
+                        title: "Googly Eyes",
+                        action: #selector(togglePhotoGooglyEyes(_:)),
+                        keyEquivalent: ""
+                    )
+                    googlyItem.target = self
+                    googlyItem.tag = index
+                    googlyItem.state = item.googlyEyes?.isEnabled == true ? .on : .off
+                    submenu.addItem(googlyItem)
+
+                    submenu.addItem(.separator())
+                }
+                #endif
+
                 // Rename
                 let renameItem = NSMenuItem(title: "Rename in Settings…", action: #selector(renamePhoto(_:)), keyEquivalent: "")
                 renameItem.target = self
@@ -881,6 +922,39 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     @objc func showProSettings() {
         settingsNavigation.showPro()
         showSettingsWindow()
+    }
+
+    func openFrameInspector(photoID: UUID, tab: FrameInspectorTab? = nil) {
+        guard !manager.libraryRecoveryRequired,
+              let item = manager.photos.first(where: { $0.id == photoID && $0.desktopCollage == nil }) else { return }
+        let resolvedTab = tab ?? manager.defaultFrameInspectorTab(for: item)
+        settingsNavigation.selection = .photos
+        manager.pendingFrameInspectorRequest = PhotoManager.FrameInspectorRequest(
+            photoID: photoID,
+            tab: resolvedTab
+        )
+        showSettingsWindow()
+    }
+
+    @objc func openPhotoAppearance(_ sender: NSMenuItem) {
+        let index = sender.tag
+        guard manager.photos.indices.contains(index) else { return }
+        let item = manager.photos[index]
+        guard item.desktopCollage == nil else { return }
+        if handlesFrameInspectorNotifications {
+            manager.requestFrameInspector(for: item.id)
+        } else {
+            openFrameInspector(photoID: item.id)
+        }
+    }
+
+    @objc func togglePhotoGooglyEyes(_ sender: NSMenuItem) {
+        let index = sender.tag
+        guard manager.photos.indices.contains(index) else { return }
+        let item = manager.photos[index]
+        guard item.desktopCollage == nil else { return }
+        manager.toggleGooglyEyes(item.id)
+        rebuildMenu()
     }
 
     @objc func showEditionMigrationFromMenu() {

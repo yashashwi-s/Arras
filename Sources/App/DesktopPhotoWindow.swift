@@ -168,6 +168,11 @@ class DesktopPhotoWindow: NSPanel {
     #if ARRAS_APP_STORE
     var onFilmShakeProgress: ((Double) -> Void)?
     var onDropImageIntoFilmWidget: ((URL) -> Void)?
+    var onOpenAppearance: (() -> Void)?
+    var onOpenEffects: (() -> Void)?
+    var onToggleGooglyEyes: (() -> Void)?
+    var isGooglyEyesEnabled: (() -> Bool)?
+    var proQuickEffectMenuItems: (() -> [NSMenuItem])?
     #endif
 
     private var isCoveredByApp = false
@@ -542,6 +547,13 @@ class DesktopPhotoWindow: NSPanel {
         #if ARRAS_APP_STORE
         container.onFilmShakeProgress = { [weak self] delta in self?.onFilmShakeProgress?(delta) }
         container.onDropImageIntoFilmWidget = { [weak self] url in self?.onDropImageIntoFilmWidget?(url) }
+        container.onOpenAppearance = { [weak self] in self?.onOpenAppearance?() }
+        container.onOpenEffects = { [weak self] in self?.onOpenEffects?() }
+        container.onToggleGooglyEyes = { [weak self] in self?.onToggleGooglyEyes?() }
+        container.isGooglyEyesEnabled = { [weak self, weak container] in
+            self?.isGooglyEyesEnabled?() ?? (container?.hasGooglyEyesEnabled == true)
+        }
+        container.proQuickEffectMenuItems = { [weak self] in self?.proQuickEffectMenuItems?() ?? [] }
         #endif
 
         pointerIsInside = false
@@ -1135,6 +1147,11 @@ class DraggablePhotoView: NSView {
     #if ARRAS_APP_STORE
     var onFilmShakeProgress: ((Double) -> Void)?
     var onDropImageIntoFilmWidget: ((URL) -> Void)?
+    var onOpenAppearance: (() -> Void)?
+    var onOpenEffects: (() -> Void)?
+    var onToggleGooglyEyes: (() -> Void)?
+    var isGooglyEyesEnabled: (() -> Bool)?
+    var proQuickEffectMenuItems: (() -> [NSMenuItem])?
     #endif
     private var lastAdvanceTime: TimeInterval = 0
 
@@ -1397,6 +1414,10 @@ class DraggablePhotoView: NSView {
 
     private var hasProAccess: Bool {
         allowProPreview || ArrasProStore.shared.cachedHasProAccess
+    }
+
+    var hasGooglyEyesEnabled: Bool {
+        googlyEyesSettings?.isEnabled == true
     }
 
     var hasDynamicAppStoreEffect: Bool {
@@ -2696,6 +2717,10 @@ class DraggablePhotoView: NSView {
     // MARK: - Right-click menu
 
     override func rightMouseDown(with event: NSEvent) {
+        NSMenu.popUpContextMenu(makeContextMenu(), with: event, for: self)
+    }
+
+    func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let historyItems = arrangementMenuItems?() ?? []
@@ -2711,7 +2736,49 @@ class DraggablePhotoView: NSView {
         menu.addItem(lockItem)
 
         #if ARRAS_APP_STORE
+        menu.addItem(.separator())
+
+        let appearanceItem = NSMenuItem(
+            title: "Appearance…",
+            action: #selector(handleOpenAppearance),
+            keyEquivalent: ""
+        )
+        appearanceItem.target = self
+        menu.addItem(appearanceItem)
+
+        let googlyItem = NSMenuItem(
+            title: "Googly Eyes",
+            action: #selector(handleToggleGooglyEyes),
+            keyEquivalent: ""
+        )
+        googlyItem.target = self
+        googlyItem.state = (isGooglyEyesEnabled?() ?? (googlyEyesSettings?.isEnabled == true)) ? .on : .off
+        menu.addItem(googlyItem)
+
         if hasProAccess {
+            let quickItems = proQuickEffectMenuItems?() ?? []
+            if !quickItems.isEmpty || onOpenEffects != nil {
+                let effectsMenu = NSMenu(title: "Effects")
+                effectsMenu.autoenablesItems = false
+                for item in quickItems {
+                    effectsMenu.addItem(item)
+                }
+                if !quickItems.isEmpty {
+                    effectsMenu.addItem(.separator())
+                }
+                let moreEffectsItem = NSMenuItem(
+                    title: "More Effects…",
+                    action: #selector(handleOpenEffects),
+                    keyEquivalent: ""
+                )
+                moreEffectsItem.target = self
+                effectsMenu.addItem(moreEffectsItem)
+
+                let effectsRoot = NSMenuItem(title: "Effects", action: nil, keyEquivalent: "")
+                effectsRoot.submenu = effectsMenu
+                menu.addItem(effectsRoot)
+            }
+
             let flipItem = NSMenuItem(
                 title: isShowingBackNote ? "Flip to Front" : "Flip to Back Note",
                 action: #selector(handleFlipBackNote),
@@ -2744,7 +2811,7 @@ class DraggablePhotoView: NSView {
         removeItem.target = self
         menu.addItem(removeItem)
 
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        return menu
     }
 
     @objc private func handleLockToggle() { onLockToggle?() }
@@ -2753,6 +2820,9 @@ class DraggablePhotoView: NSView {
     @objc private func handleSendToBack() { onSendToBack?() }
     #if ARRAS_APP_STORE
     @objc private func handleFlipBackNote() { toggleBackNoteFlip() }
+    @objc private func handleOpenAppearance() { onOpenAppearance?() }
+    @objc private func handleOpenEffects() { onOpenEffects?() }
+    @objc private func handleToggleGooglyEyes() { onToggleGooglyEyes?() }
     #endif
 
     // MARK: - Lock flash
