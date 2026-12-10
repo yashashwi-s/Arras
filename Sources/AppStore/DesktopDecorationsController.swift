@@ -3,22 +3,85 @@ import Combine
 import Foundation
 import QuartzCore
 
-// MARK: - Snow Accumulation & Melt Model
+// MARK: - UUID-Keyed Decoration Target
 
-/// Tracks settled snow depth across horizontal bins along one photo frame's top edge.
-/// Pure value type so collision, cursor brush-off, and melt stay deterministic and testable.
-struct FrameSnowDrift: Equatable {
-    static let defaultBinWidth: CGFloat = 10
-    static let maxDepth: CGFloat = 18
-
+/// Describes one desktop photo target in global screen coordinates so desktop decorations
+/// track, translate, clip, and prune per-photo overlays deterministically by photo UUID.
+struct DecorationTarget: Equatable {
+    let id: UUID
     let frame: CGRect
+    let cornerRadius: CGFloat
+    let tiltDegrees: CGFloat
+    let isCutoutSticker: Bool
+
+    init(
+        id: UUID,
+        frame: CGRect,
+        cornerRadius: CGFloat = 0,
+        tiltDegrees: CGFloat = 0,
+        isCutoutSticker: Bool = false
+    ) {
+        self.id = id
+        self.frame = frame
+        self.cornerRadius = max(0, cornerRadius)
+        self.tiltDegrees = tiltDegrees
+        self.isCutoutSticker = isCutoutSticker
+    }
+
+    /// Deterministic namespace UUID for backwards-compatible `updateWidgetFrames(_:)` callers.
+    static func legacyUUID(forIndex index: Int) -> UUID {
+        let idx = UInt32(truncatingIfNeeded: max(0, index))
+        return UUID(uuid: (
+            0x41, 0x52, 0x52, 0x41, 0x53, 0x44, 0x45, 0x43,
+            0x00, 0x00, 0x00, 0x00,
+            UInt8((idx >> 24) & 0xFF),
+            UInt8((idx >> 16) & 0xFF),
+            UInt8((idx >> 8) & 0xFF),
+            UInt8(idx & 0xFF)
+        ))
+    }
+}
+
+/// Velocity-scaled snow burst emitted when a snowy photo moves briskly across the desktop.
+struct ShedSnowBurst: Equatable {
+    let point: CGPoint
+    let velocity: CGVector
+    let amount: CGFloat
+}
+
+// MARK: - Snow Accumulation, Swept Brush-Off & Melt Model
+
+/// Tracks settled snow depth across fine horizontal bins along one photo frame's top edge.
+/// Pure value type so collision, swept cursor brush-off, brisk-drag shedding, and melt stay
+/// deterministic and thoroughly unit-testable.
+struct FrameSnowDrift: Equatable {
+    static let defaultBinWidth: CGFloat = 6
+    static let maxDepth: CGFloat = 18
+    static let defaultGraceDuration: CGFloat = 1.4
+
+    let id: UUID
+    let frame: CGRect
+    let cornerRadius: CGFloat
+    let tiltDegrees: CGFloat
     let binWidth: CGFloat
     var depths: [CGFloat]
+    var graceRemaining: [CGFloat]
 
-    init(frame: CGRect, binWidth: CGFloat = FrameSnowDrift.defaultBinWidth) {
+    init(
+        id: UUID = UUID(),
+        frame: CGRect,
+        cornerRadius: CGFloat = 0,
+        tiltDegrees: CGFloat = 0,
+        binWidth: CGFloat = FrameSnowDrift.defaultBinWidth
+    ) {
+        self.id = id
         self.frame = frame
+        self.cornerRadius = max(0, cornerRadius)
+        self.tiltDegrees = tiltDegrees
         self.binWidth = max(2, binWidth)
-        self.depths = Array(repeating: 0, count: max(1, Int(ceil(max(1, frame.width) / self.binWidth))))
+        let count = max(1, Int(ceil(max(1, frame.width) / self.binWidth)))
+        self.depths = Array(repeating: 0, count: count)
+        self.graceRemaining = Array(repeating: 0, count: count)
     }
 
     var totalSnow: CGFloat { depths.reduce(0, +) }
@@ -30,70 +93,243 @@ struct FrameSnowDrift: Equatable {
         return depths[binIndex(for: localX)]
     }
 
-    /// Deposits snow at `x`, feathering into neighboring bins for soft pillowy mounds.
+    /// Deposits snow at `x`, softly feathering across neighboring bins for organic pillowy mounds.
     @discardableResult
     mutating func accumulate(atX x: CGFloat, amount: CGFloat, maxDepth: CGFloat = FrameSnowDrift.maxDepth) -> Bool {
         let localX = x - frame.minX
         guard frame.width > 0, amount > 0, !depths.isEmpty,
               localX >= -binWidth * 0.5, localX <= frame.width + binWidth * 0.5 else { return false }
         let idx = binIndex(for: localX)
-        depths[idx] = min(maxDepth, depths[idx] + amount)
-        let spread = amount * 0.42
-        if idx > 0 { depths[idx - 1] = min(maxDepth, depths[idx - 1] + spread) }
-        if idx + 1 < depths.count { depths[idx + 1] = min(maxDepth, depths[idx + 1] + spread) }
+        let weights: [(Int, CGFloat, CGFloat)] = [
+            (-2, 0.30, 0.50),
+            (-1, 0.62, 0.80),
+            (0, 1.00, 1.00),
+            (1, 0.62, 0.80),
+            (2, 0.30, 0.50),
+        ]
+        for (offset, weight, graceScale) in weights {
+            let targetIdx = idx + offset
+            guard depths.indices.contains(targetIdx) else { continue }
+            depths[targetIdx] = min(maxDepth, depths[targetIdx] + amount * weight)
+            graceRemaining[targetIdx] = max(graceRemaining[targetIdx], Self.defaultGraceDuration * graceScale)
+        }
         return true
     }
 
-    /// Brushes settled snow near `point` along this frame's top edge, returning displaced segments.
-    mutating func brushOff(near point: CGPoint, brushRadius: CGFloat = 34, verticalTolerance: CGFloat = 28) -> [(x: CGFloat, amount: CGFloat)] {
-        guard frame.width > 0, !depths.isEmpty,
-              point.y >= frame.maxY - verticalTolerance, point.y <= frame.maxY + Self.maxDepth + verticalTolerance,
-              point.x >= frame.minX - brushRadius, point.x <= frame.maxX + brushRadius else { return [] }
-        let core = brushRadius * 0.55
+    /// Brushes settled snow along the swept cursor segment `previousPoint -> currentPoint` so
+    /// fast pointer swipes never skip intermediate bins along a photo's top edge.
+    mutating func brushOff(
+        from previousPoint: CGPoint,
+        to currentPoint: CGPoint,
+        brushRadius: CGFloat = 34,
+        verticalTolerance: CGFloat = 28
+    ) -> [(x: CGFloat, amount: CGFloat)] {
+        guard frame.width > 0, !depths.isEmpty else { return [] }
+        let minTopY = frame.maxY - verticalTolerance
+        let maxTopY = frame.maxY + Self.maxDepth + verticalTolerance
+        let segMinX = min(previousPoint.x, currentPoint.x)
+        let segMaxX = max(previousPoint.x, currentPoint.x)
+        let segMinY = min(previousPoint.y, currentPoint.y)
+        let segMaxY = max(previousPoint.y, currentPoint.y)
+        guard segMaxX >= frame.minX - brushRadius, segMinX <= frame.maxX + brushRadius,
+              segMaxY >= minTopY, segMinY <= maxTopY else {
+            return []
+        }
+
+        let vx = currentPoint.x - previousPoint.x
+        let vy = currentPoint.y - previousPoint.y
+        let segLenSq = vx * vx + vy * vy
+        let core = brushRadius * 0.58
         let falloff = max(1, brushRadius - core)
         var displaced: [(x: CGFloat, amount: CGFloat)] = []
+
         for idx in depths.indices where depths[idx] > 0.05 {
             let cx = frame.minX + (CGFloat(idx) + 0.5) * binWidth
-            let dist = abs(cx - point.x)
+            let cy = frame.maxY + depths[idx] * 0.45
+            let closest: CGPoint
+            if segLenSq < 0.0001 {
+                closest = currentPoint
+            } else {
+                let t = AppStoreGraphics.clamp(((cx - previousPoint.x) * vx + (cy - previousPoint.y) * vy) / segLenSq, min: 0, max: 1)
+                closest = CGPoint(x: previousPoint.x + vx * t, y: previousPoint.y + vy * t)
+            }
+            guard closest.y >= minTopY, closest.y <= maxTopY else { continue }
+            let dist = abs(cx - closest.x)
             guard dist <= brushRadius else { continue }
-            let removed = depths[idx] * (dist <= core ? 1.0 : max(0, 1.0 - (dist - core) / falloff))
+            let factor = dist <= core ? 1.0 : max(0, 1.0 - (dist - core) / falloff)
+            let removed = depths[idx] * factor
             guard removed > 0.05 else { continue }
             let remaining = depths[idx] - removed
-            depths[idx] = remaining >= 0.08 ? remaining : 0
+            if remaining >= 0.08 {
+                depths[idx] = remaining
+            } else {
+                depths[idx] = 0
+                graceRemaining[idx] = 0
+            }
             displaced.append((x: cx, amount: removed))
         }
         return displaced
     }
 
-    mutating func applyMelt(dt: TimeInterval, linearRate: CGFloat = 0.22, decayRate: CGFloat = 0.035) {
+    /// Point-sample wrapper retained for backwards compatibility with existing callers/tests.
+    mutating func brushOff(
+        near point: CGPoint,
+        brushRadius: CGFloat = 34,
+        verticalTolerance: CGFloat = 28
+    ) -> [(x: CGFloat, amount: CGFloat)] {
+        brushOff(from: point, to: point, brushRadius: brushRadius, verticalTolerance: verticalTolerance)
+    }
+
+    /// Gently diffuses sharp peaks into immediate neighbors while preserving brushed gaps.
+    mutating func smoothNeighbors(strength: CGFloat = 0.14) {
+        guard depths.count >= 3, strength > 0 else { return }
+        let snapshot = depths
+        let half = strength * 0.5
+        for idx in depths.indices where snapshot[idx] > 0.05 {
+            let left = idx > 0 ? snapshot[idx - 1] : 0
+            let right = idx + 1 < snapshot.count ? snapshot[idx + 1] : 0
+            depths[idx] = min(Self.maxDepth, max(0, snapshot[idx] * (1.0 - strength) + (left + right) * half))
+        }
+    }
+
+    /// Computes a softly smoothed display profile for pillowy Bezier rendering without eroding
+    /// stored depths or closing cleanly brushed-off gaps.
+    func smoothedVisualDepths() -> [CGFloat] {
+        guard depths.count >= 3 else { return depths }
+        var pass = depths
+        for _ in 0..<2 {
+            var next = pass
+            for i in pass.indices {
+                let left = i > 0 ? pass[i - 1] : 0
+                let center = pass[i]
+                let right = i + 1 < pass.count ? pass[i + 1] : 0
+                if center <= 0.04 && (left <= 0.04 || right <= 0.04) {
+                    next[i] = 0
+                } else {
+                    next[i] = min(Self.maxDepth, left * 0.22 + center * 0.56 + right * 0.22)
+                }
+            }
+            pass = next
+        }
+        // Taper subtly near rounded corners so mounds nestle smoothly inside the top edge.
+        let cornerTaperWidth = min(cornerRadius * 0.65, frame.width * 0.16)
+        if cornerTaperWidth > 1 {
+            for i in pass.indices where pass[i] > 0 {
+                let localX = (CGFloat(i) + 0.5) * binWidth
+                let distFromEdge = min(localX, frame.width - localX)
+                if distFromEdge < cornerTaperWidth {
+                    let u = AppStoreGraphics.clamp(distFromEdge / cornerTaperWidth, min: 0, max: 1)
+                    pass[i] *= u * u * (3 - 2 * u)
+                }
+            }
+        }
+        return pass
+    }
+
+    /// Melts settled snow gently; recently deposited bins melt at a calmer rate during their
+    /// short grace window so pillowy mounds build naturally and melt smoothly when left alone.
+    mutating func applyMelt(dt: TimeInterval, linearRate: CGFloat = 0.035, decayRate: CGFloat = 0.010) {
         guard dt > 0 else { return }
         let step = CGFloat(dt)
-        let retention = max(0, 1.0 - decayRate * step)
         for idx in depths.indices where depths[idx] > 0 {
-            let next = depths[idx] * retention - linearRate * step
-            depths[idx] = next > 0.02 ? next : 0
+            let grace = graceRemaining[idx]
+            let meltScale: CGFloat
+            if grace > 0 {
+                graceRemaining[idx] = max(0, grace - step)
+                meltScale = 0.25
+            } else {
+                meltScale = 1.0
+            }
+            let effStep = step * meltScale
+            let retention = max(0, 1.0 - decayRate * effStep)
+            let next = depths[idx] * retention - linearRate * effStep
+            if next > 0.02 {
+                depths[idx] = next
+            } else {
+                depths[idx] = 0
+                graceRemaining[idx] = 0
+            }
         }
     }
 
     mutating func seedStaticDrift(intensity: CGFloat) {
-        let peak = Self.maxDepth * (0.35 + 0.35 * AppStoreGraphics.clamp(intensity, min: 0.2, max: 1.0))
+        let peak = Self.maxDepth * (0.40 + 0.36 * AppStoreGraphics.clamp(intensity, min: 0.2, max: 1.0))
         let count = depths.count
         for idx in depths.indices {
             let u = count > 1 ? CGFloat(idx) / CGFloat(count - 1) : 0.5
-            depths[idx] = peak * pow(max(0, sin(u * .pi)), 0.45) * (0.78 + 0.22 * sin(u * .pi * 3.0 + 0.6))
+            depths[idx] = peak * pow(max(0, sin(u * .pi)), 0.55) * (0.80 + 0.20 * sin(u * .pi * 3.0 + 0.6))
+            graceRemaining[idx] = 0
         }
     }
 
-    func remapped(to newFrame: CGRect) -> FrameSnowDrift {
-        var next = FrameSnowDrift(frame: newFrame, binWidth: binWidth)
-        guard !depths.isEmpty, !next.depths.isEmpty else { return next }
-        let oldMax = depths.count - 1
-        let newCount = next.depths.count
-        for idx in 0..<newCount {
-            let u = newCount > 1 ? CGFloat(idx) / CGFloat(newCount - 1) : 0.5
-            next.depths[idx] = depths[AppStoreGraphics.clamp(Int((u * CGFloat(oldMax)).rounded()), min: 0, max: oldMax)]
+    /// Translates or resamples this drift onto `target`, shedding snow puffs if moved briskly.
+    func updated(for target: DecorationTarget, shedThreshold: CGFloat = 6.0) -> (drift: FrameSnowDrift, bursts: [ShedSnowBurst], shapeChanged: Bool) {
+        let dx = target.frame.midX - frame.midX
+        let dy = target.frame.midY - frame.midY
+        let delta = hypot(dx, dy)
+        let sizeChanged = abs(target.frame.width - frame.width) > 0.5 || abs(target.cornerRadius - cornerRadius) > 0.5
+
+        var workingDepths = depths
+        var workingGrace = graceRemaining
+        var bursts: [ShedSnowBurst] = []
+        var shedOccurred = false
+
+        if delta > shedThreshold && totalSnow > 0.25 {
+            let shedFraction = AppStoreGraphics.clamp((delta - shedThreshold) * 0.0085, min: 0.07, max: 0.48)
+            let vxBase = AppStoreGraphics.clamp(dx * 4.2, min: -220, max: 220)
+            let vyBase = AppStoreGraphics.clamp(dy * 3.2 + 48, min: 18, max: 180)
+            let snowBins = workingDepths.indices.filter { workingDepths[$0] > 0.35 }
+            let strideStep = max(1, snowBins.count / 16)
+            for (order, idx) in snowBins.enumerated() {
+                let removed = workingDepths[idx] * shedFraction
+                guard removed > 0.05 else { continue }
+                shedOccurred = true
+                let remaining = workingDepths[idx] - removed
+                workingDepths[idx] = remaining >= 0.08 ? remaining : 0
+                if remaining < 0.08 { workingGrace[idx] = 0 }
+                if order.isMultiple(of: strideStep) {
+                    let oldX = frame.minX + (CGFloat(idx) + 0.5) * binWidth
+                    let midX = oldX + dx * 0.35
+                    let midY = frame.maxY + dy * 0.35 + workingDepths[idx] * 0.35
+                    bursts.append(ShedSnowBurst(
+                        point: CGPoint(x: midX, y: midY),
+                        velocity: CGVector(dx: vxBase, dy: vyBase),
+                        amount: removed
+                    ))
+                }
+            }
         }
-        return next
+
+        var next = FrameSnowDrift(
+            id: target.id,
+            frame: target.frame,
+            cornerRadius: target.cornerRadius,
+            tiltDegrees: target.tiltDegrees,
+            binWidth: binWidth
+        )
+        if workingDepths.count == next.depths.count {
+            next.depths = workingDepths
+            next.graceRemaining = workingGrace
+        } else if !workingDepths.isEmpty && !next.depths.isEmpty {
+            let oldMax = workingDepths.count - 1
+            let newCount = next.depths.count
+            for idx in 0..<newCount {
+                let u = newCount > 1 ? CGFloat(idx) / CGFloat(newCount - 1) : 0.5
+                let src = AppStoreGraphics.clamp(Int((u * CGFloat(oldMax)).rounded()), min: 0, max: oldMax)
+                next.depths[idx] = workingDepths[src]
+                next.graceRemaining[idx] = workingGrace[src]
+            }
+        }
+        return (next, bursts, sizeChanged || shedOccurred)
+    }
+
+    func remapped(to newFrame: CGRect) -> FrameSnowDrift {
+        updated(for: DecorationTarget(
+            id: id,
+            frame: newFrame,
+            cornerRadius: cornerRadius,
+            tiltDegrees: tiltDegrees
+        ), shedThreshold: .greatestFiniteMagnitude).drift
     }
 
     private func binIndex(for localX: CGFloat) -> Int {
@@ -101,70 +337,195 @@ struct FrameSnowDrift: Equatable {
     }
 }
 
-/// Manages settled snowdrifts across all visible photo frames on a screen.
+/// Manages UUID-keyed settled snowdrifts across all visible non-sticker photo targets on a screen.
 struct SnowDriftField: Equatable {
     private(set) var drifts: [FrameSnowDrift] = []
     var totalSnow: CGFloat { drifts.reduce(0) { $0 + $1.totalSnow } }
 
-    mutating func updateFrames(_ frames: [CGRect], staticIntensity: CGFloat? = nil) {
-        let previous = drifts
+    func drift(for id: UUID) -> FrameSnowDrift? {
+        drifts.first { $0.id == id }
+    }
+
+    /// Updates drifts keyed strictly by `target.id`: translates moved targets (shedding snow puffs
+    /// on brisk drags), resamples resized targets, and immediately removes hidden/deleted/sticker UUIDs.
+    @discardableResult
+    mutating func updateTargets(
+        _ targets: [DecorationTarget],
+        staticIntensity: CGFloat? = nil
+    ) -> (shedBursts: [ShedSnowBurst], dirtyIDs: Set<UUID>) {
+        let previousByID = Dictionary(uniqueKeysWithValues: drifts.map { ($0.id, $0) })
         var next: [FrameSnowDrift] = []
-        next.reserveCapacity(frames.count)
-        var used = Set<Int>()
-        for frame in frames where frame.width >= 20 && frame.height >= 20 {
+        next.reserveCapacity(targets.count)
+        var allBursts: [ShedSnowBurst] = []
+        var dirtyIDs = Set<UUID>()
+
+        for target in targets where !target.isCutoutSticker && target.frame.width >= 20 && target.frame.height >= 20 {
             if let staticIntensity {
-                var drift = FrameSnowDrift(frame: frame)
+                var drift = FrameSnowDrift(
+                    id: target.id,
+                    frame: target.frame,
+                    cornerRadius: target.cornerRadius,
+                    tiltDegrees: target.tiltDegrees
+                )
                 drift.seedStaticDrift(intensity: staticIntensity)
                 next.append(drift)
+                dirtyIDs.insert(target.id)
                 continue
             }
-            // Preserve settled snow when a matching frame stays nearby across layout updates.
-            var match: (index: Int, dist: CGFloat)?
-            for (idx, old) in previous.enumerated() where !used.contains(idx) {
-                let d = hypot(old.frame.midX - frame.midX, old.frame.midY - frame.midY)
-                if d < 80 && d < (match?.dist ?? .greatestFiniteMagnitude) { match = (idx, d) }
-            }
-            if let match {
-                used.insert(match.index)
-                next.append(previous[match.index].remapped(to: frame))
+            if let existing = previousByID[target.id] {
+                let result = existing.updated(for: target)
+                next.append(result.drift)
+                if !result.bursts.isEmpty { allBursts.append(contentsOf: result.bursts) }
+                if result.shapeChanged { dirtyIDs.insert(target.id) }
             } else {
-                next.append(FrameSnowDrift(frame: frame))
+                next.append(FrameSnowDrift(
+                    id: target.id,
+                    frame: target.frame,
+                    cornerRadius: target.cornerRadius,
+                    tiltDegrees: target.tiltDegrees
+                ))
+                dirtyIDs.insert(target.id)
             }
         }
         drifts = next
+        return (allBursts, dirtyIDs)
+    }
+
+    /// Backwards-compatible wrapper assigning deterministic UUIDs to unkeyed frame arrays.
+    mutating func updateFrames(_ frames: [CGRect], staticIntensity: CGFloat? = nil) {
+        let targets = frames.enumerated().map { idx, frame in
+            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
+        }
+        _ = updateTargets(targets, staticIntensity: staticIntensity)
     }
 
     @discardableResult
-    mutating func collideFlake(x: CGFloat, previousY: CGFloat, nextY: CGFloat, amount: CGFloat) -> Bool {
+    mutating func collideFlake(
+        x: CGFloat,
+        previousY: CGFloat,
+        nextY: CGFloat,
+        amount: CGFloat,
+        hitDriftID: inout UUID?
+    ) -> Bool {
         for idx in drifts.indices {
             let f = drifts[idx].frame
             guard x >= f.minX + 2, x <= f.maxX - 2 else { continue }
-            if previousY >= f.maxY - 2 && nextY <= f.maxY + drifts[idx].depth(atX: x) + 3 && nextY >= f.maxY - 12 {
-                return drifts[idx].accumulate(atX: x, amount: amount)
+            let surfaceY = f.maxY + drifts[idx].depth(atX: x)
+            if previousY >= f.maxY - 2 && nextY <= surfaceY + 3 && nextY >= f.maxY - 28 {
+                if drifts[idx].accumulate(atX: x, amount: amount) {
+                    hitDriftID = drifts[idx].id
+                    return true
+                }
             }
         }
         return false
     }
 
-    mutating func brushOff(near point: CGPoint, brushRadius: CGFloat = 34, verticalTolerance: CGFloat = 28) -> [(point: CGPoint, amount: CGFloat)] {
-        drifts.indices.flatMap { idx in
+    @discardableResult
+    mutating func collideFlake(x: CGFloat, previousY: CGFloat, nextY: CGFloat, amount: CGFloat) -> Bool {
+        var unused: UUID?
+        return collideFlake(x: x, previousY: previousY, nextY: nextY, amount: amount, hitDriftID: &unused)
+    }
+
+    mutating func brushOff(
+        from previousPoint: CGPoint,
+        to currentPoint: CGPoint,
+        brushRadius: CGFloat = 34,
+        verticalTolerance: CGFloat = 28,
+        affectedIDs: inout Set<UUID>
+    ) -> [(point: CGPoint, amount: CGFloat)] {
+        var results: [(point: CGPoint, amount: CGFloat)] = []
+        for idx in drifts.indices {
             let topY = drifts[idx].frame.maxY
-            return drifts[idx].brushOff(near: point, brushRadius: brushRadius, verticalTolerance: verticalTolerance)
-                .map { (point: CGPoint(x: $0.x, y: topY + 2), amount: $0.amount) }
+            let displaced = drifts[idx].brushOff(
+                from: previousPoint,
+                to: currentPoint,
+                brushRadius: brushRadius,
+                verticalTolerance: verticalTolerance
+            )
+            if !displaced.isEmpty {
+                affectedIDs.insert(drifts[idx].id)
+                for item in displaced {
+                    results.append((point: CGPoint(x: item.x, y: topY + 2), amount: item.amount))
+                }
+            }
+        }
+        return results
+    }
+
+    mutating func brushOff(
+        from previousPoint: CGPoint,
+        to currentPoint: CGPoint,
+        brushRadius: CGFloat = 34,
+        verticalTolerance: CGFloat = 28
+    ) -> [(point: CGPoint, amount: CGFloat)] {
+        var unused = Set<UUID>()
+        return brushOff(
+            from: previousPoint,
+            to: currentPoint,
+            brushRadius: brushRadius,
+            verticalTolerance: verticalTolerance,
+            affectedIDs: &unused
+        )
+    }
+
+    mutating func brushOff(
+        near point: CGPoint,
+        brushRadius: CGFloat = 34,
+        verticalTolerance: CGFloat = 28
+    ) -> [(point: CGPoint, amount: CGFloat)] {
+        brushOff(from: point, to: point, brushRadius: brushRadius, verticalTolerance: verticalTolerance)
+    }
+
+    mutating func applyMelt(dt: TimeInterval, linearRate: CGFloat = 0.035, decayRate: CGFloat = 0.010) {
+        for idx in drifts.indices {
+            drifts[idx].applyMelt(dt: dt, linearRate: linearRate, decayRate: decayRate)
         }
     }
 
-    mutating func applyMelt(dt: TimeInterval, linearRate: CGFloat = 0.22, decayRate: CGFloat = 0.035) {
-        for idx in drifts.indices { drifts[idx].applyMelt(dt: dt, linearRate: linearRate, decayRate: decayRate) }
+    mutating func smoothNeighbors(strength: CGFloat = 0.14) {
+        for idx in drifts.indices where drifts[idx].totalSnow > 0.1 {
+            drifts[idx].smoothNeighbors(strength: strength)
+        }
+    }
+}
+
+// MARK: - Weak DisplayLink Proxy
+
+/// Breaks `CADisplayLink`'s strong reference to its target so the controller can deallocate
+/// cleanly even if a caller forgets to invoke `teardown()`.
+private final class DisplayLinkProxy: NSObject {
+    weak var owner: DesktopDecorationsController?
+
+    init(owner: DesktopDecorationsController) {
+        self.owner = owner
+    }
+
+    @objc func handleTick(_ link: CADisplayLink) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                owner?.handleDisplayLinkTick(link)
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                self?.owner?.handleDisplayLinkTick(link)
+            }
+        }
     }
 }
 
 // MARK: - Desktop Decorations Controller
 
-/// Coordinates borderless, click-through seasonal overlay panels across connected displays.
-/// Zero panels, zero timers, and zero pointer taps remain active when Off, non-Pro, or hidden.
-/// All motion pauses completely under `RuntimeActivityPolicy` blockers, full occlusion, or
-/// covered-desktop state, and static String Lights run with zero animation timers.
+/// Coordinates borderless, click-through GPU Core Animation seasonal overlay panels across
+/// connected displays.
+/// - Zero panels, zero display links, and zero pointer taps remain active when Off, non-Pro, or hidden.
+/// - `.stringLights`, `.diwaliDiyas`, `.holiColourDust`, `.halloweenCobwebs`, and `.monsoonRain`
+///   rain streaks animate 100% on the macOS Core Animation render server (0% app CPU, 60–120 FPS).
+/// - `.snow`, `.springPetals`, `.autumnLeaves`, and `.monsoonRain` glass droplets drive pooled
+///   `CALayer` sprites from a native VSync `NSView.displayLink(target:selector:)` (<0.2 ms/frame).
+/// - Under Low Power Mode, <=20% unplugged battery, or `.serious` thermal state, the display link
+///   steps smoothly down to 20–30 FPS instead of freezing snow mid-air. True full-display occlusion,
+///   sleep/lock, `.critical` thermal state, presence suppression, or Reduce Motion pause motion.
 @MainActor
 final class DesktopDecorationsController: ObservableObject {
     static let shared = DesktopDecorationsController()
@@ -173,12 +534,15 @@ final class DesktopDecorationsController: ObservableObject {
     static let intensityKey = "desktopDecorations.intensity"
     static let defaultIntensity: Double = 0.7
 
+    static let standardFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    static let lowPowerFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+
     private struct AppliedConfiguration: Equatable {
         let kind: DesktopDecorationKind
         let stringLightsMode: StringLightsMode
         let intensity: Double
         let calmStatic: Bool
-        let globalFrames: [CGRect]
+        let globalTargets: [DecorationTarget]
     }
 
     @Published var activeDecoration: DesktopDecorationKind {
@@ -207,52 +571,96 @@ final class DesktopDecorationsController: ObservableObject {
     }
 
     @Published private(set) var isPresenceHidden = false
+    private var lastNotifiedLowPowerMotion = false
+    private var lastNotifiedReduceMotion = false
+
+    /// True under Low Power Mode, <=20% unplugged battery, or `.serious` thermal pressure,
+    /// where the display link steps smoothly down to 20–30 FPS instead of freezing snow mid-air.
+    var prefersLowPowerMotion: Bool { computedPrefersLowPowerMotion }
+    var isReduceMotionEnabled: Bool { effectiveRuntimeEnvironment.shouldReduceMotion }
+
+    /// Informational compatibility mirror; partial app overlap on individual photos never freezes
+    /// desktop-wide decorations (true full-display occlusion comes from each panel's `occlusionState`).
     private(set) var isCoveredByApps = false
-    private(set) var visibleWidgetFrames: [CGRect] = []
+    private(set) var isExcludedFromScreenCapture = false
+    private(set) var visibleDecorationTargets: [DecorationTarget] = []
+    var visibleWidgetFrames: [CGRect] { visibleDecorationTargets.map(\.frame) }
 
     var hasActiveOverlays: Bool { !overlayPanels.isEmpty }
-    var isTimerRunning: Bool { animationTimer != nil }
-    var isAnimating: Bool { isTimerRunning }
+    var isDisplayLinkRunning: Bool { displayLink != nil }
+    var isTimerRunning: Bool { isDisplayLinkRunning }
     var hasMouseMonitor: Bool { pointerObserverID != nil }
-    var activeTimerInterval: TimeInterval? { animationTimer?.timeInterval }
-    var activeTimerTolerance: TimeInterval? { animationTimer?.tolerance }
+    var activePreferredFrameRateRange: CAFrameRateRange? { displayLink?.preferredFrameRateRange }
 
-    /// Static String Lights (`warm`, `multicolour`) render once on activation/frame changes and
-    /// never schedule a repeating timer; only animated decorations and modes require a timer.
-    var requiresAnimationTimer: Bool {
+    /// Only interactive / colliding particle physics decorations need an app-side `CADisplayLink`.
+    /// Anchored and ambient GPU animations (String Lights, Diwali Diyas, Holi Dust, Cobwebs) run
+    /// completely on the Core Animation render server with zero displayLink overhead.
+    var requiresDisplayLink: Bool {
         switch activeDecoration {
-        case .none:
+        case .none, .stringLights, .diwaliDiyas, .holiColourDust, .halloweenCobwebs:
             return false
-        case .stringLights:
-            return stringLightsMode == .twinkle || stringLightsMode == .chase
-        case .snow, .diwaliDiyas, .holiColourDust, .halloweenCobwebs, .springPetals, .autumnLeaves, .monsoonRain:
+        case .snow, .springPetals, .autumnLeaves, .monsoonRain:
             return true
         }
     }
 
-    /// Capped frame intervals: 12 Hz for particle effects, 6–8 Hz for anchored effects, nil when static.
-    var targetAnimationInterval: TimeInterval? {
-        guard requiresAnimationTimer else { return nil }
+    /// Backwards-compatible alias indicating whether an app-side frame loop is required.
+    var requiresAnimationTimer: Bool { requiresDisplayLink }
+
+    /// Whether the active decoration drives continuous animations directly on the CA render server.
+    var usesRenderServerAnimation: Bool {
         switch activeDecoration {
-        case .none:
-            return nil
+        case .none, .snow, .springPetals, .autumnLeaves:
+            return false
         case .stringLights:
-            return 1.0 / 6.0
-        case .diwaliDiyas:
-            return 1.0 / 8.0
-        case .halloweenCobwebs:
-            return 1.0 / 6.0
-        case .snow, .holiColourDust, .springPetals, .autumnLeaves, .monsoonRain:
-            return 1.0 / 12.0
+            return stringLightsMode == .twinkle || stringLightsMode == .chase
+        case .diwaliDiyas, .holiColourDust, .halloweenCobwebs, .monsoonRain:
+            return true
         }
     }
 
+    var targetPreferredFrameRateRange: CAFrameRateRange? {
+        guard requiresDisplayLink, !shouldPauseMotion else { return nil }
+        return computedPrefersLowPowerMotion ? Self.lowPowerFrameRateRange : Self.standardFrameRateRange
+    }
+
+    var isAnimating: Bool {
+        guard hasActiveOverlays, !shouldPauseMotion else { return false }
+        return isDisplayLinkRunning || usesRenderServerAnimation
+    }
+
+    /// True ONLY when every active overlay panel is genuinely fully occluded on its display.
     var isOverlayOccluded: Bool {
-        isCoveredByApps || (!overlayPanels.isEmpty && overlayPanels.allSatisfy { isPanelOccluded($0) })
+        !overlayPanels.isEmpty && overlayPanels.allSatisfy { isPanelOccluded($0) }
     }
 
     var activityDecision: RuntimeActivityDecision {
-        var env = currentRuntimeEnvironment
+        RuntimeActivityPolicy.decision(for: RuntimeActivityInput(
+            isOccluded: isOverlayOccluded,
+            environment: effectiveRuntimeEnvironment
+        ))
+    }
+
+    var shouldHideOverlays: Bool {
+        activeDecoration == .none
+            || !hasProAccessProvider()
+            || isPresenceHidden
+            || effectiveRuntimeEnvironment.isPresenceSuppressed
+    }
+
+    /// Pauses completely on hide/presence suppression, true full-display occlusion, sleep/lock,
+    /// `.critical` thermal state, or Reduce Motion. Low Power Mode, <=20% battery, and `.serious`
+    /// thermal pressure step frame rate down to 20–30 FPS instead of freezing snow mid-air.
+    var shouldPauseMotion: Bool {
+        shouldHideOverlays
+            || isOverlayOccluded
+            || isSleepingOrLocked
+            || effectiveRuntimeEnvironment.shouldReduceMotion
+            || effectiveRuntimeEnvironment.thermalState == .critical
+    }
+
+    private var effectiveRuntimeEnvironment: RuntimeActivityEnvironment {
+        var env = runtimeEnvironmentProvider?() ?? RuntimeActivityCenter.shared.environment
         if let reduceMotionProvider, reduceMotionProvider() {
             env.shouldReduceMotion = true
         }
@@ -262,35 +670,23 @@ final class DesktopDecorationsController: ObservableObject {
         if isScreenLocked {
             env.isSleeping = true
         }
-        return RuntimeActivityPolicy.decision(for: RuntimeActivityInput(
-            isOccluded: isOverlayOccluded,
-            environment: env
-        ))
+        return env
     }
 
-    var shouldHideOverlays: Bool {
-        activeDecoration == .none || !hasProAccessProvider() || isPresenceHidden || currentRuntimeEnvironment.isPresenceSuppressed
-    }
-
-    var shouldPauseMotion: Bool {
-        shouldHideOverlays || activityDecision.isPaused
-    }
-
-    private var currentRuntimeEnvironment: RuntimeActivityEnvironment {
-        runtimeEnvironmentProvider?() ?? RuntimeActivityCenter.shared.environment
+    private var computedPrefersLowPowerMotion: Bool {
+        let env = effectiveRuntimeEnvironment
+        return env.isLowPowerModeEnabled
+            || env.isRunningOnLowBattery
+            || env.thermalState == .serious
     }
 
     private var isSleepingOrLocked: Bool {
-        isScreenLocked || currentRuntimeEnvironment.isSleeping
+        isScreenLocked || effectiveRuntimeEnvironment.isSleeping
     }
 
-    /// Energy/accessibility blockers keep visible panels in a calm static snapshot with zero timer.
     private var usesCalmStaticPresentation: Bool {
-        let blockers = activityDecision.blockers
-        return blockers.contains(.reduceMotion)
-            || blockers.contains(.lowPowerMode)
-            || blockers.contains(.lowBattery)
-            || blockers.contains(.thermalPressure)
+        let env = effectiveRuntimeEnvironment
+        return env.shouldReduceMotion || env.thermalState == .critical
     }
 
     private let defaults: UserDefaults
@@ -300,19 +696,22 @@ final class DesktopDecorationsController: ObservableObject {
     private let runtimeEnvironmentProvider: (@MainActor () -> RuntimeActivityEnvironment)?
     private let panelOcclusionProvider: (@MainActor (DesktopDecorationsPanel) -> Bool)?
     private var overlayPanels: [DesktopDecorationsPanel] = []
+    private var pendingInitialVisibilityPanels: Set<ObjectIdentifier> = []
     private var lastAppliedConfiguration: AppliedConfiguration?
-    private var lastTickTime: TimeInterval = 0
+    private var lastTickTime: CFTimeInterval = 0
     private var lastPointerLocation: CGPoint?
     private var lastPointerEventTime: TimeInterval = 0
     private var isScreenLocked = false
-    nonisolated(unsafe) private var animationTimer: Timer?
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var displayLinkProxy: DisplayLinkProxy?
     nonisolated(unsafe) private var pointerObserverID: UUID?
     nonisolated(unsafe) private var activityListenerID: UUID?
     nonisolated(unsafe) private var panelOcclusionTokens: [NSObjectProtocol] = []
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var workspaceTokens: [NSObjectProtocol] = []
     nonisolated(unsafe) private var distributedTokens: [NSObjectProtocol] = []
 
-    /// Exposed internally for tests verifying per-panel occlusion observers and zero-redraw coverage.
+    /// Exposed internally for unit tests inspecting overlay panel state and GPU layers.
     var activeOverlayPanels: [DesktopDecorationsPanel] { overlayPanels }
 
     init(
@@ -335,6 +734,8 @@ final class DesktopDecorationsController: ObservableObject {
         self.intensity = defaults.object(forKey: Self.intensityKey) != nil
             ? Self.clampIntensity(defaults.double(forKey: Self.intensityKey))
             : Self.defaultIntensity
+        self.lastNotifiedLowPowerMotion = computedPrefersLowPowerMotion
+        self.lastNotifiedReduceMotion = effectiveRuntimeEnvironment.shouldReduceMotion
         if resolvedManagesWindows {
             installSystemObservers()
             reconcileRuntime()
@@ -342,30 +743,64 @@ final class DesktopDecorationsController: ObservableObject {
     }
 
     deinit {
-        if Thread.isMainThread { animationTimer?.invalidate() }
-        animationTimer = nil
+        if Thread.isMainThread { displayLink?.invalidate() }
+        displayLink = nil
         if let id = pointerObserverID { Task { @MainActor in DesktopPointerMonitor.shared.removeObserver(id) } }
         if let id = activityListenerID { Task { @MainActor in RuntimeActivityCenter.shared.removeListener(id) } }
         panelOcclusionTokens.forEach { NotificationCenter.default.removeObserver($0) }
         notificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        workspaceTokens.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         distributedTokens.forEach { DistributedNotificationCenter.default().removeObserver($0) }
     }
 
     // MARK: - Public Coordination API
 
-    func updateWidgetFrames(_ frames: [CGRect]) {
-        guard frames != visibleWidgetFrames else { return }
-        visibleWidgetFrames = frames
+    /// Updates UUID-keyed decoration targets deterministically across all active overlay panels.
+    /// NEVER dropped while occluded or sleeping so moved, resized, hidden, removed, or cutout
+    /// sticker targets never leave ghost snowdrifts, leaves, or droplets behind.
+    func updateDecorationTargets(_ targets: [DecorationTarget]) {
+        let sorted = targets.sorted { $0.id.uuidString < $1.id.uuidString }
+        guard sorted != visibleDecorationTargets else { return }
+        visibleDecorationTargets = sorted
         guard managesWindows, !shouldHideOverlays, !overlayPanels.isEmpty else { return }
-        guard !isOverlayOccluded && !isSleepingOrLocked else { return }
-        for panel in overlayPanels { panel.decorationView.updateGlobalWidgetFrames(frames) }
+        for panel in overlayPanels {
+            panel.decorationView.updateGlobalTargets(sorted)
+        }
         lastAppliedConfiguration = AppliedConfiguration(
             kind: activeDecoration,
             stringLightsMode: stringLightsMode,
             intensity: intensity,
             calmStatic: usesCalmStaticPresentation,
-            globalFrames: frames
+            globalTargets: sorted
         )
+    }
+
+    /// Backwards-compatible wrapper assigning deterministic UUIDs to unkeyed widget frames.
+    func updateWidgetFrames(_ frames: [CGRect]) {
+        let targets = frames.enumerated().map { idx, frame in
+            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
+        }
+        updateDecorationTargets(targets)
+    }
+
+    /// Applies macOS screen-capture exclusion (`NSWindow.SharingType`) to all current and future
+    /// decoration overlay panels. If WindowServer refuses to relax `.none` back to `.readOnly`
+    /// in place on an existing panel, rebuilds the overlay panels cleanly with the requested state.
+    func applyScreenCaptureExclusion(_ excluded: Bool) {
+        isExcludedFromScreenCapture = excluded
+        let sharingType: NSWindow.SharingType = excluded ? .none : .readOnly
+        var needsPanelRebuild = false
+        for panel in overlayPanels {
+            panel.sharingType = sharingType
+            if panel.sharingType != sharingType {
+                needsPanelRebuild = true
+            }
+        }
+        if needsPanelRebuild && managesWindows && !shouldHideOverlays {
+            closePanels()
+            lastAppliedConfiguration = nil
+            reconcileRuntime()
+        }
     }
 
     func setPresenceHidden(_ hidden: Bool) {
@@ -374,10 +809,11 @@ final class DesktopDecorationsController: ObservableObject {
         reconcileRuntime()
     }
 
+    /// Kept for backwards compatibility with callers computing per-photo coverage. Partial app
+    /// overlap on photos never freezes desktop-wide decorations; true display occlusion is handled
+    /// directly via each panel's `occlusionState`.
     func setCoveredByApps(_ covered: Bool) {
-        guard covered != isCoveredByApps else { return }
         isCoveredByApps = covered
-        reconcileMotionAndMonitors()
     }
 
     func setActiveDecoration(_ kind: DesktopDecorationKind) { activeDecoration = kind }
@@ -385,16 +821,28 @@ final class DesktopDecorationsController: ObservableObject {
     func reconcileRuntimeActivity() { reconcileRuntime() }
 
     func teardown() {
-        stopTimer()
+        stopDisplayLink()
         removeMouseMonitor()
         closePanels()
         lastAppliedConfiguration = nil
         lastPointerLocation = nil
+        pendingInitialVisibilityPanels.removeAll()
     }
 
     // MARK: - Runtime Lifecycle
 
+    private func syncPublishedRuntimeFlags() {
+        let nextLowPower = computedPrefersLowPowerMotion
+        let nextReduceMotion = effectiveRuntimeEnvironment.shouldReduceMotion
+        if nextLowPower != lastNotifiedLowPowerMotion || nextReduceMotion != lastNotifiedReduceMotion {
+            lastNotifiedLowPowerMotion = nextLowPower
+            lastNotifiedReduceMotion = nextReduceMotion
+            objectWillChange.send()
+        }
+    }
+
     private func reconcileRuntime() {
+        syncPublishedRuntimeFlags()
         guard managesWindows, !shouldHideOverlays else { teardown(); return }
         if reconcilePanels() {
             lastAppliedConfiguration = nil
@@ -403,34 +851,42 @@ final class DesktopDecorationsController: ObservableObject {
     }
 
     private func reconcileMotionAndMonitors() {
+        syncPublishedRuntimeFlags()
         guard managesWindows, !shouldHideOverlays, !overlayPanels.isEmpty else {
-            stopTimer()
+            stopDisplayLink()
             removeMouseMonitor()
             return
         }
 
-        // Stop timers and pointer monitoring with zero redraws while covered, occluded, or sleeping.
-        if isOverlayOccluded || isSleepingOrLocked {
-            stopTimer()
-            removeMouseMonitor()
-            return
-        }
-
+        // Always apply configuration before occlusion checks so freshly ordered panels never
+        // stay blank if WindowServer hasn't flipped `occlusionState` to `.visible` yet.
         let calmStatic = usesCalmStaticPresentation
         let targetConfig = AppliedConfiguration(
             kind: activeDecoration,
             stringLightsMode: stringLightsMode,
             intensity: intensity,
             calmStatic: calmStatic,
-            globalFrames: visibleWidgetFrames
+            globalTargets: visibleDecorationTargets
         )
         if lastAppliedConfiguration != targetConfig {
             updateOverlayConfiguration(calmStatic: calmStatic)
             lastAppliedConfiguration = targetConfig
         }
 
+        let globallyPaused = shouldPauseMotion
+        for panel in overlayPanels {
+            let panelPaused = globallyPaused || isPanelOccluded(panel)
+            panel.decorationView.setRenderServerAnimationsPaused(panelPaused)
+        }
+
+        if globallyPaused {
+            stopDisplayLink()
+            removeMouseMonitor()
+            return
+        }
+
         reconcileMouseMonitor()
-        reconcileTimer()
+        reconcileDisplayLink()
     }
 
     /// Returns `true` if overlay panels were rebuilt.
@@ -438,34 +894,62 @@ final class DesktopDecorationsController: ObservableObject {
     private func reconcilePanels() -> Bool {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { teardown(); return false }
+        let sharingType: NSWindow.SharingType = isExcludedFromScreenCapture ? .none : .readOnly
+
         if overlayPanels.count == screens.count && zip(overlayPanels, screens).allSatisfy({ $0.0.frame == $0.1.frame }) {
-            for panel in overlayPanels where !panel.isVisible { panel.orderFrontRegardless() }
+            for (panel, screen) in zip(overlayPanels, screens) {
+                panel.sharingType = sharingType
+                let localVisible = screen.visibleFrame.offsetBy(dx: -screen.frame.origin.x, dy: -screen.frame.origin.y)
+                panel.decorationView.updateLocalVisibleFrame(localVisible)
+                if !panel.isVisible { panel.orderFrontRegardless() }
+            }
             return false
         }
+
         closePanels()
+        var needsDeferredVisibilityCheck = false
         overlayPanels = screens.map { screen in
             let panel = DesktopDecorationsPanel(screen: screen)
+            panel.sharingType = sharingType
+            let panelID = ObjectIdentifier(panel)
             let token = NotificationCenter.default.addObserver(
                 forName: NSWindow.didChangeOcclusionStateNotification,
                 object: panel,
                 queue: .main
             ) { [weak self] _ in
                 if Thread.isMainThread {
-                    MainActor.assumeIsolated { self?.handlePanelOcclusionDidChange() }
+                    MainActor.assumeIsolated { self?.handlePanelOcclusionDidChange(panelID: panelID) }
                 } else {
-                    Task { @MainActor [weak self] in self?.handlePanelOcclusionDidChange() }
+                    Task { @MainActor [weak self] in self?.handlePanelOcclusionDidChange(panelID: panelID) }
                 }
             }
             panelOcclusionTokens.append(token)
             panel.orderFrontRegardless()
+            if panelOcclusionProvider == nil && RuntimeActivityPolicy.isFullyOccluded(panel.occlusionState) {
+                pendingInitialVisibilityPanels.insert(panelID)
+                needsDeferredVisibilityCheck = true
+            }
             return panel
+        }
+
+        if needsDeferredVisibilityCheck {
+            // Re-evaluate once WindowServer has committed the newly ordered panel's occlusion bit.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !self.pendingInitialVisibilityPanels.isEmpty else { return }
+                    self.pendingInitialVisibilityPanels.removeAll()
+                    self.reconcileMotionAndMonitors()
+                }
+            }
         }
         return true
     }
 
     private func closePanels() {
+        stopDisplayLink()
         panelOcclusionTokens.forEach { NotificationCenter.default.removeObserver($0) }
         panelOcclusionTokens.removeAll()
+        pendingInitialVisibilityPanels.removeAll()
         for panel in overlayPanels {
             panel.orderOut(nil)
             panel.contentView = nil
@@ -475,10 +959,17 @@ final class DesktopDecorationsController: ObservableObject {
     }
 
     private func isPanelOccluded(_ panel: DesktopDecorationsPanel) -> Bool {
-        panelOcclusionProvider?(panel) ?? RuntimeActivityPolicy.isFullyOccluded(panel.occlusionState)
+        if let panelOcclusionProvider {
+            return panelOcclusionProvider(panel)
+        }
+        if pendingInitialVisibilityPanels.contains(ObjectIdentifier(panel)) {
+            return false
+        }
+        return RuntimeActivityPolicy.isFullyOccluded(panel.occlusionState)
     }
 
-    private func handlePanelOcclusionDidChange() {
+    private func handlePanelOcclusionDidChange(panelID: ObjectIdentifier) {
+        pendingInitialVisibilityPanels.remove(panelID)
         reconcileMotionAndMonitors()
     }
 
@@ -486,48 +977,66 @@ final class DesktopDecorationsController: ObservableObject {
         guard !overlayPanels.isEmpty else { return }
         for panel in overlayPanels {
             panel.decorationView.configure(
-                kind: activeDecoration, stringLightsMode: stringLightsMode,
-                intensity: intensity, reduceMotion: calmStatic, globalFrames: visibleWidgetFrames
+                kind: activeDecoration,
+                stringLightsMode: stringLightsMode,
+                intensity: intensity,
+                reduceMotion: calmStatic,
+                globalTargets: visibleDecorationTargets
             )
         }
     }
 
-    private func stopTimer() {
-        animationTimer?.invalidate()
-        animationTimer = nil
+    // MARK: - VSync DisplayLink Loop
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy = nil
+        lastTickTime = 0
     }
 
-    private func reconcileTimer() {
+    private func reconcileDisplayLink() {
         guard managesWindows, !shouldPauseMotion, !overlayPanels.isEmpty,
-              let interval = targetAnimationInterval else {
-            stopTimer()
+              let range = targetPreferredFrameRateRange else {
+            stopDisplayLink()
             return
         }
-        if let existing = animationTimer, abs(existing.timeInterval - interval) < 0.002 { return }
 
-        stopTimer()
-        lastTickTime = ProcessInfo.processInfo.systemUptime
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
-            guard self != nil else { timer.invalidate(); return }
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.stepAnimation() }
-            } else {
-                Task { @MainActor [weak self] in self?.stepAnimation() }
+        if let existing = displayLink {
+            if existing.preferredFrameRateRange != range {
+                existing.preferredFrameRateRange = range
             }
+            return
         }
-        timer.tolerance = max(0.025, interval * 0.35)
-        RunLoop.main.add(timer, forMode: .common)
-        animationTimer = timer
+
+        guard let hostPanel = overlayPanels.first(where: { !isPanelOccluded($0) }) ?? overlayPanels.first else {
+            stopDisplayLink()
+            return
+        }
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = hostPanel.decorationView.displayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleTick(_:)))
+        link.preferredFrameRateRange = range
+        link.add(to: .main, forMode: .common)
+        displayLinkProxy = proxy
+        displayLink = link
+        lastTickTime = 0
     }
 
-    private func stepAnimation() {
-        guard !shouldPauseMotion, requiresAnimationTimer, !overlayPanels.isEmpty else {
-            stopTimer()
+    fileprivate func handleDisplayLinkTick(_ link: CADisplayLink) {
+        guard !shouldPauseMotion, requiresDisplayLink, !overlayPanels.isEmpty else {
+            stopDisplayLink()
             return
         }
-        let now = ProcessInfo.processInfo.systemUptime
-        let dt = AppStoreGraphics.clamp(now - lastTickTime, min: 0.001, max: 0.2)
+        let now = link.timestamp > 0 ? link.timestamp : CACurrentMediaTime()
+        let rawDT: CFTimeInterval
+        if lastTickTime > 0 && now > lastTickTime {
+            rawDT = now - lastTickTime
+        } else {
+            let nominal = link.targetTimestamp - link.timestamp
+            rawDT = nominal > 0.001 ? nominal : (1.0 / 60.0)
+        }
         lastTickTime = now
+        let dt = AppStoreGraphics.clamp(rawDT, min: 1.0 / 240.0, max: 0.05)
         for panel in overlayPanels where !isPanelOccluded(panel) {
             panel.decorationView.step(dt: dt, elapsed: now)
         }
@@ -536,9 +1045,14 @@ final class DesktopDecorationsController: ObservableObject {
     // MARK: - Shared Pointer Monitor & System Observers
 
     private func reconcileMouseMonitor() {
-        guard activeDecoration == .snow, !shouldPauseMotion, !overlayPanels.isEmpty else { removeMouseMonitor(); return }
+        guard activeDecoration == .snow, !shouldPauseMotion, !overlayPanels.isEmpty else {
+            removeMouseMonitor()
+            return
+        }
         guard pointerObserverID == nil else { return }
-        pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: true) { [weak self] location in
+        // Disable drag events so dragging a snowy window sheds snow organically via target motion
+        // rather than double-brushing at the dragged cursor point.
+        pointerObserverID = DesktopPointerMonitor.shared.addObserver(includeDragEvents: false) { [weak self] location in
             self?.handlePointerMove(globalLocation: location)
         }
     }
@@ -549,19 +1063,38 @@ final class DesktopDecorationsController: ObservableObject {
             DesktopPointerMonitor.shared.removeObserver(id)
         }
         lastPointerLocation = nil
+        lastPointerEventTime = 0
     }
 
-    private func handlePointerMove(globalLocation: CGPoint) {
+    func handlePointerMove(globalLocation: CGPoint) {
         guard activeDecoration == .snow, !shouldPauseMotion, !overlayPanels.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let dt = max(0.014, now - lastPointerEventTime)
+        let elapsedSinceLast = now - lastPointerEventTime
+        let previousPoint: CGPoint
+        let velocity: CGVector
+        if let last = lastPointerLocation, elapsedSinceLast > 0 && elapsedSinceLast < 0.25 {
+            let dt = max(0.008, elapsedSinceLast)
+            previousPoint = last
+            velocity = CGVector(
+                dx: (globalLocation.x - last.x) / CGFloat(dt),
+                dy: (globalLocation.y - last.y) / CGFloat(dt)
+            )
+        } else {
+            previousPoint = globalLocation
+            velocity = .zero
+        }
         lastPointerEventTime = now
-        let velocity: CGVector = lastPointerLocation.map {
-            CGVector(dx: (globalLocation.x - $0.x) / CGFloat(dt), dy: (globalLocation.y - $0.y) / CGFloat(dt))
-        } ?? .zero
         lastPointerLocation = globalLocation
-        for panel in overlayPanels where !isPanelOccluded(panel) && panel.frame.insetBy(dx: -40, dy: -40).contains(globalLocation) {
-            panel.decorationView.handleGlobalPointerMove(globalLocation, velocity: velocity)
+
+        let segRect = CGRect(
+            x: min(previousPoint.x, globalLocation.x),
+            y: min(previousPoint.y, globalLocation.y),
+            width: abs(globalLocation.x - previousPoint.x),
+            height: abs(globalLocation.y - previousPoint.y)
+        ).insetBy(dx: -48, dy: -48)
+
+        for panel in overlayPanels where !isPanelOccluded(panel) && panel.frame.intersects(segRect) {
+            panel.decorationView.brushOff(from: previousPoint, to: globalLocation, velocity: velocity)
         }
     }
 
@@ -580,6 +1113,31 @@ final class DesktopDecorationsController: ObservableObject {
                 Task { @MainActor [weak self] in self?.reconcileRuntime() }
             }
         })
+
+        // Clear `isScreenLocked` on wake notifications too so clamshell/fast-user-switch transitions
+        // can never leave decorations stuck paused if `screenIsUnlocked` was missed.
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let wakeNotifications: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+        ]
+        for name in wakeNotifications {
+            workspaceTokens.append(workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        self?.isScreenLocked = false
+                        self?.reconcileMotionAndMonitors()
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.isScreenLocked = false
+                        self?.reconcileMotionAndMonitors()
+                    }
+                }
+            })
+        }
+
         let distributed = DistributedNotificationCenter.default()
         for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
             distributedTokens.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
@@ -612,15 +1170,26 @@ final class DesktopDecorationsPanel: NSPanel {
 
     init(screen: NSScreen) {
         let frame = screen.frame
-        let view = DesktopDecorationView(frame: NSRect(origin: .zero, size: frame.size), screenOrigin: frame.origin)
+        let localVisible = screen.visibleFrame.offsetBy(dx: -frame.origin.x, dy: -frame.origin.y)
+        let view = DesktopDecorationView(
+            frame: NSRect(origin: .zero, size: frame.size),
+            screenOrigin: frame.origin,
+            visibleFrame: localVisible
+        )
         self.decorationView = view
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isOpaque = false; backgroundColor = .clear; hasShadow = false
-        ignoresMouseEvents = true; isExcludedFromWindowsMenu = true; isReleasedWhenClosed = false
-        hidesOnDeactivate = false; animationBehavior = .none
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        isExcludedFromWindowsMenu = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .transient]
         level = NSWindow.Level(rawValue: WidgetDepth.aboveWidgets.windowLevel.rawValue + 1)
-        contentView = view; setFrame(frame, display: false)
+        contentView = view
+        setFrame(frame, display: false)
     }
 
     override var canBecomeKey: Bool { false }
@@ -630,1047 +1199,2165 @@ final class DesktopDecorationsPanel: NSPanel {
 
 typealias DesktopDecorationsOverlayWindow = DesktopDecorationsPanel
 
-// MARK: - Pre-Allocated Graphics Resources
+// MARK: - Pre-Baked GPU Sprite Texture Atlas
 
-/// Immutable sRGB colors, gradients, and unit paths cached once so the render loop makes zero
-/// per-frame `CGColorSpace`, `CGColor`, `CGGradient`, or unit `CGPath` allocations.
+/// Pre-bakes tiny, crisp Retina `CGImage` textures once on first access so every decoration
+/// composites directly on the GPU with zero per-frame Core Graphics rasterization.
 @MainActor
-private enum DecorationResources {
-    struct GlowTone { let color: CGColor; let glow: CGGradient? }
-
-    private static func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { AppStoreGraphics.sRGBColor(r, g, b, a) }
-    private static func linear(_ a: CGColor, _ b: CGColor) -> CGGradient? {
-        CGGradient(colorsSpace: AppStoreGraphics.sRGBColorSpace, colors: [a, b] as CFArray, locations: [0, 1])
-    }
-    private static func radial(_ colors: [CGColor], midLoc: CGFloat = 0.45) -> CGGradient? {
-        CGGradient(colorsSpace: AppStoreGraphics.sRGBColorSpace, colors: colors as CFArray, locations: [0, midLoc, 1])
-    }
-    private static func light(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> GlowTone {
-        GlowTone(color: c(r, g, b), glow: radial([c(r, g, b, 0.50), c(r, g, b, 0.16), c(r, g, b, 0)]))
-    }
-    private static func holi(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> GlowTone {
-        GlowTone(color: c(r, g, b), glow: radial([c(r, g, b, 0.34), c(r, g, b, 0.14), c(r, g, b, 0)], midLoc: 0.52))
-    }
-    private static func closedPath(_ build: (CGMutablePath) -> Void) -> CGPath {
-        let p = CGMutablePath(); build(p); p.closeSubpath(); return p
+private enum DecorationSpriteAtlas {
+    private static func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
+        AppStoreGraphics.sRGBColor(r, g, b, a)
     }
 
-    static let white = c(1, 1, 1), snowHalo = c(0.92, 0.96, 1.0), snowShadow = c(0.10, 0.16, 0.28, 0.24)
-    static let snowDriftGradient = linear(c(1, 1, 1, 0.96), c(0.91, 0.95, 0.99, 0.94))
-    static let cordStroke = c(0.14, 0.14, 0.13, 0.88), cordShadow = c(0, 0, 0, 0.32)
-    static let socketFill = c(0.16, 0.16, 0.15, 0.94), bulbDarkBase = c(0.05, 0.05, 0.06, 0.94), filamentCore = c(1.0, 0.99, 0.94)
-    static let warmLight = light(1.0, 0.80, 0.44), twinkleBright = light(1.0, 0.92, 0.70), twinkleDeep = light(1.0, 0.78, 0.38)
-    static let multiLights = [light(1, 0.36, 0.34), light(1, 0.78, 0.24), light(0.28, 0.82, 0.48), light(0.32, 0.66, 1), light(1, 0.52, 0.32)]
-    static let diyaShadow = c(0, 0, 0, 0.34), diyaRim = c(0.92, 0.72, 0.34, 0.85), diyaOil = c(0.28, 0.14, 0.08, 0.88)
-    static let diyaOuterFlame = c(1, 0.50, 0.10, 0.92), diyaInnerFlame = c(1, 0.88, 0.36, 0.96), diyaCore = c(1, 0.98, 0.88, 0.96)
-    static let diyaClayGradient = linear(c(0.79, 0.39, 0.20, 0.98), c(0.55, 0.22, 0.11, 0.98))
-    static let diyaAuraGradient = radial([c(1, 0.78, 0.26, 0.44), c(0.98, 0.52, 0.12, 0.16), c(0.96, 0.40, 0.08, 0)])
-    static let holiTones = [holi(1, 0.48, 0.05), holi(0.91, 0.12, 0.46), holi(0.02, 0.72, 0.78), holi(1, 0.74, 0.04), holi(0.72, 0.22, 0.84)]
-    static let cobwebSilk = c(0.92, 0.94, 0.97), spiderThread = c(0.92, 0.94, 0.96, 0.55)
-    static let spiderBody = c(0.11, 0.11, 0.13, 0.92), spiderLeg = c(0.11, 0.11, 0.13, 0.90)
-    static let spiderLegs: [(CGFloat, CGFloat, CGFloat)] = [(2.0, 5.4, 3.8), (0.4, 6.2, 1.2), (-1.2, 6.0, -2.0), (-2.8, 5.0, -5.0)]
-    static let petalColors = [c(0.99, 0.83, 0.88, 0.88), c(0.96, 0.72, 0.80, 0.88), c(1, 0.97, 0.96, 0.88)]
-    static let petalStroke = c(0.90, 0.58, 0.68, 0.25)
-    static let autumnColors = [c(0.86, 0.47, 0.10), c(0.73, 0.24, 0.14), c(0.90, 0.67, 0.16), c(0.78, 0.34, 0.15)]
-    static let leafShadow = c(0, 0, 0, 0.22), leafVein = c(0.32, 0.14, 0.06, 0.45)
-    static let rainStreak = c(0.80, 0.89, 0.98), dropletTrail = c(0.88, 0.94, 1, 0.24), dropletShadow = c(0.12, 0.22, 0.34, 0.22)
-    static let dropletFill = c(0.86, 0.94, 1, 0.38), dropletStroke = c(1, 1, 1, 0.48), dropletGlint = c(1, 1, 1, 0.85)
-
-    static let diyaBowlPath = closedPath { p in
-        p.move(to: CGPoint(x: -11.5, y: 7.5))
-        p.addQuadCurve(to: CGPoint(x: 0, y: 1.0), control: CGPoint(x: -9.0, y: 1.2))
-        p.addQuadCurve(to: CGPoint(x: 11.5, y: 7.5), control: CGPoint(x: 9.0, y: 1.2))
-        p.addQuadCurve(to: CGPoint(x: -11.5, y: 7.5), control: CGPoint(x: 0, y: 10.2))
+    private static func bake(size: CGSize, scale: CGFloat = 2.0, draw: (CGContext) -> Void) -> CGImage? {
+        guard let ctx = AppStoreGraphics.makeBitmapContext(size: size, scale: scale) else { return nil }
+        draw(ctx)
+        return ctx.makeImage()
     }
 
-    static let petalUnitPath = closedPath { p in
-        p.move(to: CGPoint(x: 0, y: -0.55))
-        p.addCurve(to: CGPoint(x: -0.18, y: 0.58), control1: CGPoint(x: -0.72, y: -0.20), control2: CGPoint(x: -0.65, y: 0.45))
-        p.addLine(to: CGPoint(x: 0, y: 0.36))
-        p.addLine(to: CGPoint(x: 0.18, y: 0.58))
-        p.addCurve(to: CGPoint(x: 0, y: -0.55), control1: CGPoint(x: 0.65, y: 0.45), control2: CGPoint(x: 0.72, y: -0.20))
+    private static func radialGradient(_ colors: [CGColor], locations: [CGFloat]) -> CGGradient? {
+        CGGradient(colorsSpace: AppStoreGraphics.sRGBColorSpace, colors: colors as CFArray, locations: locations)
     }
 
-    static let autumnLeafUnitPath = closedPath { p in
-        p.move(to: CGPoint(x: 0, y: -0.62))
-        p.addQuadCurve(to: CGPoint(x: -0.56, y: -0.05), control: CGPoint(x: -0.42, y: -0.42))
-        p.addQuadCurve(to: CGPoint(x: -0.34, y: 0.34), control: CGPoint(x: -0.62, y: 0.22))
-        p.addQuadCurve(to: CGPoint(x: 0, y: 0.68), control: CGPoint(x: -0.16, y: 0.56))
-        p.addQuadCurve(to: CGPoint(x: 0.34, y: 0.34), control: CGPoint(x: 0.16, y: 0.56))
-        p.addQuadCurve(to: CGPoint(x: 0.56, y: -0.05), control: CGPoint(x: 0.62, y: 0.22))
-        p.addQuadCurve(to: CGPoint(x: 0, y: -0.62), control: CGPoint(x: 0.42, y: -0.42))
-    }
-}
-
-// MARK: - Decoration Renderer View
-
-final class DesktopDecorationView: NSView {
-    private typealias Res = DecorationResources
-
-    private struct Snowflake { var x, y, radius, speedY, driftAmp, driftFreq, phase, alpha: CGFloat }
-    private struct SnowPuff { var x, y, vx, vy, radius, life, maxLife: CGFloat }
-    private struct HoliCloud { var x, y, vx, vy, baseR, maxR, age, life: CGFloat; var color: Int }
-    private struct HoliMote { var x, y, vx, vy, radius, phase: CGFloat; var color: Int }
-    private struct BlossomPetal { var x, y, vx, vy, size, angle, angVel, tumble, tumbleSpeed: CGFloat; var tint: Int }
-    private struct FallingLeaf { var x, y, vx, vy, size, angle, swayPhase, swayFreq: CGFloat; var color: Int }
-    private struct SettledLeaf { var x, y, size, angle, age, life: CGFloat; var color: Int }
-    private struct RainStreak { var x, y, length, speed, alpha: CGFloat }
-    private struct GlassDroplet { var frameIndex: Int; var xFrac, yOffset, radius, speed, phase, trail: CGFloat }
-    private struct BulbAnchor { let center, wire: CGPoint }
-    private struct SpiderAnchor { let anchor: CGPoint; let threadLength: CGFloat }
-
-    /// Holds only the active decoration's state so inactive effects occupy zero memory.
-    private enum SceneState {
-        case empty
-        case snow(flakes: [Snowflake], puffs: [SnowPuff])
-        case stringLights(cord: CGPath, bulbs: [BulbAnchor])
-        case diwaliDiyas(positions: [CGPoint])
-        case holiDust(clouds: [HoliCloud], motes: [HoliMote])
-        case halloweenCobwebs(spokes: CGPath, rings: CGPath, spiders: [SpiderAnchor])
-        case springPetals([BlossomPetal])
-        case autumnLeaves(falling: [FallingLeaf], settled: [SettledLeaf])
-        case monsoonRain(streaks: [RainStreak], droplets: [GlassDroplet])
+    private static func linearGradient(_ colors: [CGColor], locations: [CGFloat] = [0, 1]) -> CGGradient? {
+        CGGradient(colorsSpace: AppStoreGraphics.sRGBColorSpace, colors: colors as CFArray, locations: locations)
     }
 
-    /// Tracks coarse non-overlapping spatial tile bounds + full union so particle ticks invalidate
-    /// minimal dirty rects when coverage is < 55% of view bounds with zero per-frame allocations.
-    private struct DirtyGrid {
-        static let cols = 4
-        static let rows = 3
-        static let tileCount = cols * rows
+    // MARK: Palette & Shape Paths
 
-        var tiles: [CGRect] = Array(repeating: .null, count: tileCount)
-        var unionRect: CGRect = .null
+    static let snowFill = c(0.955, 0.978, 1.0, 0.96)
+    static let snowHighlight = c(1.0, 1.0, 1.0, 0.96)
+    static let snowShadow = c(0.08, 0.14, 0.26, 0.30)
+    static let cordStroke = c(0.14, 0.14, 0.13, 0.90)
+    static let cordShadow = c(0.0, 0.0, 0.0, 0.34)
+    static let cobwebSilk = c(0.93, 0.95, 0.98, 1.0)
+    static let spiderThread = c(0.92, 0.94, 0.97, 0.62)
 
-        mutating func reset() {
-            for i in 0..<Self.tileCount { tiles[i] = .null }
-            unionRect = .null
+    struct LightPalette {
+        let glow: CGImage?
+        let litBulb: CGImage?
+    }
+
+    // MARK: Snow Sprites (3 Soft Bokeh Sizes + Airy Puff)
+
+    static let snowflakeSprites: [CGImage?] = [
+        bakeSnowflake(diameter: 12, coreStop: 0.42, haloAlpha: 0.35),
+        bakeSnowflake(diameter: 18, coreStop: 0.34, haloAlpha: 0.48),
+        bakeSnowflake(diameter: 26, coreStop: 0.28, haloAlpha: 0.52),
+    ]
+
+    static let snowPuffSprite: CGImage? = bake(size: CGSize(width: 16, height: 16), scale: 2.0) { ctx in
+        let center = CGPoint(x: 8, y: 8)
+        if let g = radialGradient([c(1, 1, 1, 0.95), c(0.93, 0.97, 1.0, 0.55), c(0.90, 0.95, 1.0, 0.0)], locations: [0, 0.50, 1.0]) {
+            ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: 7.5, options: [])
         }
+    }
 
-        mutating func insert(_ rect: CGRect, in bounds: CGRect) {
-            let clipped = rect.intersection(bounds)
-            guard !clipped.isNull, clipped.width > 0, clipped.height > 0,
-                  bounds.width > 0, bounds.height > 0 else { return }
-            unionRect = unionRect.isNull ? clipped : unionRect.union(clipped)
-            let tileW = bounds.width / CGFloat(Self.cols)
-            let tileH = bounds.height / CGFloat(Self.rows)
-            guard tileW > 0, tileH > 0 else { return }
-            let minCol = AppStoreGraphics.clamp(Int(floor((clipped.minX - bounds.minX) / tileW)), min: 0, max: Self.cols - 1)
-            let maxCol = AppStoreGraphics.clamp(Int(floor((clipped.maxX - 0.001 - bounds.minX) / tileW)), min: 0, max: Self.cols - 1)
-            let minRow = AppStoreGraphics.clamp(Int(floor((clipped.minY - bounds.minY) / tileH)), min: 0, max: Self.rows - 1)
-            let maxRow = AppStoreGraphics.clamp(Int(floor((clipped.maxY - 0.001 - bounds.minY) / tileH)), min: 0, max: Self.rows - 1)
-            for row in minRow...maxRow {
-                let ty = bounds.minY + CGFloat(row) * tileH
-                for col in minCol...maxCol {
-                    let tx = bounds.minX + CGFloat(col) * tileW
-                    let piece = clipped.intersection(CGRect(x: tx, y: ty, width: tileW, height: tileH))
-                    guard !piece.isNull, !piece.isEmpty else { continue }
-                    let idx = row * Self.cols + col
-                    tiles[idx] = tiles[idx].isNull ? piece : tiles[idx].union(piece)
-                }
+    private static func bakeSnowflake(diameter: CGFloat, coreStop: CGFloat, haloAlpha: CGFloat) -> CGImage? {
+        bake(size: CGSize(width: diameter, height: diameter), scale: 2.0) { ctx in
+            let r = diameter * 0.5
+            let center = CGPoint(x: r, y: r)
+            if let g = radialGradient(
+                [c(1.0, 1.0, 1.0, 0.98), c(0.95, 0.98, 1.0, haloAlpha), c(0.90, 0.95, 1.0, 0.0)],
+                locations: [0.0, coreStop, 1.0]
+            ) {
+                ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: r - 0.5, options: [])
+            }
+            ctx.setFillColor(c(1, 1, 1, 0.96))
+            let coreR = r * coreStop * 0.72
+            ctx.fillEllipse(in: CGRect(x: r - coreR, y: r - coreR, width: coreR * 2, height: coreR * 2))
+        }
+    }
+
+    // MARK: String Light Sprites
+
+    static let bulbSocketAndBaseSprite: CGImage? = bake(size: CGSize(width: 14, height: 18), scale: 2.0) { ctx in
+        ctx.setFillColor(c(0.15, 0.15, 0.14, 0.96))
+        ctx.fill(CGRect(x: 4.8, y: 12.6, width: 4.4, height: 3.6))
+        ctx.setFillColor(c(0.08, 0.08, 0.10, 0.92))
+        ctx.fillEllipse(in: CGRect(x: 3.4, y: 4.2, width: 7.2, height: 8.8))
+    }
+
+    static let warmLight = bakeLightPalette(r: 1.0, g: 0.80, b: 0.44)
+    static let twinkleBrightLight = bakeLightPalette(r: 1.0, g: 0.92, b: 0.70)
+    static let twinkleDeepLight = bakeLightPalette(r: 1.0, g: 0.77, b: 0.36)
+    static let multiLights: [LightPalette] = [
+        bakeLightPalette(r: 1.00, g: 0.36, b: 0.34),
+        bakeLightPalette(r: 1.00, g: 0.78, b: 0.24),
+        bakeLightPalette(r: 0.28, g: 0.82, b: 0.48),
+        bakeLightPalette(r: 0.32, g: 0.66, b: 1.00),
+        bakeLightPalette(r: 1.00, g: 0.52, b: 0.32),
+    ]
+
+    private static func bakeLightPalette(r: CGFloat, g: CGFloat, b: CGFloat) -> LightPalette {
+        let glow = bake(size: CGSize(width: 56, height: 56), scale: 2.0) { ctx in
+            let center = CGPoint(x: 28, y: 28)
+            if let grad = radialGradient(
+                [c(r, g, b, 0.60), c(r, g, b, 0.20), c(r, g, b, 0.0)],
+                locations: [0.0, 0.44, 1.0]
+            ) {
+                ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0.5, endCenter: center, endRadius: 27, options: [])
+            }
+        }
+        let litBulb = bake(size: CGSize(width: 14, height: 18), scale: 2.0) { ctx in
+            let glass = CGRect(x: 3.4, y: 4.2, width: 7.2, height: 8.8)
+            ctx.setFillColor(c(r, g, b, 0.96))
+            ctx.fillEllipse(in: glass)
+            ctx.setFillColor(c(1.0, 0.99, 0.94, 0.94))
+            ctx.fillEllipse(in: CGRect(x: 5.5, y: 7.2, width: 3.0, height: 3.4))
+            ctx.setFillColor(c(1.0, 1.0, 1.0, 0.72))
+            ctx.fillEllipse(in: CGRect(x: 4.6, y: 9.8, width: 1.5, height: 2.0))
+        }
+        return LightPalette(glow: glow, litBulb: litBulb)
+    }
+
+    // MARK: Diwali Diya Sprites
+
+    static let diyaBowlSprite: CGImage? = bake(size: CGSize(width: 32, height: 18), scale: 2.0) { ctx in
+        let cx: CGFloat = 16
+        let by: CGFloat = 3.0
+        ctx.setFillColor(c(0, 0, 0, 0.34))
+        ctx.fillEllipse(in: CGRect(x: cx - 10.5, y: by - 1.2, width: 21.0, height: 4.0))
+
+        let bowl = CGMutablePath()
+        bowl.move(to: CGPoint(x: cx - 11.5, y: by + 7.5))
+        bowl.addQuadCurve(to: CGPoint(x: cx, y: by + 1.0), control: CGPoint(x: cx - 9.0, y: by + 1.2))
+        bowl.addQuadCurve(to: CGPoint(x: cx + 11.5, y: by + 7.5), control: CGPoint(x: cx + 9.0, y: by + 1.2))
+        bowl.addQuadCurve(to: CGPoint(x: cx - 11.5, y: by + 7.5), control: CGPoint(x: cx, y: by + 10.2))
+        bowl.closeSubpath()
+
+        if let clay = linearGradient([c(0.81, 0.41, 0.21, 0.98), c(0.54, 0.22, 0.11, 0.98)]) {
+            ctx.saveGState()
+            ctx.addPath(bowl)
+            ctx.clip()
+            ctx.drawLinearGradient(clay, start: CGPoint(x: cx, y: by + 10.5), end: CGPoint(x: cx, y: by), options: [])
+            ctx.restoreGState()
+        }
+        ctx.setStrokeColor(c(0.93, 0.74, 0.36, 0.88))
+        ctx.setLineWidth(1.1)
+        ctx.strokeEllipse(in: CGRect(x: cx - 9.2, y: by + 5.6, width: 18.4, height: 3.4))
+        ctx.setFillColor(c(0.28, 0.14, 0.08, 0.90))
+        ctx.fillEllipse(in: CGRect(x: cx - 7.4, y: by + 6.0, width: 14.8, height: 2.5))
+    }
+
+    static let diyaFlameSprite: CGImage? = bake(size: CGSize(width: 16, height: 24), scale: 2.0) { ctx in
+        let base = CGPoint(x: 8, y: 2.5)
+        func drawTeardrop(baseY: CGFloat, halfW: CGFloat, height: CGFloat, midRatio: CGFloat, color: CGColor) {
+            let b = CGPoint(x: 8, y: baseY)
+            let tip = CGPoint(x: 8, y: baseY + height)
+            let midY = baseY + height * midRatio
+            ctx.beginPath()
+            ctx.move(to: b)
+            ctx.addQuadCurve(to: tip, control: CGPoint(x: 8 - halfW, y: midY))
+            ctx.addQuadCurve(to: b, control: CGPoint(x: 8 + halfW, y: midY))
+            ctx.closePath()
+            ctx.setFillColor(color)
+            ctx.fillPath()
+        }
+        drawTeardrop(baseY: base.y, halfW: 5.2, height: 16.5, midRatio: 0.44, color: c(1.0, 0.48, 0.10, 0.94))
+        drawTeardrop(baseY: base.y + 1.0, halfW: 3.0, height: 11.0, midRatio: 0.48, color: c(1.0, 0.88, 0.34, 0.96))
+        ctx.setFillColor(c(1.0, 0.98, 0.90, 0.98))
+        ctx.fillEllipse(in: CGRect(x: 6.6, y: base.y + 1.8, width: 2.8, height: 4.5))
+    }
+
+    static let diyaAuraSprite: CGImage? = bake(size: CGSize(width: 88, height: 88), scale: 2.0) { ctx in
+        let center = CGPoint(x: 44, y: 44)
+        if let g = radialGradient(
+            [c(1.0, 0.80, 0.28, 0.48), c(0.98, 0.52, 0.12, 0.18), c(0.96, 0.40, 0.08, 0.0)],
+            locations: [0.0, 0.45, 1.0]
+        ) {
+            ctx.drawRadialGradient(g, startCenter: center, startRadius: 1, endCenter: center, endRadius: 43, options: [])
+        }
+    }
+
+    // MARK: Holi Pigment Sprites (128x128 Soft Radial Blooms + Tiny Motes)
+
+    private static let holiRGB: [(CGFloat, CGFloat, CGFloat)] = [
+        (1.00, 0.48, 0.05),
+        (0.91, 0.12, 0.46),
+        (0.02, 0.72, 0.78),
+        (1.00, 0.74, 0.04),
+        (0.72, 0.22, 0.84),
+    ]
+
+    static let holiCloudSprites: [CGImage?] = holiRGB.map { rgb in
+        bake(size: CGSize(width: 128, height: 128), scale: 1.0) { ctx in
+            let center = CGPoint(x: 64, y: 64)
+            if let primary = radialGradient(
+                [c(rgb.0, rgb.1, rgb.2, 0.42), c(rgb.0, rgb.1, rgb.2, 0.18), c(rgb.0, rgb.1, rgb.2, 0.0)],
+                locations: [0.0, 0.50, 1.0]
+            ) {
+                ctx.drawRadialGradient(primary, startCenter: center, startRadius: 0, endCenter: center, endRadius: 60, options: [])
+            }
+            if let secondary = radialGradient(
+                [c(rgb.0, rgb.1, rgb.2, 0.20), c(rgb.0, rgb.1, rgb.2, 0.0)],
+                locations: [0.0, 1.0]
+            ) {
+                let off1 = CGPoint(x: 52, y: 74)
+                let off2 = CGPoint(x: 78, y: 56)
+                ctx.drawRadialGradient(secondary, startCenter: off1, startRadius: 0, endCenter: off1, endRadius: 38, options: [])
+                ctx.drawRadialGradient(secondary, startCenter: off2, startRadius: 0, endCenter: off2, endRadius: 34, options: [])
             }
         }
     }
 
+    static let holiMoteSprites: [CGImage?] = holiRGB.map { rgb in
+        bake(size: CGSize(width: 10, height: 10), scale: 2.0) { ctx in
+            let center = CGPoint(x: 5, y: 5)
+            if let g = radialGradient(
+                [c(rgb.0, rgb.1, rgb.2, 0.92), c(rgb.0, rgb.1, rgb.2, 0.35), c(rgb.0, rgb.1, rgb.2, 0.0)],
+                locations: [0.0, 0.55, 1.0]
+            ) {
+                ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: 4.5, options: [])
+            }
+        }
+    }
+
+    // MARK: Halloween Spider Sprite
+
+    static let spiderSprite: CGImage? = bake(size: CGSize(width: 24, height: 22), scale: 2.0) { ctx in
+        let cx: CGFloat = 12
+        let cy: CGFloat = 10
+        ctx.setStrokeColor(c(0.10, 0.10, 0.12, 0.92))
+        ctx.setLineWidth(1.0)
+        ctx.setLineCap(.round)
+        let legs: [(CGFloat, CGFloat, CGFloat)] = [(2.2, 5.8, 4.2), (0.6, 6.8, 1.4), (-1.2, 6.4, -2.2), (-2.8, 5.2, -5.2)]
+        for (sy, ex, ty) in legs {
+            for sign: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: cx + sign * 1.7, y: cy + sy))
+                ctx.addLine(to: CGPoint(x: cx + sign * ex, y: cy + sy + 1.5))
+                ctx.addLine(to: CGPoint(x: cx + sign * (ex + 2.0), y: cy + ty))
+            }
+        }
+        ctx.strokePath()
+        ctx.setFillColor(c(0.10, 0.10, 0.12, 0.96))
+        ctx.fillEllipse(in: CGRect(x: cx - 3.4, y: cy - 1.6, width: 6.8, height: 6.8))
+        ctx.fillEllipse(in: CGRect(x: cx - 2.1, y: cy - 5.0, width: 4.2, height: 4.0))
+        ctx.setFillColor(c(1.0, 1.0, 1.0, 0.24))
+        ctx.fillEllipse(in: CGRect(x: cx - 1.6, y: cy + 2.0, width: 1.6, height: 1.4))
+    }
+
+    // MARK: Spring Blossom Petal Sprites (3 Tints)
+
+    static let petalSprites: [CGImage?] = [
+        bakePetal(fill: c(0.99, 0.83, 0.88, 0.92), stroke: c(0.90, 0.58, 0.68, 0.30)),
+        bakePetal(fill: c(0.96, 0.72, 0.80, 0.92), stroke: c(0.86, 0.50, 0.62, 0.30)),
+        bakePetal(fill: c(1.00, 0.96, 0.95, 0.92), stroke: c(0.92, 0.72, 0.76, 0.28)),
+    ]
+
+    private static func bakePetal(fill: CGColor, stroke: CGColor) -> CGImage? {
+        bake(size: CGSize(width: 20, height: 20), scale: 2.0) { ctx in
+            ctx.translateBy(x: 10, y: 10)
+            ctx.scaleBy(x: 12.5, y: 12.5)
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 0, y: -0.55))
+            p.addCurve(to: CGPoint(x: -0.18, y: 0.58), control1: CGPoint(x: -0.72, y: -0.20), control2: CGPoint(x: -0.65, y: 0.45))
+            p.addLine(to: CGPoint(x: 0, y: 0.36))
+            p.addLine(to: CGPoint(x: 0.18, y: 0.58))
+            p.addCurve(to: CGPoint(x: 0, y: -0.55), control1: CGPoint(x: 0.65, y: 0.45), control2: CGPoint(x: 0.72, y: -0.20))
+            p.closeSubpath()
+            ctx.addPath(p)
+            ctx.setFillColor(fill)
+            ctx.fillPath()
+            ctx.addPath(p)
+            ctx.setStrokeColor(stroke)
+            ctx.setLineWidth(0.06)
+            ctx.strokePath()
+        }
+    }
+
+    // MARK: Autumn Leaf Sprites (4 Warm Tones with Shadow & Vein Baked In)
+
+    static let autumnLeafSprites: [CGImage?] = [
+        bakeAutumnLeaf(fill: c(0.86, 0.47, 0.10, 0.96)),
+        bakeAutumnLeaf(fill: c(0.73, 0.24, 0.14, 0.96)),
+        bakeAutumnLeaf(fill: c(0.90, 0.67, 0.16, 0.96)),
+        bakeAutumnLeaf(fill: c(0.78, 0.34, 0.15, 0.96)),
+    ]
+
+    private static func bakeAutumnLeaf(fill: CGColor) -> CGImage? {
+        bake(size: CGSize(width: 26, height: 26), scale: 2.0) { ctx in
+            let leafPath = CGMutablePath()
+            leafPath.move(to: CGPoint(x: 0, y: -0.62))
+            leafPath.addQuadCurve(to: CGPoint(x: -0.56, y: -0.05), control: CGPoint(x: -0.42, y: -0.42))
+            leafPath.addQuadCurve(to: CGPoint(x: -0.34, y: 0.34), control: CGPoint(x: -0.62, y: 0.22))
+            leafPath.addQuadCurve(to: CGPoint(x: 0, y: 0.68), control: CGPoint(x: -0.16, y: 0.56))
+            leafPath.addQuadCurve(to: CGPoint(x: 0.34, y: 0.34), control: CGPoint(x: 0.16, y: 0.56))
+            leafPath.addQuadCurve(to: CGPoint(x: 0.56, y: -0.05), control: CGPoint(x: 0.62, y: 0.22))
+            leafPath.addQuadCurve(to: CGPoint(x: 0, y: -0.62), control: CGPoint(x: 0.42, y: -0.42))
+            leafPath.closeSubpath()
+
+            ctx.saveGState()
+            ctx.translateBy(x: 13.5, y: 12.2)
+            ctx.scaleBy(x: 15.0, y: 15.0)
+            ctx.addPath(leafPath)
+            ctx.setFillColor(c(0, 0, 0, 0.20))
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            ctx.translateBy(x: 13.0, y: 13.0)
+            ctx.scaleBy(x: 15.0, y: 15.0)
+            ctx.addPath(leafPath)
+            ctx.setFillColor(fill)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(c(0.32, 0.14, 0.06, 0.45))
+            ctx.setLineWidth(0.055)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: 0, y: -0.78))
+            ctx.addLine(to: CGPoint(x: 0, y: 0.52))
+            ctx.move(to: CGPoint(x: 0, y: -0.12))
+            ctx.addLine(to: CGPoint(x: -0.32, y: 0.10))
+            ctx.move(to: CGPoint(x: 0, y: -0.12))
+            ctx.addLine(to: CGPoint(x: 0.32, y: 0.10))
+            ctx.strokePath()
+        }
+    }
+
+    // MARK: Monsoon Rain Sprites (Angled Streak, Glossy Glass Bead & Moisture Trail)
+
+    static let rainStreakSprite: CGImage? = bake(size: CGSize(width: 14, height: 44), scale: 2.0) { ctx in
+        let start = CGPoint(x: 11.4, y: 42.0)
+        let end = CGPoint(x: 2.6, y: 3.0)
+        let strokePath = CGMutablePath()
+        strokePath.move(to: start)
+        strokePath.addLine(to: end)
+        let stroked = strokePath.copy(strokingWithWidth: 1.35, lineCap: .round, lineJoin: .round, miterLimit: 2)
+        ctx.addPath(stroked)
+        ctx.clip()
+        if let grad = linearGradient([c(0.84, 0.92, 1.0, 0.0), c(0.84, 0.92, 1.0, 0.88), c(0.94, 0.98, 1.0, 0.95)], locations: [0, 0.65, 1]) {
+            ctx.drawLinearGradient(grad, start: start, end: end, options: [])
+        }
+    }
+
+    static let rainDropletSprite: CGImage? = bake(size: CGSize(width: 16, height: 22), scale: 2.0) { ctx in
+        let bead = CGRect(x: 3.0, y: 3.5, width: 10.0, height: 13.5)
+        ctx.setFillColor(c(0.10, 0.20, 0.34, 0.25))
+        ctx.fillEllipse(in: bead.offsetBy(dx: 0.5, dy: -1.0))
+
+        ctx.saveGState()
+        ctx.addEllipse(in: bead)
+        ctx.clip()
+        if let g = linearGradient([c(0.90, 0.96, 1.0, 0.28), c(0.82, 0.93, 1.0, 0.56)], locations: [0, 1]) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: 8, y: bead.maxY), end: CGPoint(x: 8, y: bead.minY), options: [])
+        }
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(c(1.0, 1.0, 1.0, 0.56))
+        ctx.setLineWidth(0.85)
+        ctx.strokeEllipse(in: bead)
+        ctx.setFillColor(c(1.0, 1.0, 1.0, 0.92))
+        ctx.fillEllipse(in: CGRect(x: 5.0, y: 11.8, width: 2.8, height: 2.8))
+        ctx.setFillColor(c(0.95, 0.99, 1.0, 0.62))
+        ctx.fillEllipse(in: CGRect(x: 6.2, y: 4.8, width: 4.0, height: 1.6))
+    }
+
+    static let rainTrailSprite: CGImage? = bake(size: CGSize(width: 4, height: 32), scale: 2.0) { ctx in
+        let rect = CGRect(x: 1.2, y: 0, width: 1.6, height: 32)
+        ctx.clip(to: rect)
+        if let grad = linearGradient([c(0.88, 0.95, 1.0, 0.34), c(0.88, 0.95, 1.0, 0.0)], locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 2, y: 0), end: CGPoint(x: 2, y: 32), options: [])
+        }
+    }
+}
+
+// MARK: - Pure Layer-Hosted Core Animation Decoration View
+
+/// Pure layer-hosted Core Animation desktop overlay view with ZERO `NSView.draw(_:)` full-screen
+/// Retina software rasterization. All visual elements are GPU-composited `CALayer`, `CAShapeLayer`,
+/// and `CAEmitterLayer` nodes driven either by zero-CPU render-server animations or by pooled
+/// sprite updates inside `CATransaction.setDisableActions(true)`.
+final class DesktopDecorationView: NSView {
+    private typealias Atlas = DecorationSpriteAtlas
+
+    private static let disabledLayerActions: [String: CAAction] = [
+        "position": NSNull(),
+        "bounds": NSNull(),
+        "frame": NSNull(),
+        "opacity": NSNull(),
+        "transform": NSNull(),
+        "sublayerTransform": NSNull(),
+        "hidden": NSNull(),
+        "path": NSNull(),
+        "shadowPath": NSNull(),
+        "contents": NSNull(),
+        "cornerRadius": NSNull(),
+    ]
+
+    private struct Snowflake {
+        var x, y, radius, speedY, driftAmp, driftFreq, phase, alpha: CGFloat
+        var spriteIndex: Int
+    }
+
+    private struct SnowPuff {
+        var x, y, vx, vy, radius, life, maxLife: CGFloat
+    }
+
+    private struct BlossomPetal {
+        var x, y, vx, vy, size, angle, angVel, tumble, tumbleSpeed: CGFloat
+        var tint: Int
+    }
+
+    private struct FallingLeaf {
+        var x, y, vx, vy, size, angle, swayPhase, swayFreq: CGFloat
+        var color: Int
+    }
+
+    private struct SettledLeaf {
+        var localX, localYOffset, size, angle, age, life: CGFloat
+        var color: Int
+        let layer: CALayer
+    }
+
+    @MainActor
+    private final class SnowDriftLayerNode {
+        let containerLayer = CALayer()
+        let bodyLayer = CAShapeLayer()
+        let highlightLayer = CAShapeLayer()
+        var lastFrame: CGRect = .zero
+
+        init(scale: CGFloat) {
+            containerLayer.actions = DesktopDecorationView.disabledLayerActions
+            bodyLayer.actions = DesktopDecorationView.disabledLayerActions
+            highlightLayer.actions = DesktopDecorationView.disabledLayerActions
+
+            bodyLayer.contentsScale = scale
+            bodyLayer.fillColor = Atlas.snowFill
+            bodyLayer.shadowColor = Atlas.snowShadow
+            bodyLayer.shadowOpacity = 1.0
+            bodyLayer.shadowRadius = 2.6
+            bodyLayer.shadowOffset = CGSize(width: 0, height: -1.4)
+
+            highlightLayer.contentsScale = scale
+            highlightLayer.fillColor = nil
+            highlightLayer.strokeColor = Atlas.snowHighlight
+            highlightLayer.lineWidth = 1.5
+            highlightLayer.lineCap = .round
+            highlightLayer.lineJoin = .round
+
+            containerLayer.addSublayer(bodyLayer)
+            containerLayer.addSublayer(highlightLayer)
+        }
+    }
+
+    @MainActor
+    private final class SettledLeafTargetNode {
+        let containerLayer = CALayer()
+        var target: DecorationTarget
+        var leaves: [SettledLeaf] = []
+
+        init(target: DecorationTarget) {
+            self.target = target
+            containerLayer.actions = DesktopDecorationView.disabledLayerActions
+            applyTargetGeometry(target)
+        }
+
+        func applyTargetGeometry(_ target: DecorationTarget) {
+            self.target = target
+            containerLayer.bounds = CGRect(origin: .zero, size: target.frame.size)
+            containerLayer.position = CGPoint(x: target.frame.midX, y: target.frame.midY)
+            containerLayer.transform = target.tiltDegrees == 0
+                ? CATransform3DIdentity
+                : CATransform3DMakeRotation(target.tiltDegrees * .pi / 180, 0, 0, 1)
+        }
+    }
+
+    private struct GlassDroplet {
+        var xFrac, yOffset, radius, speed, phase, trail: CGFloat
+        let beadLayer: CALayer
+        let trailLayer: CALayer
+    }
+
+    @MainActor
+    private final class DropletTargetNode {
+        let containerLayer = CALayer()
+        var target: DecorationTarget
+        var droplets: [GlassDroplet] = []
+
+        init(target: DecorationTarget) {
+            self.target = target
+            containerLayer.actions = DesktopDecorationView.disabledLayerActions
+            containerLayer.masksToBounds = true
+            applyTargetGeometry(target)
+        }
+
+        func applyTargetGeometry(_ target: DecorationTarget) {
+            self.target = target
+            containerLayer.bounds = CGRect(origin: .zero, size: target.frame.size)
+            containerLayer.position = CGPoint(x: target.frame.midX, y: target.frame.midY)
+            let clampedRadius = min(target.cornerRadius, min(target.frame.width, target.frame.height) * 0.5)
+            containerLayer.cornerRadius = clampedRadius
+            containerLayer.transform = target.tiltDegrees == 0
+                ? CATransform3DIdentity
+                : CATransform3DMakeRotation(target.tiltDegrees * .pi / 180, 0, 0, 1)
+        }
+    }
+
+    private let rootLayer = CALayer()
+    private let sceneLayer = CALayer()
     private let screenOrigin: CGPoint
+    private var hasExplicitVisibleFrame: Bool
+    private(set) var localVisibleFrame: CGRect
     private var kind: DesktopDecorationKind = .none
     private var stringLightsMode: StringLightsMode = .warm
     private var intensity: Double = DesktopDecorationsController.defaultIntensity
     private var reduceMotion = false
-    private var localWidgetFrames: [CGRect] = []
-    private var elapsedTime: TimeInterval = 0
+    private(set) var activeTargets: [DecorationTarget] = []
+    private var localTargets: [DecorationTarget] = []
     private var rng: DeterministicRNG
     private(set) var snowDrifts = SnowDriftField()
-    private var scene: SceneState = .empty
-    private var frameAnchorDirtyRects: [CGRect] = []
-    private var sceneCoverageRects: [CGRect] = []
-    private var previousDirtyGrid = DirtyGrid()
-    private var currentDirtyGrid = DirtyGrid()
+    private(set) var areLayerAnimationsPaused = false
 
-    // Lightweight invalidation telemetry used by unit tests to verify dirty-rect & zero-redraw contracts.
-    private(set) var invalidationCount = 0
-    private(set) var lastInvalidationWasFullView = false
-    private(set) var lastInvalidatedRects: [CGRect] = []
-    var activeAnchorDirtyRects: [CGRect] { frameAnchorDirtyRects }
+    // Pooled GPU layers & active physics state (non-empty ONLY for the active decoration kind).
+    private var driftsHostLayer: CALayer?
+    private var driftNodes: [UUID: SnowDriftLayerNode] = [:]
+    private var snowflakes: [Snowflake] = []
+    private var snowflakeLayers: [CALayer] = []
+    private var snowPuffs: [SnowPuff] = []
+    private var snowPuffLayers: [CALayer] = []
+    private var meltPathAccumulator: TimeInterval = 0
 
-    init(frame: NSRect, screenOrigin: CGPoint) {
+    private var petals: [BlossomPetal] = []
+    private var petalLayers: [CALayer] = []
+
+    private var fallingLeaves: [FallingLeaf] = []
+    private var fallingLeafLayers: [CALayer] = []
+    private var settledLeafHostLayer: CALayer?
+    private var settledLeafNodes: [UUID: SettledLeafTargetNode] = [:]
+
+    private var rainEmitterLayer: CAEmitterLayer?
+    private var dropletHostLayer: CALayer?
+    private var dropletNodes: [UUID: DropletTargetNode] = [:]
+
+    // Telemetry exposed internally for unit tests.
+    var activeSnowPuffCount: Int { snowPuffs.count }
+    var activeDriftLayerIDs: Set<UUID> { Set(driftNodes.keys) }
+    var activeDropletContainerIDs: Set<UUID> { Set(dropletNodes.keys) }
+    var activeSettledLeafTargetIDs: Set<UUID> { Set(settledLeafNodes.keys) }
+    var sceneSublayerCount: Int { sceneLayer.sublayers?.count ?? 0 }
+
+    private var backingScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    }
+
+    init(frame: NSRect, screenOrigin: CGPoint, visibleFrame: CGRect? = nil) {
         self.screenOrigin = screenOrigin
+        self.hasExplicitVisibleFrame = visibleFrame != nil
+        self.localVisibleFrame = visibleFrame ?? CGRect(origin: .zero, size: frame.size)
         self.rng = DeterministicRNG(seed: Self.makeSeed(origin: screenOrigin, salt: 0))
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.isOpaque = false
+
+        rootLayer.frame = CGRect(origin: .zero, size: frame.size)
+        rootLayer.backgroundColor = NSColor.clear.cgColor
+        rootLayer.isOpaque = false
+        rootLayer.actions = Self.disabledLayerActions
+
+        sceneLayer.frame = rootLayer.bounds
+        sceneLayer.backgroundColor = NSColor.clear.cgColor
+        sceneLayer.isOpaque = false
+        sceneLayer.actions = Self.disabledLayerActions
+        rootLayer.addSublayer(sceneLayer)
+
+        // Pure layer-hosted view: assigning `layer` BEFORE `wantsLayer = true` guarantees AppKit
+        // never allocates a full-screen Retina software backing store or invokes `draw(_:)`.
+        self.layer = rootLayer
+        self.wantsLayer = true
     }
 
     required init?(coder: NSCoder) { nil }
     override var isOpaque: Bool { false }
     override var isFlipped: Bool { false }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        rebuildStaticSceneIfNeeded()
-        populateDirtyGrid(&previousDirtyGrid)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rootLayer.frame = CGRect(origin: .zero, size: newSize)
+        sceneLayer.frame = rootLayer.bounds
+        if !hasExplicitVisibleFrame || localVisibleFrame.isEmpty {
+            localVisibleFrame = rootLayer.bounds
+        }
+        CATransaction.commit()
+        if kind != .none {
+            rebuildActiveScene()
+        }
     }
 
-    // MARK: - Configuration & Frame Sync
+    func updateLocalVisibleFrame(_ visibleFrame: CGRect) {
+        hasExplicitVisibleFrame = true
+        guard visibleFrame != localVisibleFrame else { return }
+        localVisibleFrame = visibleFrame
+        if localSurfaceTargets.isEmpty && (kind == .stringLights || kind == .diwaliDiyas || kind == .halloweenCobwebs) {
+            rebuildActiveScene()
+        }
+    }
 
-    func configure(kind: DesktopDecorationKind, stringLightsMode: StringLightsMode, intensity: Double, reduceMotion: Bool, globalFrames: [CGRect]) {
-        let needsRebuild = self.kind != kind || self.reduceMotion != reduceMotion || abs(self.intensity - intensity) > 0.01
+    // MARK: - Configuration & Target Sync
+
+    func configure(
+        kind: DesktopDecorationKind,
+        stringLightsMode: StringLightsMode,
+        intensity: Double,
+        reduceMotion: Bool,
+        globalTargets: [DecorationTarget]
+    ) {
+        let needsRebuild = self.kind != kind
+            || self.stringLightsMode != stringLightsMode
+            || self.reduceMotion != reduceMotion
+            || abs(self.intensity - intensity) > 0.01
+            || sceneLayer.sublayers?.isEmpty ?? true
         self.kind = kind
         self.stringLightsMode = stringLightsMode
         self.intensity = intensity
         self.reduceMotion = reduceMotion
-        let framesChanged = updateLocalFrames(from: globalFrames)
-        if needsRebuild { rebuildSimulationState() } else if framesChanged { rebuildStaticSceneIfNeeded() }
-        populateDirtyGrid(&previousDirtyGrid)
-        invalidateFullBounds()
+        let targetsChanged = updateLocalTargets(from: globalTargets)
+        if needsRebuild {
+            rebuildActiveScene()
+        } else if targetsChanged {
+            applyTargetDeltaToCurrentScene()
+        }
+    }
+
+    func configure(
+        kind: DesktopDecorationKind,
+        stringLightsMode: StringLightsMode,
+        intensity: Double,
+        reduceMotion: Bool,
+        globalFrames: [CGRect]
+    ) {
+        let targets = globalFrames.enumerated().map { idx, frame in
+            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
+        }
+        configure(
+            kind: kind,
+            stringLightsMode: stringLightsMode,
+            intensity: intensity,
+            reduceMotion: reduceMotion,
+            globalTargets: targets
+        )
+    }
+
+    func updateGlobalTargets(_ globalTargets: [DecorationTarget]) {
+        guard updateLocalTargets(from: globalTargets) else { return }
+        applyTargetDeltaToCurrentScene()
     }
 
     func updateGlobalWidgetFrames(_ globalFrames: [CGRect]) {
-        guard updateLocalFrames(from: globalFrames) else { return }
+        let targets = globalFrames.enumerated().map { idx, frame in
+            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
+        }
+        updateGlobalTargets(targets)
+    }
+
+    func renderStaticSnapshot() {
+        guard kind == .snow else { return }
+        let (_, dirtyIDs) = snowDrifts.updateTargets(localSurfaceTargets, staticIntensity: CGFloat(intensity))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        syncSnowDriftLayers(dirtyIDs: dirtyIDs)
+        CATransaction.commit()
+    }
+
+    /// Freezes or resumes Core Animation render-server animations so occluded/sleeping displays
+    /// incur zero GPU work while preserving exact animation phase across resume.
+    func setRenderServerAnimationsPaused(_ paused: Bool) {
+        guard paused != areLayerAnimationsPaused else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if paused {
+            let pausedTime = sceneLayer.convertTime(CACurrentMediaTime(), from: nil)
+            sceneLayer.speed = 0.0
+            sceneLayer.timeOffset = pausedTime
+            areLayerAnimationsPaused = true
+        } else {
+            let pausedTime = sceneLayer.timeOffset
+            sceneLayer.speed = 1.0
+            sceneLayer.timeOffset = 0.0
+            sceneLayer.beginTime = 0.0
+            let sincePause = sceneLayer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
+            sceneLayer.beginTime = sincePause
+            areLayerAnimationsPaused = false
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: - Swept Interactive Snow Brush-Off
+
+    func brushOff(from previousGlobalPoint: CGPoint, to currentGlobalPoint: CGPoint, velocity: CGVector) {
+        guard kind == .snow, !reduceMotion else { return }
+        let prevLocal = CGPoint(x: previousGlobalPoint.x - screenOrigin.x, y: previousGlobalPoint.y - screenOrigin.y)
+        let currLocal = CGPoint(x: currentGlobalPoint.x - screenOrigin.x, y: currentGlobalPoint.y - screenOrigin.y)
+        var affectedIDs = Set<UUID>()
+        let bursts = snowDrifts.brushOff(from: prevLocal, to: currLocal, affectedIDs: &affectedIDs)
+        guard !bursts.isEmpty else { return }
+
+        let vxBase = AppStoreGraphics.clamp(velocity.dx * 0.30, min: -260, max: 260)
+        let vyBase = AppStoreGraphics.clamp(velocity.dy * 0.26, min: -60, max: 220)
+
+        for burst in bursts {
+            let count = AppStoreGraphics.clamp(Int((burst.amount * 0.85).rounded()), min: 2, max: 5)
+            for _ in 0..<count where snowPuffs.count < snowPuffLayers.count {
+                let life = rand(0.42...0.92)
+                snowPuffs.append(SnowPuff(
+                    x: burst.point.x + rand(-5...5),
+                    y: burst.point.y + rand(0...4),
+                    vx: vxBase + rand(-55...55),
+                    vy: max(28, 62 + vyBase) + rand(-18...54),
+                    radius: rand(1.6...3.4),
+                    life: life,
+                    maxLife: life
+                ))
+            }
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        syncSnowDriftLayers(dirtyIDs: affectedIDs)
+        syncSnowPuffLayers()
+        CATransaction.commit()
+    }
+
+    func handleGlobalPointerMove(_ globalPoint: CGPoint, velocity: CGVector) {
+        brushOff(from: globalPoint, to: globalPoint, velocity: velocity)
+    }
+
+    // MARK: - VSync Physics Stepping (Pooled GPU CALayers)
+
+    func step(dt: TimeInterval, elapsed: TimeInterval) {
+        guard !reduceMotion, kind != .none else { return }
+        let stepDT = CGFloat(AppStoreGraphics.clamp(dt, min: 0.001, max: 0.05))
+        let w = max(1, bounds.width)
+        let h = max(1, bounds.height)
+        let time = CGFloat(elapsed)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
         switch kind {
         case .snow:
-            snowDrifts.updateFrames(localWidgetFrames, staticIntensity: reduceMotion ? CGFloat(intensity) : nil)
-            populateDirtyGrid(&previousDirtyGrid)
-            invalidateFullBounds()
+            stepSnow(dt: dt, stepDT: stepDT, time: time, w: w, h: h)
+        case .springPetals:
+            stepSpringPetals(stepDT: stepDT, time: time, w: w, h: h)
         case .autumnLeaves:
-            if case .autumnLeaves(let falling, var settled) = scene {
-                settled = reduceMotion ? makeStaticAutumnLeaves() : settled.filter { leaf in
-                    localWidgetFrames.contains { leaf.x >= $0.minX - 6 && leaf.x <= $0.maxX + 6 && abs(leaf.y - $0.maxY) <= 14 }
-                }
-                scene = .autumnLeaves(falling: falling, settled: settled)
-            }
-            populateDirtyGrid(&previousDirtyGrid)
-            invalidateFullBounds()
+            stepAutumnLeaves(stepDT: stepDT, time: time, w: w, h: h)
         case .monsoonRain:
-            if case .monsoonRain(let streaks, _) = scene { scene = .monsoonRain(streaks: streaks, droplets: makeGlassDroplets()) }
-            populateDirtyGrid(&previousDirtyGrid)
-            invalidateFullBounds()
-        case .stringLights, .diwaliDiyas, .halloweenCobwebs:
-            let oldCoverage = sceneCoverageRects
-            rebuildStaticSceneIfNeeded()
-            if oldCoverage.isEmpty {
-                invalidateFullBounds()
-            } else {
-                invalidatePartialRects(Self.coalesceOverlappingRects(oldCoverage + sceneCoverageRects))
-            }
-        case .none, .holiColourDust, .springPetals:
+            stepMonsoonDroplets(stepDT: stepDT, time: time)
+        case .none, .stringLights, .diwaliDiyas, .holiColourDust, .halloweenCobwebs:
             break
         }
     }
 
-    func renderStaticSnapshot() {
-        if kind == .snow { snowDrifts.updateFrames(localWidgetFrames, staticIntensity: CGFloat(intensity)) }
-        populateDirtyGrid(&previousDirtyGrid)
-        invalidateFullBounds()
-    }
+    private func stepSnow(dt: TimeInterval, stepDT: CGFloat, time: CGFloat, w: CGFloat, h: CGFloat) {
+        let depositScale = CGFloat(0.36 * (0.65 + 0.55 * intensity))
+        var dirtyIDs = Set<UUID>()
 
-    func handleGlobalPointerMove(_ globalPoint: CGPoint, velocity: CGVector) {
-        guard kind == .snow, !reduceMotion, case .snow(let flakes, var puffs) = scene else { return }
-        let localPoint = CGPoint(x: globalPoint.x - screenOrigin.x, y: globalPoint.y - screenOrigin.y)
-        let bursts = snowDrifts.brushOff(near: localPoint)
-        guard !bursts.isEmpty else { return }
-        let clampedVX = AppStoreGraphics.clamp(velocity.dx * 0.28, min: -220, max: 220)
-        var brushedRect = CGRect(x: localPoint.x - 42, y: localPoint.y - 34, width: 84, height: FrameSnowDrift.maxDepth + 68)
-        for burst in bursts {
-            brushedRect = brushedRect.union(CGRect(x: burst.point.x - 16, y: burst.point.y - 12, width: 32, height: FrameSnowDrift.maxDepth + 24))
-            let count = AppStoreGraphics.clamp(Int((burst.amount * 0.8).rounded()), min: 2, max: 5)
-            for _ in 0..<count where puffs.count < 160 {
-                let life = rand(0.45...0.95)
-                let puff = SnowPuff(x: burst.point.x + rand(-5...5), y: burst.point.y + rand(0...4),
-                                    vx: clampedVX + rand(-48...48), vy: rand(36...110), radius: rand(1.4...3.2), life: life, maxLife: life)
-                puffs.append(puff)
-                let r = puff.radius + 1.5
-                let pr = CGRect(x: puff.x - r, y: puff.y - r, width: r * 2, height: r * 2)
-                brushedRect = brushedRect.union(pr)
-                previousDirtyGrid.insert(pr, in: bounds)
+        for i in snowflakes.indices {
+            let prevY = snowflakes[i].y
+            snowflakes[i].x = Self.wrap(
+                snowflakes[i].x + sin(time * snowflakes[i].driftFreq + snowflakes[i].phase) * snowflakes[i].driftAmp * stepDT,
+                min: -16,
+                max: w + 16
+            )
+            snowflakes[i].y -= snowflakes[i].speedY * stepDT
+
+            var hitID: UUID?
+            let landed = snowDrifts.collideFlake(
+                x: snowflakes[i].x,
+                previousY: prevY,
+                nextY: snowflakes[i].y,
+                amount: snowflakes[i].radius * depositScale,
+                hitDriftID: &hitID
+            )
+            if let hitID { dirtyIDs.insert(hitID) }
+
+            if landed || snowflakes[i].y < -16 {
+                snowflakes[i] = makeSnowflake(w, h, randomY: false)
+                configureSnowflakeLayer(snowflakeLayers[i], for: snowflakes[i])
+            } else if i < snowflakeLayers.count {
+                snowflakeLayers[i].position = CGPoint(x: snowflakes[i].x, y: snowflakes[i].y)
             }
         }
-        scene = .snow(flakes: flakes, puffs: puffs)
-        let clipped = brushedRect.intersection(bounds)
-        if !clipped.isNull && !clipped.isEmpty {
-            previousDirtyGrid.insert(clipped, in: bounds)
-            invalidatePartialRects([clipped])
+
+        let hadSnow = snowDrifts.totalSnow > 0.02
+        if hadSnow {
+            snowDrifts.applyMelt(dt: dt, linearRate: 0.035, decayRate: 0.010)
+            meltPathAccumulator += dt
+            if meltPathAccumulator >= 0.08 {
+                meltPathAccumulator = 0
+                snowDrifts.smoothNeighbors(strength: 0.05)
+                for drift in snowDrifts.drifts {
+                    dirtyIDs.insert(drift.id)
+                }
+            }
+        } else {
+            meltPathAccumulator = 0
+        }
+
+        if !dirtyIDs.isEmpty {
+            syncSnowDriftLayers(dirtyIDs: dirtyIDs)
+        }
+
+        if !snowPuffs.isEmpty {
+            let drag = pow(0.36, stepDT)
+            Self.compactInPlace(&snowPuffs) { p in
+                p.life -= stepDT
+                guard p.life > 0 else { return false }
+                p.x += p.vx * stepDT
+                p.y += p.vy * stepDT
+                p.vy -= 195 * stepDT
+                p.vx *= drag
+                return true
+            }
+            syncSnowPuffLayers()
         }
     }
 
-    // MARK: - Scene Construction & Static Layouts
+    private func stepSpringPetals(stepDT: CGFloat, time: CGFloat, w: CGFloat, h: CGFloat) {
+        let breeze = sin(time * 0.55) * 16 + cos(time * 0.28) * 6
+        for i in petals.indices {
+            petals[i].x += (petals[i].vx + breeze) * stepDT
+            petals[i].y -= petals[i].vy * stepDT
+            petals[i].angle += petals[i].angVel * stepDT
+            petals[i].tumble += petals[i].tumbleSpeed * stepDT
+            if petals[i].y < -20 || petals[i].x > w + 28 {
+                petals[i] = makePetal(w, h, tint: petals[i].tint, randomY: false)
+            }
+            if i < petalLayers.count {
+                applyPetalTransform(petalLayers[i], petal: petals[i])
+            }
+        }
+    }
+
+    private func stepAutumnLeaves(stepDT: CGFloat, time: CGFloat, w: CGFloat, h: CGFloat) {
+        let alphaScale = Float(0.65 + 0.35 * intensity)
+        let perTargetLimit = 14
+        let surfaces = localSurfaceTargets
+
+        for i in fallingLeaves.indices {
+            let prevY = fallingLeaves[i].y
+            let wave = time * fallingLeaves[i].swayFreq + fallingLeaves[i].swayPhase
+            fallingLeaves[i].x = Self.wrap(fallingLeaves[i].x + (fallingLeaves[i].vx + sin(wave) * 30) * stepDT, min: -24, max: w + 24)
+            fallingLeaves[i].y -= fallingLeaves[i].vy * stepDT
+            fallingLeaves[i].angle += cos(wave) * 1.45 * stepDT
+
+            var respawn = fallingLeaves[i].y < -24
+            if !respawn {
+                for target in surfaces {
+                    let f = target.frame
+                    if fallingLeaves[i].x >= f.minX + 6, fallingLeaves[i].x <= f.maxX - 6,
+                       prevY >= f.maxY - 2, fallingLeaves[i].y <= f.maxY + 4,
+                       let node = settledLeafNodes[target.id], node.leaves.count < perTargetLimit {
+                        appendSettledLeaf(
+                            to: node,
+                            localX: fallingLeaves[i].x - f.minX,
+                            localYOffset: rand(-1...4),
+                            size: fallingLeaves[i].size,
+                            angle: rand(-0.75...0.75),
+                            life: rand(22...38),
+                            color: fallingLeaves[i].color,
+                            alphaScale: alphaScale
+                        )
+                        respawn = true
+                        break
+                    }
+                }
+            }
+            if respawn {
+                fallingLeaves[i] = makeLeaf(w, h, color: fallingLeaves[i].color, randomY: false)
+            }
+            if i < fallingLeafLayers.count {
+                applyLeafLayerTransform(fallingLeafLayers[i], x: fallingLeaves[i].x, y: fallingLeaves[i].y, size: fallingLeaves[i].size, angle: fallingLeaves[i].angle)
+            }
+        }
+
+        for node in settledLeafNodes.values where !node.leaves.isEmpty {
+            Self.compactInPlace(&node.leaves) { leaf in
+                leaf.age += stepDT
+                if leaf.age >= leaf.life {
+                    leaf.layer.removeFromSuperlayer()
+                    return false
+                }
+                let fade = max(0, 1.0 - max(0, leaf.age - (leaf.life - 4.0)) / 4.0)
+                leaf.layer.opacity = Float(0.92 * fade) * alphaScale
+                return true
+            }
+        }
+    }
+
+    private func stepMonsoonDroplets(stepDT: CGFloat, time: CGFloat) {
+        for node in dropletNodes.values {
+            let f = node.target.frame
+            guard f.width > 4, f.height > 8 else { continue }
+            for i in node.droplets.indices {
+                let phase = node.droplets[i].phase
+                let surge = 0.45 + 0.55 * max(0, sin(time * 2.0 + phase))
+                node.droplets[i].yOffset += node.droplets[i].speed * surge * stepDT
+                node.droplets[i].xFrac = AppStoreGraphics.clamp(
+                    node.droplets[i].xFrac + sin(time * 1.4 + phase) * 0.0022 * stepDT,
+                    min: 0.05,
+                    max: 0.95
+                )
+                if node.droplets[i].yOffset > f.height - 4 {
+                    node.droplets[i].yOffset = rand(3...14)
+                    node.droplets[i].xFrac = rand(0.06...0.94)
+                    node.droplets[i].radius = rand(2.1...4.2)
+                    node.droplets[i].speed = rand(18...62)
+                    node.droplets[i].trail = rand(12...34)
+                }
+                positionGlassDroplet(node.droplets[i], inSize: f.size)
+            }
+        }
+    }
+
+    // MARK: - Scene Construction & Layer Management
+
+    private var localSurfaceTargets: [DecorationTarget] {
+        localTargets.filter { !$0.isCutoutSticker && $0.frame.width >= 20 && $0.frame.height >= 20 }
+    }
 
     private func rand(_ range: ClosedRange<CGFloat>) -> CGFloat { rng.nextRange(range) }
 
     @discardableResult
-    private func updateLocalFrames(from globalFrames: [CGRect]) -> Bool {
+    private func updateLocalTargets(from globalTargets: [DecorationTarget]) -> Bool {
+        activeTargets = globalTargets
         let clip = bounds.insetBy(dx: -80, dy: -80)
-        let next = globalFrames.compactMap { frame -> CGRect? in
-            let local = frame.offsetBy(dx: -screenOrigin.x, dy: -screenOrigin.y)
-            return (local.width >= 20 && local.height >= 20 && local.intersects(clip)) ? local : nil
+        let next = globalTargets.compactMap { target -> DecorationTarget? in
+            let localRect = target.frame.offsetBy(dx: -screenOrigin.x, dy: -screenOrigin.y)
+            guard localRect.width >= 20, localRect.height >= 20, localRect.intersects(clip) else { return nil }
+            return DecorationTarget(
+                id: target.id,
+                frame: localRect,
+                cornerRadius: target.cornerRadius,
+                tiltDegrees: target.tiltDegrees,
+                isCutoutSticker: target.isCutoutSticker
+            )
         }
-        guard next != localWidgetFrames else { return false }
-        localWidgetFrames = next
+        guard next != localTargets else { return false }
+        localTargets = next
         return true
     }
 
-    private func rebuildSimulationState() {
+    private func clearSceneLayers() {
+        sceneLayer.speed = 1.0
+        sceneLayer.timeOffset = 0.0
+        sceneLayer.beginTime = 0.0
+        areLayerAnimationsPaused = false
+        sceneLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+
+        driftsHostLayer = nil
+        driftNodes.removeAll()
+        snowflakes.removeAll()
+        snowflakeLayers.removeAll()
+        snowPuffs.removeAll()
+        snowPuffLayers.removeAll()
+        meltPathAccumulator = 0
+
+        petals.removeAll()
+        petalLayers.removeAll()
+
+        fallingLeaves.removeAll()
+        fallingLeafLayers.removeAll()
+        settledLeafHostLayer = nil
+        settledLeafNodes.removeAll()
+
+        rainEmitterLayer = nil
+        dropletHostLayer = nil
+        dropletNodes.removeAll()
+    }
+
+    private func rebuildActiveScene() {
+        let wasPaused = areLayerAnimationsPaused
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        clearSceneLayers()
         let salt = UInt64(DesktopDecorationKind.allCases.firstIndex(of: kind) ?? 0) &+ 1
         rng = DeterministicRNG(seed: Self.makeSeed(origin: screenOrigin, salt: salt))
-        let w = max(320, bounds.width), h = max(240, bounds.height)
+
+        let w = max(320, bounds.width)
+        let h = max(240, bounds.height)
         let density = intensity * Double(AppStoreGraphics.clamp((w * h) / (1440.0 * 900.0), min: 0.5, max: 2.0))
         func count(_ aMin: Int, _ aScale: Double, _ rMin: Int, _ rScale: Double) -> Int {
             reduceMotion ? max(rMin, Int(rScale * density)) : max(aMin, Int(aScale * density))
         }
 
         switch kind {
-        case .none: scene = .empty
-        case .stringLights, .diwaliDiyas, .halloweenCobwebs: rebuildStaticSceneIfNeeded()
+        case .none:
+            break
         case .snow:
-            snowDrifts.updateFrames(localWidgetFrames, staticIntensity: reduceMotion ? CGFloat(intensity) : nil)
-            scene = .snow(flakes: (0..<count(36, 90, 16, 28)).map { _ in makeSnowflake(w, h, randomY: true) }, puffs: [])
+            buildSnowScene(w: w, h: h, flakeCount: count(44, 105, 18, 30))
+        case .stringLights:
+            buildStringLightsScene()
+        case .diwaliDiyas:
+            buildDiwaliDiyasScene()
         case .holiColourDust:
-            scene = .holiDust(
-                clouds: (0..<count(8, 14, 6, 8)).map { makeHoliCloud(w, h, color: $0 % 5, randomAge: true) },
-                motes: (0..<count(34, 64, 18, 24)).map {
-                    HoliMote(x: rand(0...w), y: rand(0...h), vx: rand(-14...18), vy: rand(-8...12), radius: rand(1.5...3.8), phase: rand(0...(2 * .pi)), color: $0 % 5)
-                }
-            )
+            buildHoliDustScene(w: w, h: h, cloudCount: count(7, 13, 5, 7), moteRate: count(14, 34, 14, 20))
+        case .halloweenCobwebs:
+            buildCobwebsScene()
         case .springPetals:
-            scene = .springPetals((0..<count(24, 48, 14, 22)).map { makePetal(w, h, tint: $0 % 3, randomY: true) })
+            buildSpringPetalsScene(w: w, h: h, petalCount: count(28, 56, 14, 22))
         case .autumnLeaves:
-            scene = .autumnLeaves(falling: (0..<count(18, 36, 10, 16)).map { makeLeaf(w, h, color: $0 % 4, randomY: true) },
-                                  settled: reduceMotion ? makeStaticAutumnLeaves() : [])
+            buildAutumnLeavesScene(w: w, h: h, leafCount: count(20, 40, 10, 16))
         case .monsoonRain:
-            scene = .monsoonRain(streaks: (0..<count(55, 115, 24, 36)).map { _ in makeRainStreak(w, h, randomY: true) }, droplets: makeGlassDroplets())
+            buildMonsoonRainScene(w: w, h: h, staticStreakCount: count(24, 38, 22, 34))
+        }
+
+        CATransaction.commit()
+        if wasPaused {
+            setRenderServerAnimationsPaused(true)
         }
     }
 
-    private func rebuildStaticSceneIfNeeded() {
-        frameAnchorDirtyRects.removeAll()
-        sceneCoverageRects.removeAll()
+    private func applyTargetDeltaToCurrentScene() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
         switch kind {
-        case .stringLights:
-            let spans: [(CGPoint, CGPoint)] = localWidgetFrames.isEmpty
-                ? [(CGPoint(x: 16, y: max(40, bounds.height - 28)), CGPoint(x: max(100, bounds.width - 16), y: max(40, bounds.height - 28)))]
-                : localWidgetFrames.map { (CGPoint(x: $0.minX - 4, y: $0.maxY + 1), CGPoint(x: $0.maxX + 4, y: $0.maxY + 1)) }
-            let cord = CGMutablePath()
-            var bulbs: [BulbAnchor] = []
-            var rawRects: [CGRect] = []
-            let spacing = AppStoreGraphics.clamp(34 - CGFloat(intensity) * 8, min: 24, max: 38)
-            for (start, end) in spans {
-                let totalW = max(40, end.x - start.x), swags = max(1, Int((totalW / 220.0).rounded()))
-                let swagW = totalW / CGFloat(swags), sag = AppStoreGraphics.clamp(swagW * 0.085, min: 7, max: 18)
-                let perSwag = max(3, Int((swagW / spacing).rounded()))
-                var spanRect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y) - sag - 4.5, width: totalW, height: sag + 6.5)
-                for s in 0..<swags {
-                    let p0 = CGPoint(x: start.x + CGFloat(s) * swagW, y: start.y), p2 = CGPoint(x: p0.x + swagW, y: end.y)
-                    let ctrl = CGPoint(x: (p0.x + p2.x) * 0.5, y: p0.y - sag * 2.0)
-                    if s == 0 { cord.move(to: p0) }
-                    cord.addQuadCurve(to: p2, control: ctrl)
-                    for b in 0..<perSwag {
-                        let t = (CGFloat(b) + 0.5) / CGFloat(perSwag), u = 1.0 - t
-                        let wire = CGPoint(x: u * u * p0.x + 2 * u * t * ctrl.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * ctrl.y + t * t * p2.y)
-                        let center = CGPoint(x: wire.x, y: wire.y - 4.5)
-                        bulbs.append(BulbAnchor(center: center, wire: wire))
-                        spanRect = spanRect.union(CGRect(x: center.x - 27, y: center.y - 27, width: 54, height: 54))
-                    }
-                }
-                let clipped = spanRect.insetBy(dx: -4, dy: -4).intersection(bounds)
-                if !clipped.isNull && !clipped.isEmpty { rawRects.append(clipped) }
+        case .snow:
+            let (bursts, dirtyIDs) = snowDrifts.updateTargets(
+                localSurfaceTargets,
+                staticIntensity: reduceMotion ? CGFloat(intensity) : nil
+            )
+            syncSnowDriftLayers(dirtyIDs: dirtyIDs)
+            if !reduceMotion && !bursts.isEmpty {
+                spawnShedSnowPuffs(bursts)
+                syncSnowPuffLayers()
             }
-            let coalesced = Self.coalesceOverlappingRects(rawRects)
-            frameAnchorDirtyRects = coalesced
-            sceneCoverageRects = coalesced
-            scene = .stringLights(cord: cord, bulbs: bulbs)
+        case .autumnLeaves:
+            syncAutumnSettledTargets()
+        case .monsoonRain:
+            syncMonsoonDropletTargets()
+        case .stringLights, .diwaliDiyas, .halloweenCobwebs:
+            let wasPaused = areLayerAnimationsPaused
+            clearSceneLayers()
+            switch kind {
+            case .stringLights: buildStringLightsScene()
+            case .diwaliDiyas: buildDiwaliDiyasScene()
+            case .halloweenCobwebs: buildCobwebsScene()
+            default: break
+            }
+            if wasPaused { setRenderServerAnimationsPaused(true) }
+        case .none, .holiColourDust, .springPetals:
+            break
+        }
+    }
 
-        case .diwaliDiyas:
-            var positions: [CGPoint] = []
-            if localWidgetFrames.isEmpty {
-                let n = AppStoreGraphics.clamp(Int((bounds.width / 180.0).rounded()), min: 4, max: 9)
-                let span = max(0, bounds.width - 120)
-                positions = (0..<n).map { CGPoint(x: 60 + span * (CGFloat($0) + 0.5) / CGFloat(n), y: 76) }
+    // MARK: 1. Snow GPU Scene
+
+    private func buildSnowScene(w: CGFloat, h: CGFloat, flakeCount: Int) {
+        let host = CALayer()
+        host.frame = sceneLayer.bounds
+        host.actions = Self.disabledLayerActions
+        sceneLayer.addSublayer(host)
+        driftsHostLayer = host
+
+        let (_, dirtyIDs) = snowDrifts.updateTargets(
+            localSurfaceTargets,
+            staticIntensity: reduceMotion ? CGFloat(intensity) : nil
+        )
+        syncSnowDriftLayers(dirtyIDs: dirtyIDs)
+
+        snowflakes = (0..<flakeCount).map { _ in makeSnowflake(w, h, randomY: true) }
+        snowflakeLayers = snowflakes.map { flake in
+            let layer = makeSpriteLayer(contents: Atlas.snowflakeSprites[flake.spriteIndex])
+            configureSnowflakeLayer(layer, for: flake)
+            sceneLayer.addSublayer(layer)
+            return layer
+        }
+
+        let puffPoolCapacity = reduceMotion ? 0 : 140
+        snowPuffLayers = (0..<puffPoolCapacity).map { _ in
+            let layer = makeSpriteLayer(contents: Atlas.snowPuffSprite)
+            layer.isHidden = true
+            sceneLayer.addSublayer(layer)
+            return layer
+        }
+    }
+
+    private func makeSnowflake(_ w: CGFloat, _ h: CGFloat, randomY: Bool) -> Snowflake {
+        let depth = rand(0.22...1.0)
+        let spriteIndex = depth < 0.45 ? 0 : (depth < 0.78 ? 1 : 2)
+        return Snowflake(
+            x: rand(0...w),
+            y: randomY ? rand(0...h) : h + rand(6...48),
+            radius: 1.8 + depth * 3.8,
+            speedY: 26 + depth * 50,
+            driftAmp: 10 + depth * 18,
+            driftFreq: rand(0.65...1.65),
+            phase: rand(0...(2 * .pi)),
+            alpha: 0.46 + depth * 0.50,
+            spriteIndex: spriteIndex
+        )
+    }
+
+    private func configureSnowflakeLayer(_ layer: CALayer, for flake: Snowflake) {
+        let scale = CGFloat(0.58 + 0.42 * intensity)
+        let diameter = flake.radius * 2.8
+        layer.contents = Atlas.snowflakeSprites[flake.spriteIndex]
+        layer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        layer.position = CGPoint(x: flake.x, y: flake.y)
+        layer.opacity = Float(min(1.0, flake.alpha * scale))
+    }
+
+    private func spawnShedSnowPuffs(_ bursts: [ShedSnowBurst]) {
+        for burst in bursts {
+            let count = AppStoreGraphics.clamp(Int((burst.amount * 0.9).rounded()), min: 1, max: 3)
+            for _ in 0..<count where snowPuffs.count < snowPuffLayers.count {
+                let life = rand(0.42...0.88)
+                snowPuffs.append(SnowPuff(
+                    x: burst.point.x + rand(-6...6),
+                    y: burst.point.y + rand(0...4),
+                    vx: burst.velocity.dx + rand(-55...55),
+                    vy: burst.velocity.dy + rand(-18...42),
+                    radius: rand(1.5...3.2),
+                    life: life,
+                    maxLife: life
+                ))
+            }
+        }
+    }
+
+    private func syncSnowPuffLayers() {
+        for i in snowPuffLayers.indices {
+            if i < snowPuffs.count {
+                let p = snowPuffs[i]
+                let d = p.radius * 3.0
+                snowPuffLayers[i].isHidden = false
+                snowPuffLayers[i].bounds = CGRect(x: 0, y: 0, width: d, height: d)
+                snowPuffLayers[i].position = CGPoint(x: p.x, y: p.y)
+                snowPuffLayers[i].opacity = Float(max(0, p.life / max(0.01, p.maxLife)) * 0.92)
+            } else if !snowPuffLayers[i].isHidden {
+                snowPuffLayers[i].isHidden = true
+            }
+        }
+    }
+
+    private func syncSnowDriftLayers(dirtyIDs: Set<UUID>) {
+        guard let host = driftsHostLayer else { return }
+        let liveIDs = Set(snowDrifts.drifts.map(\.id))
+
+        for obsoleteID in driftNodes.keys where !liveIDs.contains(obsoleteID) {
+            driftNodes[obsoleteID]?.containerLayer.removeFromSuperlayer()
+            driftNodes.removeValue(forKey: obsoleteID)
+        }
+
+        let scale = backingScale
+        for drift in snowDrifts.drifts {
+            let node: SnowDriftLayerNode
+            var mustRebuildPath = dirtyIDs.contains(drift.id)
+            if let existing = driftNodes[drift.id] {
+                node = existing
             } else {
-                for f in localWidgetFrames {
-                    let n = AppStoreGraphics.clamp(Int((f.width / 115.0).rounded()), min: 2, max: 4)
-                    let span = max(0, f.width - 36)
-                    for i in 0..<n { positions.append(CGPoint(x: f.minX + 18 + span * (CGFloat(i) + 0.5) / CGFloat(n), y: f.minY + 3)) }
-                    if f.width >= 220 && f.height >= 160 {
-                        positions.append(contentsOf: [CGPoint(x: f.minX + 24, y: f.maxY + 2), CGPoint(x: f.maxX - 24, y: f.maxY + 2)])
-                    }
-                }
+                node = SnowDriftLayerNode(scale: scale)
+                host.addSublayer(node.containerLayer)
+                driftNodes[drift.id] = node
+                mustRebuildPath = true
             }
-            let rawRects = positions.compactMap { p -> CGRect? in
-                let r = CGRect(x: p.x - 46, y: p.y - 30, width: 92, height: 94).intersection(bounds)
-                return (!r.isNull && !r.isEmpty) ? r : nil
-            }
-            let coalesced = Self.coalesceOverlappingRects(rawRects)
-            frameAnchorDirtyRects = coalesced
-            sceneCoverageRects = coalesced
-            scene = .diwaliDiyas(positions: positions)
 
-        case .halloweenCobwebs:
-            let targets = localWidgetFrames.isEmpty ? [bounds.insetBy(dx: 8, dy: 28)] : localWidgetFrames
-            let spokes = CGMutablePath(), rings = CGMutablePath()
-            var spiders: [SpiderAnchor] = []
-            var spiderRects: [CGRect] = []
-            var coverageRects: [CGRect] = []
-            for (index, f) in targets.enumerated() {
-                let radius = AppStoreGraphics.clamp(min(f.width, f.height) * 0.34, min: 32, max: 76)
-                let drawLeft = index.isMultiple(of: 2) || f.width >= 200
-                let drawRight = !index.isMultiple(of: 2) || f.width >= 200
-                if drawLeft {
-                    appendCobweb(corner: CGPoint(x: f.minX, y: f.maxY), radius: radius, isRight: false, spokes: spokes, rings: rings)
-                    let r = CGRect(x: f.minX - 2, y: f.maxY - radius - 2, width: radius + 4, height: radius + 4).intersection(bounds)
-                    if !r.isNull && !r.isEmpty { coverageRects.append(r) }
-                }
-                if drawRight {
-                    let rr = radius * 0.92
-                    appendCobweb(corner: CGPoint(x: f.maxX, y: f.maxY), radius: rr, isRight: true, spokes: spokes, rings: rings)
-                    let r = CGRect(x: f.maxX - rr - 2, y: f.maxY - rr - 2, width: rr + 4, height: rr + 4).intersection(bounds)
-                    if !r.isNull && !r.isEmpty { coverageRects.append(r) }
-                }
-                let anchorX = drawRight ? (f.maxX - radius * 0.48) : (f.minX + radius * 0.48)
-                let spider = SpiderAnchor(anchor: CGPoint(x: anchorX, y: f.maxY - radius * 0.25), threadLength: AppStoreGraphics.clamp(f.height * 0.22, min: 22, max: 46))
-                spiders.append(spider)
-                let swept = Self.spiderSweptBounds(spider).intersection(bounds)
-                if !swept.isNull && !swept.isEmpty {
-                    spiderRects.append(swept)
-                    coverageRects.append(swept)
+            if node.lastFrame != drift.frame || mustRebuildPath {
+                node.containerLayer.bounds = CGRect(origin: .zero, size: drift.frame.size)
+                node.containerLayer.position = CGPoint(x: drift.frame.midX, y: drift.frame.midY)
+                node.containerLayer.transform = drift.tiltDegrees == 0
+                    ? CATransform3DIdentity
+                    : CATransform3DMakeRotation(drift.tiltDegrees * .pi / 180, 0, 0, 1)
+                node.lastFrame = drift.frame
+            }
+
+            if mustRebuildPath {
+                if drift.totalSnow <= 0.08 {
+                    node.bodyLayer.path = nil
+                    node.bodyLayer.shadowPath = nil
+                    node.highlightLayer.path = nil
+                } else {
+                    let (bodyPath, highlightPath) = buildPillowyDriftPaths(for: drift)
+                    node.bodyLayer.path = bodyPath
+                    node.bodyLayer.shadowPath = bodyPath
+                    node.highlightLayer.path = highlightPath
                 }
             }
-            frameAnchorDirtyRects = Self.coalesceOverlappingRects(spiderRects)
-            sceneCoverageRects = Self.coalesceOverlappingRects(coverageRects)
-            scene = .halloweenCobwebs(spokes: spokes, rings: rings, spiders: spiders)
+        }
+    }
 
-        default: break
+    /// Builds smooth tapered-to-zero pillowy Bezier paths along the top edge (`y = frame.height`)
+    /// of a drift container, eliminating flat razor lines and hard vertical cliff edges.
+    private func buildPillowyDriftPaths(for drift: FrameSnowDrift) -> (body: CGPath, highlight: CGPath) {
+        let smoothed = drift.smoothedVisualDepths()
+        let w = drift.frame.width
+        let topY = drift.frame.height
+        let edgeInset = min(drift.cornerRadius * 0.45, w * 0.12)
+
+        let body = CGMutablePath()
+        let highlight = CGMutablePath()
+
+        var idx = 0
+        while idx < smoothed.count {
+            while idx < smoothed.count && smoothed[idx] <= 0.08 { idx += 1 }
+            guard idx < smoothed.count else { break }
+            let start = idx
+            var runPeak: CGFloat = 0
+            while idx < smoothed.count && smoothed[idx] > 0.08 {
+                runPeak = max(runPeak, smoothed[idx])
+                idx += 1
+            }
+            let end = idx - 1
+            let leftX = max(edgeInset, CGFloat(start) * drift.binWidth - drift.binWidth * 0.35)
+            let rightX = min(w - edgeInset, CGFloat(end + 1) * drift.binWidth + drift.binWidth * 0.35)
+            guard rightX - leftX >= 2.0 else { continue }
+
+            var pts: [CGPoint] = []
+            pts.reserveCapacity(end - start + 3)
+            pts.append(CGPoint(x: leftX, y: topY))
+            for bin in start...end {
+                let bx = AppStoreGraphics.clamp(
+                    (CGFloat(bin) + 0.5) * drift.binWidth,
+                    min: leftX + 0.5,
+                    max: rightX - 0.5
+                )
+                pts.append(CGPoint(x: bx, y: topY + smoothed[bin]))
+            }
+            pts.append(CGPoint(x: rightX, y: topY))
+
+            // Pillowy upper crest via smooth quadratic midpoint interpolation.
+            let firstMid = CGPoint(x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5)
+            body.move(to: pts[0])
+            body.addQuadCurve(
+                to: firstMid,
+                control: CGPoint(x: (pts[0].x + firstMid.x) * 0.5, y: topY + (pts[1].y - topY) * 0.38)
+            )
+
+            let lastCrestIdx = pts.count - 1
+            var prevMid = firstMid
+            for pIdx in 1..<lastCrestIdx {
+                let nextMid = CGPoint(x: (pts[pIdx].x + pts[pIdx + 1].x) * 0.5, y: (pts[pIdx].y + pts[pIdx + 1].y) * 0.5)
+                body.addQuadCurve(to: nextMid, control: pts[pIdx])
+                prevMid = nextMid
+            }
+            let endPt = pts[lastCrestIdx]
+            let prevPeakH = pts[lastCrestIdx - 1].y - topY
+            body.addQuadCurve(
+                to: endPt,
+                control: CGPoint(x: (prevMid.x + endPt.x) * 0.5, y: topY + prevPeakH * 0.38)
+            )
+
+            // Soft gently tucked underside hugging the photo rim.
+            let tuck = min(1.8, runPeak * 0.16)
+            let span = rightX - leftX
+            if span > 16 {
+                body.addCurve(
+                    to: pts[0],
+                    control1: CGPoint(x: rightX - span * 0.18, y: topY - tuck),
+                    control2: CGPoint(x: leftX + span * 0.18, y: topY - tuck)
+                )
+            } else {
+                body.addQuadCurve(to: pts[0], control: CGPoint(x: (leftX + rightX) * 0.5, y: topY - tuck))
+            }
+            body.closeSubpath()
+
+            // Crisp sunlit top highlight tracing the upper pillow arch.
+            if runPeak >= 1.6 && pts.count >= 3 {
+                let hOffset: CGFloat = 0.85
+                let hStart = CGPoint(x: firstMid.x, y: max(topY + 0.4, firstMid.y - hOffset))
+                highlight.move(to: hStart)
+                for pIdx in 1..<lastCrestIdx {
+                    let nextMid = CGPoint(
+                        x: (pts[pIdx].x + pts[pIdx + 1].x) * 0.5,
+                        y: max(topY + 0.4, (pts[pIdx].y + pts[pIdx + 1].y) * 0.5 - hOffset)
+                    )
+                    let ctrl = CGPoint(x: pts[pIdx].x, y: max(topY + 0.4, pts[pIdx].y - hOffset))
+                    highlight.addQuadCurve(to: nextMid, control: ctrl)
+                }
+            }
+        }
+        return (body, highlight)
+    }
+
+    // MARK: 2. String Lights GPU Scene (Zero-CPU Render Server)
+
+    private func buildStringLightsScene() {
+        let surfaces = localSurfaceTargets
+        let safeTopY = max(48, localVisibleFrame.maxY - 6)
+        let spans: [(start: CGPoint, end: CGPoint, tilt: CGFloat, center: CGPoint)]
+        if surfaces.isEmpty {
+            let leftX = localVisibleFrame.minX + 16
+            let rightX = max(leftX + 80, localVisibleFrame.maxX - 16)
+            spans = [(
+                CGPoint(x: leftX, y: safeTopY),
+                CGPoint(x: rightX, y: safeTopY),
+                0,
+                CGPoint(x: (leftX + rightX) * 0.5, y: safeTopY)
+            )]
+        } else {
+            spans = surfaces.map { target in
+                let f = target.frame
+                let start = CGPoint(x: f.minX - 4, y: f.maxY + 2)
+                let end = CGPoint(x: f.maxX + 4, y: f.maxY + 2)
+                return (start, end, target.tiltDegrees, CGPoint(x: f.midX, y: f.midY))
+            }
+        }
+
+        let spacing = AppStoreGraphics.clamp(34 - CGFloat(intensity) * 8, min: 24, max: 38)
+        let glowScale = CGFloat(0.58 + 0.52 * intensity)
+        let scale = backingScale
+        var globalBulbIndex = 0
+
+        for span in spans {
+            let group = CALayer()
+            group.actions = Self.disabledLayerActions
+            group.frame = sceneLayer.bounds
+            if span.tilt != 0 {
+                // Pivot strand cleanly around the tilted photo center.
+                var t = CATransform3DMakeTranslation(span.center.x, span.center.y, 0)
+                t = CATransform3DRotate(t, span.tilt * .pi / 180, 0, 0, 1)
+                t = CATransform3DTranslate(t, -span.center.x, -span.center.y, 0)
+                group.sublayerTransform = t
+            }
+            sceneLayer.addSublayer(group)
+
+            let totalW = max(40, span.end.x - span.start.x)
+            let swags = max(1, Int((totalW / 220.0).rounded()))
+            let swagW = totalW / CGFloat(swags)
+            let sag = AppStoreGraphics.clamp(swagW * 0.055, min: 4.5, max: 12.0)
+            let perSwag = max(3, Int((swagW / spacing).rounded()))
+
+            let cordPath = CGMutablePath()
+            var bulbs: [CGPoint] = []
+
+            for s in 0..<swags {
+                let p0 = CGPoint(x: span.start.x + CGFloat(s) * swagW, y: span.start.y)
+                let p2 = CGPoint(x: p0.x + swagW, y: span.end.y)
+                let ctrl = CGPoint(x: (p0.x + p2.x) * 0.5, y: p0.y - sag * 2.0)
+                if s == 0 { cordPath.move(to: p0) }
+                cordPath.addQuadCurve(to: p2, control: ctrl)
+
+                for b in 0..<perSwag {
+                    let t = (CGFloat(b) + 0.5) / CGFloat(perSwag)
+                    let u = 1.0 - t
+                    let wire = CGPoint(
+                        x: u * u * p0.x + 2 * u * t * ctrl.x + t * t * p2.x,
+                        y: u * u * p0.y + 2 * u * t * ctrl.y + t * t * p2.y
+                    )
+                    bulbs.append(CGPoint(x: wire.x, y: wire.y - 4.8))
+                }
+            }
+
+            let cordShadow = CAShapeLayer()
+            cordShadow.contentsScale = scale
+            cordShadow.path = cordPath
+            cordShadow.fillColor = nil
+            cordShadow.strokeColor = Atlas.cordShadow
+            cordShadow.lineWidth = 2.2
+            cordShadow.position = CGPoint(x: 0, y: -1.2)
+            group.addSublayer(cordShadow)
+
+            let cordLayer = CAShapeLayer()
+            cordLayer.contentsScale = scale
+            cordLayer.path = cordPath
+            cordLayer.fillColor = nil
+            cordLayer.strokeColor = Atlas.cordStroke
+            cordLayer.lineWidth = 1.6
+            group.addSublayer(cordLayer)
+
+            for center in bulbs {
+                let palette = lightPalette(forIndex: globalBulbIndex)
+                let glowSize = 36.0 + 18.0 * glowScale
+
+                let glowLayer = makeSpriteLayer(contents: palette.glow)
+                glowLayer.bounds = CGRect(x: 0, y: 0, width: glowSize, height: glowSize)
+                glowLayer.position = center
+
+                let socketLayer = makeSpriteLayer(contents: Atlas.bulbSocketAndBaseSprite)
+                socketLayer.bounds = CGRect(x: 0, y: 0, width: 14, height: 18)
+                socketLayer.position = CGPoint(x: center.x, y: center.y + 0.6)
+
+                let litLayer = makeSpriteLayer(contents: palette.litBulb)
+                litLayer.bounds = CGRect(x: 0, y: 0, width: 14, height: 18)
+                litLayer.position = CGPoint(x: center.x, y: center.y + 0.6)
+
+                applyStringLightMode(
+                    glowLayer: glowLayer,
+                    litLayer: litLayer,
+                    index: globalBulbIndex,
+                    glowScale: glowScale
+                )
+
+                group.addSublayer(glowLayer)
+                group.addSublayer(socketLayer)
+                group.addSublayer(litLayer)
+                globalBulbIndex += 1
+            }
+        }
+    }
+
+    private func lightPalette(forIndex index: Int) -> Atlas.LightPalette {
+        switch stringLightsMode {
+        case .warm:
+            return Atlas.warmLight
+        case .multicolour, .chase:
+            return Atlas.multiLights[index % Atlas.multiLights.count]
+        case .twinkle:
+            return index.isMultiple(of: 3) ? Atlas.twinkleBrightLight : Atlas.twinkleDeepLight
+        }
+    }
+
+    private func applyStringLightMode(glowLayer: CALayer, litLayer: CALayer, index: Int, glowScale: CGFloat) {
+        let baseGlowOpacity = Float(min(1.0, 0.88 * glowScale))
+        switch stringLightsMode {
+        case .warm, .multicolour:
+            glowLayer.opacity = baseGlowOpacity
+            litLayer.opacity = 0.96
+        case .twinkle:
+            if reduceMotion {
+                let bright = index.isMultiple(of: 2)
+                glowLayer.opacity = baseGlowOpacity * (bright ? 1.0 : 0.56)
+                litLayer.opacity = bright ? 0.98 : 0.66
+            } else {
+                let duration = 3.1 + Double(index % 5) * 0.27
+                let offset = Double(index) * 0.53
+
+                let glowOp = CAKeyframeAnimation(keyPath: "opacity")
+                glowOp.values = [0.34, 0.94, 0.52, 1.0, 0.40, 0.86, 0.34].map { $0 * Double(baseGlowOpacity) }
+                glowOp.keyTimes = [0, 0.18, 0.36, 0.54, 0.72, 0.88, 1.0]
+                glowOp.duration = duration
+                glowOp.timeOffset = offset
+                glowOp.repeatCount = .infinity
+                glowOp.isRemovedOnCompletion = false
+                glowLayer.add(glowOp, forKey: "twinkleOpacity")
+
+                let glowSc = CAKeyframeAnimation(keyPath: "transform.scale")
+                glowSc.values = [0.84, 1.12, 0.92, 1.18, 0.86, 1.06, 0.84]
+                glowSc.keyTimes = glowOp.keyTimes
+                glowSc.duration = duration
+                glowSc.timeOffset = offset
+                glowSc.repeatCount = .infinity
+                glowSc.isRemovedOnCompletion = false
+                glowLayer.add(glowSc, forKey: "twinkleScale")
+
+                let bulbOp = CAKeyframeAnimation(keyPath: "opacity")
+                bulbOp.values = [0.52, 0.98, 0.68, 1.0, 0.58, 0.92, 0.52]
+                bulbOp.keyTimes = glowOp.keyTimes
+                bulbOp.duration = duration
+                bulbOp.timeOffset = offset
+                bulbOp.repeatCount = .infinity
+                bulbOp.isRemovedOnCompletion = false
+                litLayer.add(bulbOp, forKey: "twinkleBulb")
+            }
+        case .chase:
+            if reduceMotion {
+                let bright = index.isMultiple(of: 3)
+                glowLayer.opacity = baseGlowOpacity * (bright ? 1.0 : 0.40)
+                litLayer.opacity = bright ? 1.0 : 0.55
+            } else {
+                let duration = 1.9
+                let phase = (Double(index % 8) / 8.0) * duration
+
+                let glowOp = CAKeyframeAnimation(keyPath: "opacity")
+                glowOp.values = [0.24, 0.24, 1.0, 0.68, 0.24, 0.24].map { $0 * Double(baseGlowOpacity) }
+                glowOp.keyTimes = [0, 0.14, 0.30, 0.46, 0.64, 1.0]
+                glowOp.duration = duration
+                glowOp.timeOffset = duration - phase
+                glowOp.repeatCount = .infinity
+                glowOp.isRemovedOnCompletion = false
+                glowLayer.add(glowOp, forKey: "chaseOpacity")
+
+                let glowSc = CAKeyframeAnimation(keyPath: "transform.scale")
+                glowSc.values = [0.80, 0.80, 1.22, 1.02, 0.80, 0.80]
+                glowSc.keyTimes = glowOp.keyTimes
+                glowSc.duration = duration
+                glowSc.timeOffset = duration - phase
+                glowSc.repeatCount = .infinity
+                glowSc.isRemovedOnCompletion = false
+                glowLayer.add(glowSc, forKey: "chaseScale")
+
+                let bulbOp = CAKeyframeAnimation(keyPath: "opacity")
+                bulbOp.values = [0.44, 0.44, 1.0, 0.80, 0.44, 0.44]
+                bulbOp.keyTimes = glowOp.keyTimes
+                bulbOp.duration = duration
+                bulbOp.timeOffset = duration - phase
+                bulbOp.repeatCount = .infinity
+                bulbOp.isRemovedOnCompletion = false
+                litLayer.add(bulbOp, forKey: "chaseBulb")
+            }
+        }
+    }
+
+    // MARK: 3. Diwali Diyas GPU Scene (Zero-CPU Render Server)
+
+    private func buildDiwaliDiyasScene() {
+        let surfaces = localSurfaceTargets
+        var placements: [(base: CGPoint, tilt: CGFloat, pivot: CGPoint)] = []
+
+        if surfaces.isEmpty {
+            let safeW = max(120, localVisibleFrame.width - 120)
+            let count = AppStoreGraphics.clamp(Int((localVisibleFrame.width / 180.0).rounded()), min: 4, max: 9)
+            let baseY = localVisibleFrame.minY + 18
+            for i in 0..<count {
+                let x = localVisibleFrame.minX + 60 + safeW * (CGFloat(i) + 0.5) / CGFloat(count)
+                let pt = CGPoint(x: x, y: baseY)
+                placements.append((pt, 0, pt))
+            }
+        } else {
+            for target in surfaces {
+                let f = target.frame
+                let pivot = CGPoint(x: f.midX, y: f.midY)
+                let count = AppStoreGraphics.clamp(Int((f.width / 115.0).rounded()), min: 2, max: 4)
+                let span = max(0, f.width - 36)
+                for i in 0..<count {
+                    let x = f.minX + 18 + span * (CGFloat(i) + 0.5) / CGFloat(count)
+                    placements.append((CGPoint(x: x, y: f.minY - 2), target.tiltDegrees, pivot))
+                }
+                if f.width >= 220 && f.height >= 160 {
+                    placements.append((CGPoint(x: f.minX + 24, y: f.maxY + 1), target.tiltDegrees, pivot))
+                    placements.append((CGPoint(x: f.maxX - 24, y: f.maxY + 1), target.tiltDegrees, pivot))
+                }
+            }
+        }
+
+        let auraSize = 48.0 + 38.0 * CGFloat(intensity)
+        let baseAlpha = Float(min(1.0, 0.58 + 0.42 * intensity))
+
+        for (index, item) in placements.enumerated() {
+            let host = CALayer()
+            host.actions = Self.disabledLayerActions
+            host.frame = sceneLayer.bounds
+            if item.tilt != 0 {
+                var t = CATransform3DMakeTranslation(item.pivot.x, item.pivot.y, 0)
+                t = CATransform3DRotate(t, item.tilt * .pi / 180, 0, 0, 1)
+                t = CATransform3DTranslate(t, -item.pivot.x, -item.pivot.y, 0)
+                host.sublayerTransform = t
+            }
+            sceneLayer.addSublayer(host)
+
+            let auraLayer = makeSpriteLayer(contents: Atlas.diyaAuraSprite)
+            auraLayer.bounds = CGRect(x: 0, y: 0, width: auraSize, height: auraSize)
+            auraLayer.position = CGPoint(x: item.base.x, y: item.base.y + 15.0)
+            auraLayer.opacity = baseAlpha
+
+            let bowlLayer = makeSpriteLayer(contents: Atlas.diyaBowlSprite)
+            bowlLayer.bounds = CGRect(x: 0, y: 0, width: 32, height: 18)
+            bowlLayer.position = CGPoint(x: item.base.x, y: item.base.y + 6.0)
+
+            let flameLayer = makeSpriteLayer(contents: Atlas.diyaFlameSprite)
+            flameLayer.bounds = CGRect(x: 0, y: 0, width: 16, height: 24)
+            flameLayer.anchorPoint = CGPoint(x: 0.5, y: 0.105)
+            flameLayer.position = CGPoint(x: item.base.x, y: item.base.y + 9.0)
+
+            if !reduceMotion {
+                let offset = Double(index) * 0.41
+                let scaleDuration = 1.35 + Double(index % 4) * 0.18
+                let swayDuration = 1.75 + Double(index % 3) * 0.24
+
+                let flameScale = CAKeyframeAnimation(keyPath: "transform.scale.y")
+                flameScale.values = [0.92, 1.09, 0.95, 1.13, 0.89, 1.04, 0.92]
+                flameScale.keyTimes = [0, 0.16, 0.34, 0.52, 0.70, 0.86, 1.0]
+                flameScale.duration = scaleDuration
+                flameScale.timeOffset = offset
+                flameScale.repeatCount = .infinity
+                flameScale.isRemovedOnCompletion = false
+                flameLayer.add(flameScale, forKey: "diyaFlickerScale")
+
+                let flameSway = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+                flameSway.values = [-0.075, 0.060, -0.045, 0.085, -0.055, 0.040, -0.075]
+                flameSway.keyTimes = [0, 0.18, 0.36, 0.56, 0.74, 0.88, 1.0]
+                flameSway.duration = swayDuration
+                flameSway.timeOffset = offset * 1.3
+                flameSway.repeatCount = .infinity
+                flameSway.isRemovedOnCompletion = false
+                flameLayer.add(flameSway, forKey: "diyaFlickerSway")
+
+                let auraOpacity = CAKeyframeAnimation(keyPath: "opacity")
+                auraOpacity.values = [0.80, 1.00, 0.86, 1.04, 0.78, 0.96, 0.80].map { min(1.0, $0 * Double(baseAlpha)) }
+                auraOpacity.keyTimes = flameScale.keyTimes
+                auraOpacity.duration = scaleDuration
+                auraOpacity.timeOffset = offset
+                auraOpacity.repeatCount = .infinity
+                auraOpacity.isRemovedOnCompletion = false
+                auraLayer.add(auraOpacity, forKey: "diyaAuraOpacity")
+
+                let auraScale = CAKeyframeAnimation(keyPath: "transform.scale")
+                auraScale.values = [0.94, 1.06, 0.97, 1.09, 0.92, 1.03, 0.94]
+                auraScale.keyTimes = flameScale.keyTimes
+                auraScale.duration = scaleDuration
+                auraScale.timeOffset = offset
+                auraScale.repeatCount = .infinity
+                auraScale.isRemovedOnCompletion = false
+                auraLayer.add(auraScale, forKey: "diyaAuraScale")
+            }
+
+            host.addSublayer(auraLayer)
+            host.addSublayer(bowlLayer)
+            host.addSublayer(flameLayer)
+        }
+    }
+
+    // MARK: 4. Holi Colour Dust GPU Scene (Zero-CPU Render Server)
+
+    private func buildHoliDustScene(w: CGFloat, h: CGFloat, cloudCount: Int, moteRate: Int) {
+        let alphaScale = CGFloat(0.28 + 0.38 * intensity)
+
+        for i in 0..<cloudCount {
+            let colorIdx = i % Atlas.holiCloudSprites.count
+            let cloudLayer = makeSpriteLayer(contents: Atlas.holiCloudSprites[colorIdx], scale: 1.0)
+            let baseDiameter = rand(180...340)
+            cloudLayer.bounds = CGRect(x: 0, y: 0, width: baseDiameter, height: baseDiameter)
+            let cx = rand(60...max(80, w - 60))
+            let cy = rand(60...max(80, h - 60))
+            cloudLayer.position = CGPoint(x: cx, y: cy)
+
+            if reduceMotion {
+                cloudLayer.opacity = Float(0.26 * alphaScale)
+            } else {
+                let life = Double(rand(10.0...16.0))
+                let offset = Double(rand(0...CGFloat(life)))
+                let driftX = rand(-85...85)
+                let driftY = rand(-55...55)
+
+                let posAnim = CAKeyframeAnimation(keyPath: "position")
+                posAnim.values = [
+                    NSValue(point: CGPoint(x: cx - driftX * 0.5, y: cy - driftY * 0.4)),
+                    NSValue(point: CGPoint(x: cx, y: cy + driftY * 0.25)),
+                    NSValue(point: CGPoint(x: cx + driftX * 0.5, y: cy + driftY * 0.4)),
+                    NSValue(point: CGPoint(x: cx - driftX * 0.5, y: cy - driftY * 0.4)),
+                ]
+                posAnim.keyTimes = [0, 0.35, 0.72, 1.0]
+                posAnim.duration = life
+                posAnim.timeOffset = offset
+                posAnim.repeatCount = .infinity
+                posAnim.isRemovedOnCompletion = false
+                cloudLayer.add(posAnim, forKey: "holiDrift")
+
+                let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
+                scaleAnim.values = [0.62, 1.05, 1.38, 0.62]
+                scaleAnim.keyTimes = [0, 0.45, 0.90, 1.0]
+                scaleAnim.duration = life
+                scaleAnim.timeOffset = offset
+                scaleAnim.repeatCount = .infinity
+                scaleAnim.isRemovedOnCompletion = false
+                cloudLayer.add(scaleAnim, forKey: "holiScale")
+
+                let peak = Float(min(0.85, alphaScale))
+                let opAnim = CAKeyframeAnimation(keyPath: "opacity")
+                opAnim.values = [0.0, peak * 0.72, peak, peak * 0.55, 0.0]
+                opAnim.keyTimes = [0, 0.22, 0.50, 0.78, 1.0]
+                opAnim.duration = life
+                opAnim.timeOffset = offset
+                opAnim.repeatCount = .infinity
+                opAnim.isRemovedOnCompletion = false
+                cloudLayer.add(opAnim, forKey: "holiOpacity")
+            }
+            sceneLayer.addSublayer(cloudLayer)
+        }
+
+        if reduceMotion {
+            let staticMotes = max(12, moteRate)
+            for i in 0..<staticMotes {
+                let colorIdx = i % Atlas.holiMoteSprites.count
+                let mote = makeSpriteLayer(contents: Atlas.holiMoteSprites[colorIdx])
+                let d = rand(4.5...9.0)
+                mote.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+                mote.position = CGPoint(x: rand(0...w), y: rand(0...h))
+                mote.opacity = Float(0.45 * alphaScale)
+                sceneLayer.addSublayer(mote)
+            }
+        } else {
+            let emitter = CAEmitterLayer()
+            emitter.actions = Self.disabledLayerActions
+            emitter.frame = sceneLayer.bounds
+            emitter.emitterShape = .rectangle
+            emitter.emitterMode = .surface
+            emitter.emitterPosition = CGPoint(x: w * 0.5, y: h * 0.5)
+            emitter.emitterSize = CGSize(width: w, height: h)
+            emitter.beginTime = CACurrentMediaTime() - 10.0
+
+            let perColorRate = Float(max(0.6, Double(moteRate) / 14.0))
+            emitter.emitterCells = Atlas.holiMoteSprites.compactMap { sprite in
+                guard let sprite else { return nil }
+                let cell = CAEmitterCell()
+                cell.contents = sprite
+                cell.contentsScale = 2.0
+                cell.birthRate = perColorRate
+                cell.lifetime = 11.0
+                cell.lifetimeRange = 4.0
+                cell.velocity = 14.0
+                cell.velocityRange = 10.0
+                cell.emissionRange = .pi * 2.0
+                cell.scale = 0.65
+                cell.scaleRange = 0.45
+                cell.alphaRange = 0.30
+                cell.alphaSpeed = -0.045
+                cell.color = AppStoreGraphics.sRGBColor(1, 1, 1, min(1.0, alphaScale * 1.15))
+                return cell
+            }
+            sceneLayer.addSublayer(emitter)
+        }
+    }
+
+    // MARK: 5. Halloween Cobwebs GPU Scene (Zero-CPU Render Server)
+
+    private func buildCobwebsScene() {
+        let surfaces = localSurfaceTargets
+        let targets: [DecorationTarget]
+        if surfaces.isEmpty {
+            let safeInset = localVisibleFrame.insetBy(dx: 8, dy: 8)
+            targets = [DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: 0), frame: safeInset)]
+        } else {
+            targets = surfaces
+        }
+
+        let scale = backingScale
+        let silkOpacity = Float(0.38 + 0.32 * intensity)
+
+        for (index, target) in targets.enumerated() {
+            let f = target.frame
+            let host = CALayer()
+            host.actions = Self.disabledLayerActions
+            host.frame = sceneLayer.bounds
+            if target.tiltDegrees != 0 {
+                var t = CATransform3DMakeTranslation(f.midX, f.midY, 0)
+                t = CATransform3DRotate(t, target.tiltDegrees * .pi / 180, 0, 0, 1)
+                t = CATransform3DTranslate(t, -f.midX, -f.midY, 0)
+                host.sublayerTransform = t
+            }
+            sceneLayer.addSublayer(host)
+
+            let radius = AppStoreGraphics.clamp(min(f.width, f.height) * 0.34, min: 32, max: 76)
+            // Derive narrow-frame corner parity from target UUID so adding/removing other photos
+            // never flips an existing photo's web side.
+            let uuidEven = withUnsafeBytes(of: target.id.uuid) { ($0[0] & 1) == 0 }
+            let drawLeft = uuidEven || f.width >= 200
+            let drawRight = !uuidEven || f.width >= 200
+
+            let spokesPath = CGMutablePath()
+            let ringsPath = CGMutablePath()
+            if drawLeft {
+                appendCobweb(corner: CGPoint(x: f.minX, y: f.maxY), radius: radius, isRight: false, spokes: spokesPath, rings: ringsPath)
+            }
+            if drawRight {
+                appendCobweb(corner: CGPoint(x: f.maxX, y: f.maxY), radius: radius * 0.92, isRight: true, spokes: spokesPath, rings: ringsPath)
+            }
+
+            let spokesLayer = CAShapeLayer()
+            spokesLayer.contentsScale = scale
+            spokesLayer.path = spokesPath
+            spokesLayer.fillColor = nil
+            spokesLayer.strokeColor = Atlas.cobwebSilk
+            spokesLayer.lineWidth = 0.95
+            spokesLayer.lineCap = .round
+            spokesLayer.opacity = silkOpacity
+            host.addSublayer(spokesLayer)
+
+            let ringsLayer = CAShapeLayer()
+            ringsLayer.contentsScale = scale
+            ringsLayer.path = ringsPath
+            ringsLayer.fillColor = nil
+            ringsLayer.strokeColor = Atlas.cobwebSilk
+            ringsLayer.lineWidth = 0.78
+            ringsLayer.lineCap = .round
+            ringsLayer.opacity = silkOpacity
+            host.addSublayer(ringsLayer)
+
+            // Hinged spider pendulum rig (`anchorPoint = (0.5, 1.0)` at the web attachment point).
+            let anchorX = drawRight ? (f.maxX - radius * 0.48) : (f.minX + radius * 0.48)
+            let anchor = CGPoint(x: anchorX, y: f.maxY - radius * 0.25)
+            let threadLength = AppStoreGraphics.clamp(f.height * 0.22, min: 22, max: 46)
+
+            let rigHeight = threadLength + 12.0
+            let rig = CALayer()
+            rig.actions = Self.disabledLayerActions
+            rig.bounds = CGRect(x: 0, y: 0, width: 28, height: rigHeight)
+            rig.anchorPoint = CGPoint(x: 0.5, y: 1.0)
+            rig.position = anchor
+
+            let threadPath = CGMutablePath()
+            threadPath.move(to: CGPoint(x: 14, y: rigHeight))
+            threadPath.addLine(to: CGPoint(x: 14, y: 11))
+            let threadLayer = CAShapeLayer()
+            threadLayer.contentsScale = scale
+            threadLayer.path = threadPath
+            threadLayer.strokeColor = Atlas.spiderThread
+            threadLayer.lineWidth = 0.8
+            rig.addSublayer(threadLayer)
+
+            let spiderLayer = makeSpriteLayer(contents: Atlas.spiderSprite)
+            spiderLayer.bounds = CGRect(x: 0, y: 0, width: 24, height: 22)
+            spiderLayer.position = CGPoint(x: 14, y: 10)
+            rig.addSublayer(spiderLayer)
+
+            if !reduceMotion {
+                let offset = Double(index) * 0.67
+                let swing = CABasicAnimation(keyPath: "transform.rotation.z")
+                swing.fromValue = -0.23
+                swing.toValue = 0.23
+                swing.duration = 2.25 + Double(index % 3) * 0.25
+                swing.autoreverses = true
+                swing.repeatCount = .infinity
+                swing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                swing.timeOffset = offset
+                swing.isRemovedOnCompletion = false
+                rig.add(swing, forKey: "spiderSwing")
+
+                let bob = CABasicAnimation(keyPath: "transform.scale.y")
+                bob.fromValue = 0.93
+                bob.toValue = 1.07
+                bob.duration = 3.3 + Double(index % 4) * 0.28
+                bob.autoreverses = true
+                bob.repeatCount = .infinity
+                bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                bob.timeOffset = offset * 1.2
+                bob.isRemovedOnCompletion = false
+                rig.add(bob, forKey: "spiderThreadDrop")
+            }
+            host.addSublayer(rig)
         }
     }
 
     private func appendCobweb(corner: CGPoint, radius: CGFloat, isRight: Bool, spokes: CGMutablePath, rings: CGMutablePath) {
-        let start: CGFloat = isRight ? .pi : 0, step: CGFloat = (isRight ? 0.5 * .pi : -0.5 * .pi) / 5.0
+        let start: CGFloat = isRight ? .pi : 0
+        let step: CGFloat = (isRight ? 0.5 * .pi : -0.5 * .pi) / 5.0
         for i in 0..<6 {
             let a = start + step * CGFloat(i)
             spokes.move(to: corner)
             spokes.addLine(to: CGPoint(x: corner.x + cos(a) * radius, y: corner.y + sin(a) * radius))
         }
         for ring in 1...5 {
-            let r = radius * CGFloat(ring) / 5.0, sagR = r * 0.80
+            let r = radius * CGFloat(ring) / 5.0
+            let sagR = r * 0.80
             for i in 0..<5 {
-                let a0 = start + step * CGFloat(i), a1 = a0 + step, mid = (a0 + a1) * 0.5
+                let a0 = start + step * CGFloat(i)
+                let a1 = a0 + step
+                let mid = (a0 + a1) * 0.5
                 rings.move(to: CGPoint(x: corner.x + cos(a0) * r, y: corner.y + sin(a0) * r))
-                rings.addQuadCurve(to: CGPoint(x: corner.x + cos(a1) * r, y: corner.y + sin(a1) * r),
-                                   control: CGPoint(x: corner.x + cos(mid) * sagR, y: corner.y + sin(mid) * sagR))
+                rings.addQuadCurve(
+                    to: CGPoint(x: corner.x + cos(a1) * r, y: corner.y + sin(a1) * r),
+                    control: CGPoint(x: corner.x + cos(mid) * sagR, y: corner.y + sin(mid) * sagR)
+                )
             }
         }
     }
 
-    // MARK: - Simulation Stepping & Spawners
+    // MARK: 6. Spring Petals GPU Scene (Pooled Sprites + 3D Tumble)
 
-    func step(dt: TimeInterval, elapsed: TimeInterval) {
-        guard !reduceMotion, kind != .none else { return }
-        if kind == .stringLights && (stringLightsMode == .warm || stringLightsMode == .multicolour) { return }
-        elapsedTime = elapsed
-        let stepDT = CGFloat(dt), w = max(1, bounds.width), h = max(1, bounds.height), time = CGFloat(elapsed)
-
-        switch scene {
-        case .empty:
-            return
-        case .stringLights, .diwaliDiyas, .halloweenCobwebs:
-            invalidatePartialRects(frameAnchorDirtyRects)
-            return
-        case .snow(var flakes, var puffs):
-            let deposit = 0.52 * CGFloat(0.65 + 0.55 * intensity)
-            for i in flakes.indices {
-                let prevY = flakes[i].y
-                flakes[i].x = Self.wrap(flakes[i].x + sin(time * flakes[i].driftFreq + flakes[i].phase) * flakes[i].driftAmp * stepDT, min: -12, max: w + 12)
-                flakes[i].y -= flakes[i].speedY * stepDT
-                if snowDrifts.collideFlake(x: flakes[i].x, previousY: prevY, nextY: flakes[i].y, amount: flakes[i].radius * deposit) || flakes[i].y < -12 {
-                    flakes[i] = makeSnowflake(w, h, randomY: false)
-                }
-            }
-            snowDrifts.applyMelt(dt: dt, linearRate: 0.14, decayRate: 0.025)
-            let drag = pow(0.45, stepDT)
-            Self.compactInPlace(&puffs) { p in
-                p.life -= stepDT
-                guard p.life > 0 else { return false }
-                p.x += p.vx * stepDT; p.y += p.vy * stepDT; p.vy -= 185 * stepDT; p.vx *= drag
-                return true
-            }
-            scene = .snow(flakes: flakes, puffs: puffs)
-
-        case .holiDust(var clouds, var motes):
-            for i in clouds.indices {
-                clouds[i].age += stepDT; clouds[i].x += clouds[i].vx * stepDT; clouds[i].y += clouds[i].vy * stepDT
-                if clouds[i].age >= clouds[i].life { clouds[i] = makeHoliCloud(w, h, color: (clouds[i].color + 1) % 5, randomAge: false) }
-            }
-            for i in motes.indices {
-                let p = motes[i].phase
-                motes[i].x = Self.wrap(motes[i].x + (motes[i].vx + sin(time + p) * 6) * stepDT, min: -10, max: w + 10)
-                motes[i].y = Self.wrap(motes[i].y + (motes[i].vy + cos(time * 0.8 + p) * 4) * stepDT, min: -10, max: h + 10)
-            }
-            scene = .holiDust(clouds: clouds, motes: motes)
-
-        case .springPetals(var petals):
-            let breeze = sin(time * 0.55) * 14
-            for i in petals.indices {
-                petals[i].x += (petals[i].vx + breeze) * stepDT; petals[i].y -= petals[i].vy * stepDT
-                petals[i].angle += petals[i].angVel * stepDT; petals[i].tumble += petals[i].tumbleSpeed * stepDT
-                if petals[i].y < -18 || petals[i].x > w + 24 { petals[i] = makePetal(w, h, tint: petals[i].tint, randomY: false) }
-            }
-            scene = .springPetals(petals)
-
-        case .autumnLeaves(var falling, var settled):
-            let maxSettled = max(24, localWidgetFrames.count * 14)
-            for i in falling.indices {
-                let prevY = falling[i].y, wave = time * falling[i].swayFreq + falling[i].swayPhase
-                falling[i].x = Self.wrap(falling[i].x + (falling[i].vx + sin(wave) * 28) * stepDT, min: -20, max: w + 20)
-                falling[i].y -= falling[i].vy * stepDT
-                falling[i].angle += cos(wave) * 1.4 * stepDT
-                var respawn = falling[i].y < -22
-                if !respawn {
-                    for f in localWidgetFrames where falling[i].x >= f.minX + 6 && falling[i].x <= f.maxX - 6 && prevY >= f.maxY - 2 && falling[i].y <= f.maxY + 4 {
-                        if settled.count < maxSettled {
-                            settled.append(SettledLeaf(x: falling[i].x, y: f.maxY + rand(-1...4), size: falling[i].size,
-                                                       angle: rand(-0.75...0.75), age: 0, life: rand(22...38), color: falling[i].color))
-                        }
-                        respawn = true
-                        break
-                    }
-                }
-                if respawn { falling[i] = makeLeaf(w, h, color: falling[i].color, randomY: false) }
-            }
-            Self.compactInPlace(&settled) { $0.age += stepDT; return $0.age < $0.life }
-            scene = .autumnLeaves(falling: falling, settled: settled)
-
-        case .monsoonRain(var streaks, var droplets):
-            for i in streaks.indices {
-                let dy = streaks[i].speed * stepDT
-                streaks[i].y -= dy; streaks[i].x -= dy * 0.23
-                if streaks[i].y < -40 || streaks[i].x < -100 { streaks[i] = makeRainStreak(w, h, randomY: false) }
-            }
-            for i in droplets.indices {
-                let fi = droplets[i].frameIndex
-                guard localWidgetFrames.indices.contains(fi) else { continue }
-                let phase = droplets[i].phase
-                droplets[i].yOffset += droplets[i].speed * (0.55 + 0.45 * max(0, sin(time * 2.1 + phase))) * stepDT
-                droplets[i].xFrac = AppStoreGraphics.clamp(droplets[i].xFrac + sin(time * 1.4 + phase) * 0.002 * stepDT, min: 0.04, max: 0.96)
-                if droplets[i].yOffset > localWidgetFrames[fi].height - 6 {
-                    droplets[i].yOffset = rand(3...16); droplets[i].xFrac = rand(0.05...0.95)
-                    droplets[i].radius = rand(2.0...4.3); droplets[i].speed = rand(16...58)
-                }
-            }
-            scene = .monsoonRain(streaks: streaks, droplets: droplets)
+    private func buildSpringPetalsScene(w: CGFloat, h: CGFloat, petalCount: Int) {
+        let alphaScale = Float(0.66 + 0.34 * intensity)
+        petals = (0..<petalCount).map { makePetal(w, h, tint: $0 % Atlas.petalSprites.count, randomY: true) }
+        petalLayers = petals.map { petal in
+            let layer = makeSpriteLayer(contents: Atlas.petalSprites[petal.tint])
+            layer.opacity = alphaScale
+            applyPetalTransform(layer, petal: petal)
+            sceneLayer.addSublayer(layer)
+            return layer
         }
-        invalidateParticleDelta()
-    }
-
-    // MARK: - Dirty-Rect Invalidation
-
-    private func invalidateFullBounds() {
-        invalidationCount += 1
-        lastInvalidationWasFullView = true
-        lastInvalidatedRects = bounds.isEmpty ? [] : [bounds]
-        needsDisplay = true
-    }
-
-    private func invalidatePartialRects(_ rects: [CGRect]) {
-        let valid = rects.compactMap { rect -> CGRect? in
-            let clipped = rect.intersection(bounds)
-            return (!clipped.isNull && clipped.width > 0 && clipped.height > 0) ? clipped : nil
-        }
-        guard !valid.isEmpty else { return }
-        invalidationCount += 1
-        lastInvalidationWasFullView = false
-        lastInvalidatedRects = valid
-        for rect in valid { setNeedsDisplay(rect) }
-    }
-
-    private func invalidateParticleDelta() {
-        populateDirtyGrid(&currentDirtyGrid)
-        let combinedUnion: CGRect
-        switch (previousDirtyGrid.unionRect.isNull, currentDirtyGrid.unionRect.isNull) {
-        case (true, true):
-            return
-        case (false, true):
-            combinedUnion = previousDirtyGrid.unionRect
-        case (true, false):
-            combinedUnion = currentDirtyGrid.unionRect
-        case (false, false):
-            combinedUnion = previousDirtyGrid.unionRect.union(currentDirtyGrid.unionRect)
-        }
-
-        let viewArea = bounds.width * bounds.height
-        guard viewArea > 0 else { return }
-
-        var tileRects: [CGRect] = []
-        tileRects.reserveCapacity(DirtyGrid.tileCount)
-        var tilesArea: CGFloat = 0
-        for i in 0..<DirtyGrid.tileCount {
-            let prev = previousDirtyGrid.tiles[i]
-            let curr = currentDirtyGrid.tiles[i]
-            let merged: CGRect
-            if prev.isNull && curr.isNull { continue }
-            else if prev.isNull { merged = curr }
-            else if curr.isNull { merged = prev }
-            else { merged = prev.union(curr) }
-            let clipped = merged.intersection(bounds)
-            guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { continue }
-            tileRects.append(clipped)
-            tilesArea += clipped.width * clipped.height
-        }
-
-        swap(&previousDirtyGrid, &currentDirtyGrid)
-
-        let unionClipped = combinedUnion.intersection(bounds)
-        let unionArea = (unionClipped.isNull || unionClipped.isEmpty) ? viewArea : (unionClipped.width * unionClipped.height)
-        let threshold = viewArea * 0.55
-
-        if unionArea < threshold && unionArea <= tilesArea * 1.15 {
-            invalidatePartialRects([unionClipped])
-        } else if tilesArea < threshold && !tileRects.isEmpty {
-            invalidatePartialRects(tileRects)
-        } else {
-            invalidateFullBounds()
-        }
-    }
-
-    private func populateDirtyGrid(_ grid: inout DirtyGrid) {
-        grid.reset()
-        switch scene {
-        case .empty, .stringLights, .diwaliDiyas, .halloweenCobwebs:
-            break
-        case .snow(let flakes, let puffs):
-            for drift in snowDrifts.drifts where drift.totalSnow > 0.02 {
-                grid.insert(Self.snowDriftBounds(drift.frame), in: bounds)
-            }
-            for f in flakes {
-                let r = f.radius + (f.radius >= 2.8 ? 2.5 : 1.5)
-                grid.insert(CGRect(x: f.x - r, y: f.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-            for p in puffs {
-                let r = p.radius + 1.5
-                grid.insert(CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-        case .holiDust(let clouds, let motes):
-            for c in clouds {
-                let frac = reduceMotion ? 0.5 : AppStoreGraphics.clamp(c.age / max(0.1, c.life), min: 0, max: 1)
-                let r = c.baseR + (c.maxR - c.baseR) * frac + 2
-                grid.insert(CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-            for m in motes {
-                let r = m.radius + 1.5
-                grid.insert(CGRect(x: m.x - r, y: m.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-        case .springPetals(let petals):
-            for p in petals {
-                let r = p.size * 0.85 + 2
-                grid.insert(CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-        case .autumnLeaves(let falling, let settled):
-            for l in falling {
-                let r = l.size * 0.9 + 3
-                grid.insert(CGRect(x: l.x - r, y: l.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-            for l in settled {
-                let r = l.size * 0.9 + 3
-                grid.insert(CGRect(x: l.x - r, y: l.y - r, width: r * 2, height: r * 2), in: bounds)
-            }
-        case .monsoonRain(let streaks, let droplets):
-            for s in streaks {
-                let dx = s.length * 0.23
-                grid.insert(CGRect(x: s.x - dx - 2, y: s.y - s.length - 2, width: dx + 4, height: s.length + 4), in: bounds)
-            }
-            for d in droplets where localWidgetFrames.indices.contains(d.frameIndex) {
-                let f = localWidgetFrames[d.frameIndex], x = f.minX + f.width * d.xFrac, y = f.maxY - d.yOffset
-                let rx = d.radius + 2, ry = d.radius * 1.32 + 2
-                let topY = min(f.maxY, y + d.trail + 2)
-                grid.insert(CGRect(x: x - rx, y: y - ry, width: rx * 2, height: max(ry * 2, topY - (y - ry))), in: bounds)
-            }
-        }
-    }
-
-    private static func snowDriftBounds(_ frame: CGRect) -> CGRect {
-        CGRect(x: frame.minX - 2, y: frame.maxY - 6, width: frame.width + 4, height: FrameSnowDrift.maxDepth + 10)
-    }
-
-    private static func spiderSweptBounds(_ spider: SpiderAnchor) -> CGRect {
-        let maxLen = spider.threadLength + 3.0
-        let halfX = sin(CGFloat(0.25)) * maxLen + 12.0
-        return CGRect(x: spider.anchor.x - halfX, y: spider.anchor.y - maxLen - 12.0, width: halfX * 2.0, height: maxLen + 16.0)
-    }
-
-    private static func coalesceOverlappingRects(_ rects: [CGRect]) -> [CGRect] {
-        var result: [CGRect] = []
-        for rect in rects where !rect.isNull && !rect.isEmpty {
-            var current = rect
-            var merged = true
-            while merged {
-                merged = false
-                for idx in result.indices.reversed() where result[idx].intersects(current) {
-                    current = current.union(result.remove(at: idx))
-                    merged = true
-                }
-            }
-            result.append(current)
-        }
-        return result
-    }
-
-    private func makeSnowflake(_ w: CGFloat, _ h: CGFloat, randomY: Bool) -> Snowflake {
-        let d = rand(0.25...1.0)
-        return Snowflake(x: rand(0...w), y: randomY ? rand(0...h) : h + rand(4...42), radius: 1.4 + d * 3.1,
-                         speedY: 22 + d * 46, driftAmp: 8 + d * 18, driftFreq: rand(0.7...1.8), phase: rand(0...(2 * .pi)), alpha: 0.42 + d * 0.50)
-    }
-
-    private func makeHoliCloud(_ w: CGFloat, _ h: CGFloat, color: Int, randomAge: Bool) -> HoliCloud {
-        let life = rand(8.5...15.0)
-        return HoliCloud(x: rand(40...max(60, w - 40)), y: rand(40...max(60, h - 40)), vx: rand(-12...16), vy: rand(-6...10),
-                         baseR: rand(36...72), maxR: rand(110...210), age: randomAge ? rand(0...life) : 0, life: life, color: color)
     }
 
     private func makePetal(_ w: CGFloat, _ h: CGFloat, tint: Int, randomY: Bool) -> BlossomPetal {
-        BlossomPetal(x: randomY ? rand(0...w) : rand(-w * 0.2...w), y: randomY ? rand(0...h) : h + rand(8...56),
-                     vx: rand(18...42), vy: rand(24...52), size: rand(5.5...10.5), angle: rand(0...(2 * .pi)),
-                     angVel: rand(-1.6...1.6), tumble: rand(0...(2 * .pi)), tumbleSpeed: rand(1.4...3.2), tint: tint)
+        BlossomPetal(
+            x: randomY ? rand(0...w) : rand(-w * 0.2...w),
+            y: randomY ? rand(0...h) : h + rand(8...56),
+            vx: rand(18...44),
+            vy: rand(24...52),
+            size: rand(7.5...13.5),
+            angle: rand(0...(2 * .pi)),
+            angVel: rand(-1.5...1.5),
+            tumble: rand(0...(2 * .pi)),
+            tumbleSpeed: rand(1.4...3.2),
+            tint: tint
+        )
+    }
+
+    private func applyPetalTransform(_ layer: CALayer, petal: BlossomPetal) {
+        let box = petal.size * 1.45
+        layer.bounds = CGRect(x: 0, y: 0, width: box, height: box)
+        layer.position = CGPoint(x: petal.x, y: petal.y)
+        let squash = max(0.32, abs(cos(petal.tumble)))
+        var transform = CATransform3DMakeRotation(petal.angle, 0, 0, 1)
+        transform = CATransform3DScale(transform, 1.0, squash, 1.0)
+        layer.transform = transform
+    }
+
+    // MARK: 7. Autumn Leaves GPU Scene (Pooled Sprites + Per-UUID Settled Ledges)
+
+    private func buildAutumnLeavesScene(w: CGFloat, h: CGFloat, leafCount: Int) {
+        let settledHost = CALayer()
+        settledHost.frame = sceneLayer.bounds
+        settledHost.actions = Self.disabledLayerActions
+        sceneLayer.addSublayer(settledHost)
+        settledLeafHostLayer = settledHost
+
+        syncAutumnSettledTargets()
+
+        let alphaScale = Float(0.68 + 0.32 * intensity)
+        fallingLeaves = (0..<leafCount).map { makeLeaf(w, h, color: $0 % Atlas.autumnLeafSprites.count, randomY: true) }
+        fallingLeafLayers = fallingLeaves.map { leaf in
+            let layer = makeSpriteLayer(contents: Atlas.autumnLeafSprites[leaf.color])
+            layer.opacity = 0.92 * alphaScale
+            applyLeafLayerTransform(layer, x: leaf.x, y: leaf.y, size: leaf.size, angle: leaf.angle)
+            sceneLayer.addSublayer(layer)
+            return layer
+        }
     }
 
     private func makeLeaf(_ w: CGFloat, _ h: CGFloat, color: Int, randomY: Bool) -> FallingLeaf {
-        FallingLeaf(x: rand(0...w), y: randomY ? rand(0...h) : h + rand(12...64), vx: rand(-10...22), vy: rand(26...56),
-                    size: rand(8...14.5), angle: rand(0...(2 * .pi)), swayPhase: rand(0...(2 * .pi)), swayFreq: rand(1.0...2.2), color: color)
+        FallingLeaf(
+            x: rand(0...w),
+            y: randomY ? rand(0...h) : h + rand(12...64),
+            vx: rand(-10...22),
+            vy: rand(26...56),
+            size: rand(10.0...16.5),
+            angle: rand(0...(2 * .pi)),
+            swayPhase: rand(0...(2 * .pi)),
+            swayFreq: rand(1.0...2.2),
+            color: color
+        )
     }
 
-    private func makeStaticAutumnLeaves() -> [SettledLeaf] {
-        localWidgetFrames.flatMap { f -> [SettledLeaf] in
-            let n = AppStoreGraphics.clamp(Int((f.width / 46.0).rounded()), min: 3, max: 10)
-            return (0..<n).map { i in
-                SettledLeaf(x: f.minX + 10 + (f.width - 20) * (CGFloat(i) + 0.5) / CGFloat(n), y: f.maxY + CGFloat(i % 3) * 1.5,
-                            size: 9.0 + CGFloat(i % 3) * 1.8, angle: CGFloat((i * 37) % 100) * 0.04 - 2.0, age: 0, life: 999, color: i % 4)
-            }
-        }
+    private func applyLeafLayerTransform(_ layer: CALayer, x: CGFloat, y: CGFloat, size: CGFloat, angle: CGFloat) {
+        let box = size * 1.65
+        layer.bounds = CGRect(x: 0, y: 0, width: box, height: box)
+        layer.position = CGPoint(x: x, y: y)
+        layer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
     }
 
-    private func makeRainStreak(_ w: CGFloat, _ h: CGFloat, randomY: Bool) -> RainStreak {
-        let d = rand(0.35...1.0)
-        return RainStreak(x: rand(-80...(w + 120)), y: randomY ? rand(0...h) : h + rand(10...120), length: 16 + d * 26, speed: 480 + d * 360, alpha: 0.14 + d * 0.24)
+    private func appendSettledLeaf(
+        to node: SettledLeafTargetNode,
+        localX: CGFloat,
+        localYOffset: CGFloat,
+        size: CGFloat,
+        angle: CGFloat,
+        life: CGFloat,
+        color: Int,
+        alphaScale: Float
+    ) {
+        let layer = makeSpriteLayer(contents: Atlas.autumnLeafSprites[color % Atlas.autumnLeafSprites.count])
+        layer.opacity = 0.92 * alphaScale
+        applyLeafLayerTransform(layer, x: localX, y: node.target.frame.height + localYOffset, size: size, angle: angle)
+        node.containerLayer.addSublayer(layer)
+        node.leaves.append(SettledLeaf(
+            localX: localX,
+            localYOffset: localYOffset,
+            size: size,
+            angle: angle,
+            age: 0,
+            life: life,
+            color: color,
+            layer: layer
+        ))
     }
 
-    private func makeGlassDroplets() -> [GlassDroplet] {
-        guard !localWidgetFrames.isEmpty else { return [] }
-        let base = reduceMotion ? 7 : max(6, Int((12.0 * intensity).rounded()))
-        return localWidgetFrames.enumerated().flatMap { fi, f -> [GlassDroplet] in
-            let n = AppStoreGraphics.clamp(Int(CGFloat(base) * max(0.6, f.width / 240.0)), min: 4, max: 22)
-            return (0..<n).map { _ in
-                GlassDroplet(frameIndex: fi, xFrac: rand(0.05...0.95), yOffset: rand(4...max(12, f.height - 8)),
-                             radius: rand(2.0...4.3), speed: rand(16...58), phase: rand(0...(2 * .pi)), trail: rand(10...34))
-            }
-        }
-    }
+    private func syncAutumnSettledTargets() {
+        guard let host = settledLeafHostLayer else { return }
+        let surfaces = localSurfaceTargets
+        let liveIDs = Set(surfaces.map(\.id))
 
-    // MARK: - Core Graphics Drawing
+        for obsoleteID in settledLeafNodes.keys where !liveIDs.contains(obsoleteID) {
+            settledLeafNodes[obsoleteID]?.containerLayer.removeFromSuperlayer()
+            settledLeafNodes.removeValue(forKey: obsoleteID)
+        }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.clear(dirtyRect)
-        guard kind != .none else { return }
-        ctx.withGState {
-            ctx.setAllowsAntialiasing(true)
-            ctx.setShouldAntialias(true)
-            switch scene {
-            case .empty: break
-            case .snow(let flakes, let puffs): drawSnow(flakes: flakes, puffs: puffs, dirtyRect: dirtyRect, in: ctx)
-            case .stringLights(let cord, let bulbs): drawStringLights(cord: cord, bulbs: bulbs, dirtyRect: dirtyRect, in: ctx)
-            case .diwaliDiyas(let positions): drawDiwaliDiyas(positions: positions, dirtyRect: dirtyRect, in: ctx)
-            case .holiDust(let clouds, let motes): drawHoliDust(clouds: clouds, motes: motes, dirtyRect: dirtyRect, in: ctx)
-            case .halloweenCobwebs(let spokes, let rings, let spiders): drawCobwebs(spokes: spokes, rings: rings, spiders: spiders, dirtyRect: dirtyRect, in: ctx)
-            case .springPetals(let petals): drawSpringPetals(petals, dirtyRect: dirtyRect, in: ctx)
-            case .autumnLeaves(let falling, let settled): drawAutumnLeaves(falling: falling, settled: settled, dirtyRect: dirtyRect, in: ctx)
-            case .monsoonRain(let streaks, let droplets): drawMonsoonRain(streaks: streaks, droplets: droplets, dirtyRect: dirtyRect, in: ctx)
-            }
-        }
-    }
+        let alphaScale = Float(0.68 + 0.32 * intensity)
+        for target in surfaces {
+            if let existing = settledLeafNodes[target.id] {
+                let oldWidth = max(1, existing.target.frame.width)
+                let dx = target.frame.midX - existing.target.frame.midX
+                let dy = target.frame.midY - existing.target.frame.midY
+                let delta = hypot(dx, dy)
+                existing.applyTargetGeometry(target)
 
-    private func drawSnow(flakes: [Snowflake], puffs: [SnowPuff], dirtyRect: CGRect, in ctx: CGContext) {
-        let scale = CGFloat(0.55 + 0.45 * intensity)
-        for drift in snowDrifts.drifts where drift.totalSnow > 0.2 && Self.snowDriftBounds(drift.frame).intersects(dirtyRect) {
-            drawSnowDrift(drift, in: ctx)
-        }
-        ctx.withGState {
-            ctx.setFillColor(Res.snowHalo)
-            for f in flakes where f.radius >= 2.8 {
-                let r = f.radius + 1.4
-                guard f.x + r >= dirtyRect.minX, f.x - r <= dirtyRect.maxX,
-                      f.y + r >= dirtyRect.minY, f.y - r <= dirtyRect.maxY else { continue }
-                ctx.setAlpha(f.alpha * scale * 0.28); ctx.fillOval(f.x, f.y, r)
-            }
-            ctx.setFillColor(Res.white)
-            for f in flakes {
-                guard f.x + f.radius >= dirtyRect.minX, f.x - f.radius <= dirtyRect.maxX,
-                      f.y + f.radius >= dirtyRect.minY, f.y - f.radius <= dirtyRect.maxY else { continue }
-                ctx.setAlpha(f.alpha * scale); ctx.fillOval(f.x, f.y, f.radius)
-            }
-            for p in puffs {
-                guard p.x + p.radius >= dirtyRect.minX, p.x - p.radius <= dirtyRect.maxX,
-                      p.y + p.radius >= dirtyRect.minY, p.y - p.radius <= dirtyRect.maxY else { continue }
-                ctx.setAlpha(max(0, p.life / max(0.01, p.maxLife)) * 0.9); ctx.fillOval(p.x, p.y, p.radius)
-            }
-        }
-    }
-
-    private func drawSnowDrift(_ drift: FrameSnowDrift, in ctx: CGContext) {
-        let f = drift.frame, depths = drift.depths
-        guard !depths.isEmpty, let gradient = Res.snowDriftGradient else { return }
-        var idx = 0
-        while idx < depths.count {
-            while idx < depths.count && depths[idx] <= 0.1 { idx += 1 }
-            guard idx < depths.count else { break }
-            let start = idx
-            while idx < depths.count && depths[idx] > 0.1 { idx += 1 }
-            let end = idx - 1
-            let leftX = f.minX + CGFloat(start) * drift.binWidth, rightX = min(f.maxX, f.minX + CGFloat(end + 1) * drift.binWidth), baseY = f.maxY - 2.0
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: leftX, y: baseY))
-            var prev = CGPoint(x: leftX, y: f.maxY + 0.5)
-            path.addLine(to: prev)
-            for bin in start...end {
-                let curr = CGPoint(x: min(f.maxX, f.minX + (CGFloat(bin) + 0.5) * drift.binWidth), y: f.maxY + depths[bin])
-                path.addQuadCurve(to: CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5), control: prev)
-                prev = curr
-            }
-            let last = CGPoint(x: rightX, y: f.maxY + 0.5)
-            path.addQuadCurve(to: CGPoint(x: (prev.x + last.x) * 0.5, y: (prev.y + last.y) * 0.5), control: prev)
-            path.addLine(to: last)
-            path.addLine(to: CGPoint(x: rightX, y: baseY))
-            path.closeSubpath()
-
-            // Lightweight 1-pass soft translucent under-rim instead of per-drift Gaussian blur.
-            ctx.withGState {
-                ctx.translateBy(x: 0, y: -1.5)
-                ctx.fillPath(path, color: Res.snowShadow)
-            }
-            ctx.withGState {
-                ctx.addPath(path); ctx.clip()
-                ctx.drawLinearGradient(gradient, start: CGPoint(x: f.midX, y: f.maxY + FrameSnowDrift.maxDepth), end: CGPoint(x: f.midX, y: baseY), options: [])
-            }
-        }
-    }
-
-    private func drawStringLights(cord: CGPath, bulbs: [BulbAnchor], dirtyRect: CGRect, in ctx: CGContext) {
-        if cord.boundingBoxOfPath.insetBy(dx: -4, dy: -4).intersects(dirtyRect) {
-            ctx.withGState {
-                ctx.translateBy(x: 0, y: -1.2)
-                ctx.strokePath(cord, color: Res.cordShadow, width: 2.2)
-            }
-            ctx.strokePath(cord, color: Res.cordStroke, width: 1.6)
-        }
-        let t = reduceMotion ? 0.0 : elapsedTime, glowScale = CGFloat(0.55 + 0.55 * intensity)
-        for (index, bulb) in bulbs.enumerated() {
-            let maxExtent: CGFloat = 26
-            guard bulb.center.x + maxExtent >= dirtyRect.minX,
-                  bulb.center.x - maxExtent <= dirtyRect.maxX,
-                  bulb.center.y + maxExtent >= dirtyRect.minY,
-                  bulb.center.y - maxExtent <= dirtyRect.maxY else { continue }
-            let (tone, brightness) = stringLightTone(index: index, time: t)
-            let effGlow = min(1.0, brightness * glowScale)
-            ctx.drawGlow(tone.glow, at: bulb.center, startR: 1, endR: 11.0 + effGlow * 13.0, alpha: effGlow)
-            ctx.setFillColor(Res.socketFill)
-            ctx.fill(CGRect(x: bulb.wire.x - 2.0, y: bulb.wire.y - 2.8, width: 4.0, height: 3.0))
-            let rect = CGRect(x: bulb.center.x - 3.3, y: bulb.center.y - 4.0, width: 6.6, height: 7.4)
-            ctx.setFillColor(Res.bulbDarkBase)
-            ctx.fillEllipse(in: rect)
-            ctx.withGState {
-                ctx.setFillColor(tone.color); ctx.setAlpha(min(1.0, 0.45 + 0.55 * brightness) * 0.94); ctx.fillEllipse(in: rect)
-                ctx.setFillColor(Res.filamentCore); ctx.setAlpha(min(1.0, 0.85 * brightness))
-                ctx.fillEllipse(in: CGRect(x: bulb.center.x - 1.4, y: bulb.center.y - 1.4, width: 2.8, height: 3.0))
-            }
-        }
-    }
-
-    private func stringLightTone(index: Int, time t: TimeInterval) -> (Res.GlowTone, CGFloat) {
-        switch stringLightsMode {
-        case .warm:
-            return (Res.warmLight, 0.92)
-        case .multicolour:
-            return (Res.multiLights[index % Res.multiLights.count], 0.92)
-        case .twinkle:
-            let b: CGFloat = reduceMotion ? (index.isMultiple(of: 2) ? 0.96 : 0.60)
-                : CGFloat(0.32 + 0.54 * (0.5 + 0.5 * sin(t * 3.4 + Double(index) * 2.17)) + 0.26 * pow(max(0, sin(t * 1.9 + Double(index) * 3.7)), 4))
-            return (index.isMultiple(of: 3) ? Res.twinkleBright : Res.twinkleDeep, b)
-        case .chase:
-            let b: CGFloat = reduceMotion ? (index.isMultiple(of: 3) ? 1.0 : 0.45) : {
-                let p = (t * 4.5 - Double(index) * 0.55).truncatingRemainder(dividingBy: 4.0)
-                return CGFloat(0.28 + 0.72 * max(0.0, 1.0 - abs((p < 0 ? p + 4.0 : p) - 1.0)))
-            }()
-            return (Res.multiLights[index % Res.multiLights.count], b)
-        }
-    }
-
-    private func drawDiwaliDiyas(positions: [CGPoint], dirtyRect: CGRect, in ctx: CGContext) {
-        let t = reduceMotion ? 0.0 : elapsedTime, baseIntensity = CGFloat(intensity)
-        for (index, base) in positions.enumerated() {
-            guard CGRect(x: base.x - 46, y: base.y - 30, width: 92, height: 94).intersects(dirtyRect) else { continue }
-            let phase = Double(index) * 1.73
-            let flicker: CGFloat = reduceMotion ? 1.0 : CGFloat(0.88 + 0.09 * sin(t * 7.8 + phase) + 0.05 * sin(t * 14.3 + phase * 1.9))
-            let sway: CGFloat = reduceMotion ? 0.0 : CGFloat(sin(t * 5.2 + phase) * 1.25 + sin(t * 11.4 + phase) * 0.45)
-            let flameBase = CGPoint(x: base.x, y: base.y + 8.5)
-            ctx.drawGlow(Res.diyaAuraGradient, at: CGPoint(x: flameBase.x + sway * 0.5, y: flameBase.y + 7.5),
-                         startR: 2, endR: (22.0 + 18.0 * baseIntensity) * flicker, alpha: min(1.0, baseIntensity * flicker))
-            // Lightweight seated shadow without per-diya offscreen Gaussian blur.
-            ctx.setFillColor(Res.diyaShadow)
-            ctx.fillEllipse(in: CGRect(x: base.x - 10.5, y: base.y - 0.8, width: 21.0, height: 3.8))
-            if let clay = Res.diyaClayGradient {
-                ctx.withGState {
-                    ctx.translateBy(x: base.x, y: base.y)
-                    ctx.addPath(Res.diyaBowlPath); ctx.clip()
-                    ctx.drawLinearGradient(clay, start: CGPoint(x: 0, y: 10), end: .zero, options: [])
-                }
-            }
-            ctx.setStrokeColor(Res.diyaRim); ctx.setLineWidth(1.1)
-            ctx.strokeEllipse(in: CGRect(x: base.x - 9.2, y: base.y + 5.6, width: 18.4, height: 3.4))
-            ctx.setFillColor(Res.diyaOil)
-            ctx.fillEllipse(in: CGRect(x: base.x - 7.4, y: base.y + 6.0, width: 14.8, height: 2.5))
-
-            let flameH = 13.5 * flicker
-            ctx.drawFlame(base: flameBase, width: 4.6, height: flameH, sway: sway, midRatio: 0.45, color: Res.diyaOuterFlame)
-            ctx.drawFlame(base: CGPoint(x: flameBase.x, y: flameBase.y + 1.0), width: 2.5, height: flameH * 0.68 - 1.0, sway: sway * 0.65, midRatio: 0.50, color: Res.diyaInnerFlame)
-            ctx.setFillColor(Res.diyaCore)
-            ctx.fillEllipse(in: CGRect(x: flameBase.x - 1.3, y: flameBase.y + 1.6, width: 2.6, height: 4.0))
-        }
-    }
-
-    private func drawHoliDust(clouds: [HoliCloud], motes: [HoliMote], dirtyRect: CGRect, in ctx: CGContext) {
-        let alphaScale = CGFloat(0.28 + 0.38 * intensity)
-        for c in clouds {
-            let f = reduceMotion ? 0.5 : AppStoreGraphics.clamp(c.age / max(0.1, c.life), min: 0, max: 1)
-            let endR = c.baseR + (c.maxR - c.baseR) * f
-            guard c.x + endR >= dirtyRect.minX, c.x - endR <= dirtyRect.maxX,
-                  c.y + endR >= dirtyRect.minY, c.y - endR <= dirtyRect.maxY else { continue }
-            ctx.drawGlow(Res.holiTones[c.color % Res.holiTones.count].glow, at: CGPoint(x: c.x, y: c.y),
-                         endR: endR, alpha: sin(f * .pi) * alphaScale)
-        }
-        ctx.withGState {
-            let time = CGFloat(elapsedTime)
-            for m in motes {
-                let r = m.radius + 1
-                guard m.x + r >= dirtyRect.minX, m.x - r <= dirtyRect.maxX,
-                      m.y + r >= dirtyRect.minY, m.y - r <= dirtyRect.maxY else { continue }
-                let shimmer: CGFloat = reduceMotion ? 0.65 : (0.45 + 0.45 * sin(time * 1.8 + m.phase))
-                ctx.setFillColor(Res.holiTones[m.color % Res.holiTones.count].color)
-                ctx.setAlpha(min(1.0, shimmer * alphaScale * 1.15))
-                ctx.fillOval(m.x, m.y, m.radius)
-            }
-        }
-    }
-
-    private func drawCobwebs(spokes: CGPath, rings: CGPath, spiders: [SpiderAnchor], dirtyRect: CGRect, in ctx: CGContext) {
-        if spokes.boundingBoxOfPath.insetBy(dx: -2, dy: -2).intersects(dirtyRect) {
-            ctx.withGState {
-                ctx.setAlpha(CGFloat(0.36 + 0.30 * intensity)); ctx.setLineCap(.round)
-                ctx.strokePath(spokes, color: Res.cobwebSilk, width: 0.9)
-                ctx.strokePath(rings, color: Res.cobwebSilk, width: 0.75)
-            }
-        }
-        let t = reduceMotion ? 0.0 : elapsedTime
-        for (index, item) in spiders.enumerated() {
-            guard Self.spiderSweptBounds(item).intersects(dirtyRect) else { continue }
-            let phase = Double(index) * 1.41
-            let swing: CGFloat = reduceMotion ? 0.0 : CGFloat(sin(t * 1.55 + phase) * 0.24)
-            let len = item.threadLength + (reduceMotion ? 0.0 : CGFloat(sin(t * 0.9 + phase) * 3.0))
-            let pos = CGPoint(x: item.anchor.x + sin(swing) * len, y: item.anchor.y - cos(swing) * len)
-            ctx.withGState {
-                ctx.setStrokeColor(Res.spiderThread); ctx.setLineWidth(0.75); ctx.strokeLine(from: item.anchor, to: pos)
-                ctx.translateBy(x: pos.x, y: pos.y); ctx.rotate(by: swing)
-                ctx.setFillColor(Res.spiderBody)
-                ctx.fillEllipse(in: CGRect(x: -3.2, y: -1.8, width: 6.4, height: 6.4))
-                ctx.fillEllipse(in: CGRect(x: -2.0, y: -4.8, width: 4.0, height: 3.8))
-                ctx.setStrokeColor(Res.spiderLeg); ctx.setLineWidth(0.9)
-                for (sy, ex, ty) in Res.spiderLegs {
-                    for s: CGFloat in [-1, 1] {
-                        ctx.move(to: CGPoint(x: s * 1.6, y: sy)); ctx.addLine(to: CGPoint(x: s * ex, y: sy + 1.4)); ctx.addLine(to: CGPoint(x: s * (ex + 1.8), y: ty))
+                // On brisk movement, rustle a couple of settled leaves loose; keep the rest riding smoothly.
+                if !reduceMotion && delta > 14 && existing.leaves.count > 2 {
+                    let dropCount = min(2, existing.leaves.count / 3)
+                    for _ in 0..<dropCount {
+                        let dropped = existing.leaves.removeLast()
+                        dropped.layer.removeFromSuperlayer()
                     }
                 }
-                ctx.strokePath()
-            }
-        }
-    }
-
-    private func drawSpringPetals(_ petals: [BlossomPetal], dirtyRect: CGRect, in ctx: CGContext) {
-        let alphaScale = CGFloat(0.62 + 0.38 * intensity)
-        for p in petals {
-            let maxExtent = p.size + 2
-            guard p.x + maxExtent >= dirtyRect.minX, p.x - maxExtent <= dirtyRect.maxX,
-                  p.y + maxExtent >= dirtyRect.minY, p.y - maxExtent <= dirtyRect.maxY else { continue }
-            ctx.withGState {
-                ctx.setAlpha(alphaScale)
-                ctx.translateBy(x: p.x, y: p.y); ctx.rotate(by: p.angle)
-                ctx.scaleBy(x: p.size, y: p.size * max(0.28, abs(cos(p.tumble))))
-                ctx.fillPath(Res.petalUnitPath, color: Res.petalColors[p.tint % Res.petalColors.count])
-                ctx.strokePath(Res.petalUnitPath, color: Res.petalStroke, width: 0.6 / max(1, p.size))
-            }
-        }
-    }
-
-    private func drawAutumnLeaves(falling: [FallingLeaf], settled: [SettledLeaf], dirtyRect: CGRect, in ctx: CGContext) {
-        let alphaScale = CGFloat(0.65 + 0.35 * intensity)
-        func drawOne(_ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ angle: CGFloat, _ color: Int, _ alpha: CGFloat) {
-            let maxExtent = size + 3
-            guard x + maxExtent >= dirtyRect.minX, x - maxExtent <= dirtyRect.maxX,
-                  y + maxExtent >= dirtyRect.minY, y - maxExtent <= dirtyRect.maxY else { return }
-            ctx.withGState {
-                ctx.setAlpha(alpha)
-                // Lightweight 1-pass translucent offset fill instead of per-leaf offscreen Gaussian blur.
-                ctx.withGState {
-                    ctx.translateBy(x: x + 0.4, y: y - 1.2); ctx.rotate(by: angle); ctx.scaleBy(x: size, y: size)
-                    ctx.fillPath(Res.autumnLeafUnitPath, color: Res.leafShadow)
+                let widthRatio = target.frame.width / oldWidth
+                for i in existing.leaves.indices {
+                    existing.leaves[i].localX = AppStoreGraphics.clamp(existing.leaves[i].localX * widthRatio, min: 6, max: max(6, target.frame.width - 6))
+                    applyLeafLayerTransform(
+                        existing.leaves[i].layer,
+                        x: existing.leaves[i].localX,
+                        y: target.frame.height + existing.leaves[i].localYOffset,
+                        size: existing.leaves[i].size,
+                        angle: existing.leaves[i].angle
+                    )
                 }
-                ctx.translateBy(x: x, y: y); ctx.rotate(by: angle); ctx.scaleBy(x: size, y: size)
-                ctx.fillPath(Res.autumnLeafUnitPath, color: Res.autumnColors[color % Res.autumnColors.count])
-                ctx.setStrokeColor(Res.leafVein); ctx.setLineWidth(0.75 / max(1, size))
-                ctx.strokeLine(from: CGPoint(x: 0, y: -0.80), to: CGPoint(x: 0, y: 0.52))
+            } else {
+                let node = SettledLeafTargetNode(target: target)
+                host.addSublayer(node.containerLayer)
+                settledLeafNodes[target.id] = node
+                if reduceMotion {
+                    let count = AppStoreGraphics.clamp(Int((target.frame.width / 46.0).rounded()), min: 3, max: 10)
+                    for i in 0..<count {
+                        let lx = 10 + max(0, target.frame.width - 20) * (CGFloat(i) + 0.5) / CGFloat(count)
+                        appendSettledLeaf(
+                            to: node,
+                            localX: lx,
+                            localYOffset: CGFloat(i % 3) * 1.5,
+                            size: 10.5 + CGFloat(i % 3) * 1.8,
+                            angle: CGFloat((i * 37) % 100) * 0.04 - 2.0,
+                            life: 999,
+                            color: i % Atlas.autumnLeafSprites.count,
+                            alphaScale: alphaScale
+                        )
+                    }
+                }
             }
         }
-        for l in settled { drawOne(l.x, l.y, l.size, l.angle, l.color, 0.92 * max(0, 1.0 - max(0, l.age - (l.life - 4.0)) / 4.0) * alphaScale) }
-        for l in falling { drawOne(l.x, l.y, l.size, l.angle, l.color, 0.90 * alphaScale) }
     }
 
-    private func drawMonsoonRain(streaks: [RainStreak], droplets: [GlassDroplet], dirtyRect: CGRect, in ctx: CGContext) {
+    // MARK: 8. Monsoon Rain GPU Scene (CAEmitterLayer Streaks + Per-UUID Clipped Glass Droplets)
+
+    private func buildMonsoonRainScene(w: CGFloat, h: CGFloat, staticStreakCount: Int) {
         let alphaScale = CGFloat(0.55 + 0.45 * intensity)
-        ctx.withGState {
-            ctx.setLineCap(.round); ctx.setLineWidth(1.0); ctx.setStrokeColor(Res.rainStreak)
-            for s in streaks {
-                let endX = s.x - s.length * 0.23, endY = s.y - s.length
-                guard s.x + 1 >= dirtyRect.minX, endX - 1 <= dirtyRect.maxX,
-                      s.y + 1 >= dirtyRect.minY, endY - 1 <= dirtyRect.maxY else { continue }
-                ctx.setAlpha(s.alpha * alphaScale)
-                ctx.strokeLine(from: CGPoint(x: s.x, y: s.y), to: CGPoint(x: endX, y: endY))
+
+        if reduceMotion {
+            for _ in 0..<staticStreakCount {
+                let streak = makeSpriteLayer(contents: Atlas.rainStreakSprite)
+                let scaleFactor = rand(0.65...1.15)
+                streak.bounds = CGRect(x: 0, y: 0, width: 14 * scaleFactor, height: 44 * scaleFactor)
+                streak.position = CGPoint(x: rand(0...w), y: rand(0...h))
+                streak.opacity = Float(rand(0.18...0.38) * alphaScale)
+                sceneLayer.addSublayer(streak)
             }
+        } else {
+            let emitter = CAEmitterLayer()
+            emitter.actions = Self.disabledLayerActions
+            emitter.frame = sceneLayer.bounds
+            emitter.emitterShape = .line
+            emitter.emitterMode = .outline
+            emitter.emitterPosition = CGPoint(x: w * 0.62, y: h + 28)
+            emitter.emitterSize = CGSize(width: w * 1.48, height: 1)
+            emitter.beginTime = CACurrentMediaTime() - 4.0
+
+            let widthScale = Float(AppStoreGraphics.clamp(w / 1440.0, min: 0.5, max: 2.2))
+            let slantAngle = -(.pi * 0.5) - atan(CGFloat(0.23))
+            let travelH = Float(h + 140)
+
+            let farCell = CAEmitterCell()
+            farCell.contents = Atlas.rainStreakSprite
+            farCell.contentsScale = 2.0
+            farCell.birthRate = Float(28.0 + 48.0 * intensity) * widthScale
+            farCell.lifetime = travelH / 540.0
+            farCell.velocity = 580
+            farCell.velocityRange = 110
+            farCell.emissionLongitude = slantAngle
+            farCell.emissionRange = 0.02
+            farCell.scale = 0.68
+            farCell.scaleRange = 0.16
+            farCell.color = AppStoreGraphics.sRGBColor(1, 1, 1, 0.24 * alphaScale)
+
+            let nearCell = CAEmitterCell()
+            nearCell.contents = Atlas.rainStreakSprite
+            nearCell.contentsScale = 2.0
+            nearCell.birthRate = Float(18.0 + 36.0 * intensity) * widthScale
+            nearCell.lifetime = travelH / 760.0
+            nearCell.velocity = 820
+            nearCell.velocityRange = 140
+            nearCell.emissionLongitude = slantAngle
+            nearCell.emissionRange = 0.02
+            nearCell.scale = 0.96
+            nearCell.scaleRange = 0.22
+            nearCell.color = AppStoreGraphics.sRGBColor(1, 1, 1, 0.40 * alphaScale)
+
+            emitter.emitterCells = [farCell, nearCell]
+            sceneLayer.addSublayer(emitter)
+            rainEmitterLayer = emitter
         }
-        // Droplets are generated grouped by frameIndex; clip once per frame rather than per bead.
-        var clippedFrame: Int?
-        defer { if clippedFrame != nil { ctx.restoreGState() } }
-        for d in droplets where localWidgetFrames.indices.contains(d.frameIndex) {
-            let f = localWidgetFrames[d.frameIndex]
-            guard f.intersects(dirtyRect) else { continue }
-            let x = f.minX + f.width * d.xFrac, y = f.maxY - d.yOffset
-            guard y >= f.minY + 3, y <= f.maxY - 3 else { continue }
-            let rx = d.radius, ry = d.radius * 1.32
-            let topY = reduceMotion ? (y + ry + 1) : min(f.maxY, y + d.trail + 1)
-            guard x + rx + 1 >= dirtyRect.minX, x - rx - 1 <= dirtyRect.maxX,
-                  topY >= dirtyRect.minY, y - ry - 1 <= dirtyRect.maxY else { continue }
-            if clippedFrame != d.frameIndex {
-                if clippedFrame != nil { ctx.restoreGState() }
-                ctx.saveGState(); ctx.clip(to: f.insetBy(dx: 2, dy: 2)); ctx.setAlpha(alphaScale); ctx.setLineCap(.round)
-                clippedFrame = d.frameIndex
+
+        let host = CALayer()
+        host.frame = sceneLayer.bounds
+        host.actions = Self.disabledLayerActions
+        sceneLayer.addSublayer(host)
+        dropletHostLayer = host
+
+        syncMonsoonDropletTargets()
+    }
+
+    private func syncMonsoonDropletTargets() {
+        guard let host = dropletHostLayer else { return }
+        let surfaces = localSurfaceTargets
+        let liveIDs = Set(surfaces.map(\.id))
+
+        for obsoleteID in dropletNodes.keys where !liveIDs.contains(obsoleteID) {
+            dropletNodes[obsoleteID]?.containerLayer.removeFromSuperlayer()
+            dropletNodes.removeValue(forKey: obsoleteID)
+        }
+
+        let alphaScale = Float(0.62 + 0.38 * intensity)
+        let baseCount = reduceMotion ? 7 : max(6, Int((12.0 * intensity).rounded()))
+
+        for target in surfaces {
+            if let existing = dropletNodes[target.id] {
+                // Smoothly translate/resize/tilt this photo's clipped glass container without
+                // resetting droplets on this or any other photo!
+                existing.applyTargetGeometry(target)
+                let maxYOffset = max(8, target.frame.height - 6)
+                for i in existing.droplets.indices {
+                    if existing.droplets[i].yOffset > maxYOffset {
+                        existing.droplets[i].yOffset = rand(4...maxYOffset)
+                    }
+                    positionGlassDroplet(existing.droplets[i], inSize: target.frame.size)
+                }
+            } else {
+                let node = DropletTargetNode(target: target)
+                host.addSublayer(node.containerLayer)
+                let count = AppStoreGraphics.clamp(Int(CGFloat(baseCount) * max(0.6, target.frame.width / 240.0)), min: 4, max: 22)
+                var droplets: [GlassDroplet] = []
+                droplets.reserveCapacity(count)
+                for _ in 0..<count {
+                    let trailLayer = makeSpriteLayer(contents: Atlas.rainTrailSprite)
+                    trailLayer.opacity = reduceMotion ? 0 : alphaScale * 0.85
+                    let beadLayer = makeSpriteLayer(contents: Atlas.rainDropletSprite)
+                    beadLayer.opacity = alphaScale
+                    node.containerLayer.addSublayer(trailLayer)
+                    node.containerLayer.addSublayer(beadLayer)
+
+                    let drop = GlassDroplet(
+                        xFrac: rand(0.06...0.94),
+                        yOffset: rand(4...max(12, target.frame.height - 8)),
+                        radius: rand(2.1...4.2),
+                        speed: rand(18...60),
+                        phase: rand(0...(2 * .pi)),
+                        trail: rand(12...34),
+                        beadLayer: beadLayer,
+                        trailLayer: trailLayer
+                    )
+                    positionGlassDroplet(drop, inSize: target.frame.size)
+                    droplets.append(drop)
+                }
+                node.droplets = droplets
+                dropletNodes[target.id] = node
             }
-            if !reduceMotion {
-                ctx.setStrokeColor(Res.dropletTrail); ctx.setLineWidth(max(0.8, d.radius * 0.45))
-                ctx.strokeLine(from: CGPoint(x: x, y: y + d.radius), to: CGPoint(x: x, y: min(f.maxY - 2, y + d.trail)))
-            }
-            let bead = CGRect(x: x - rx, y: y - ry, width: rx * 2, height: ry * 2)
-            ctx.setFillColor(Res.dropletShadow); ctx.fillEllipse(in: bead.offsetBy(dx: 0.4, dy: -0.9))
-            ctx.setFillColor(Res.dropletFill); ctx.fillEllipse(in: bead)
-            ctx.setStrokeColor(Res.dropletStroke); ctx.setLineWidth(0.7); ctx.strokeEllipse(in: bead)
-            let g = max(1.1, rx * 0.52)
-            ctx.setFillColor(Res.dropletGlint); ctx.fillEllipse(in: CGRect(x: x - rx * 0.48, y: y + ry * 0.14, width: g, height: g))
         }
     }
 
-    // MARK: - Simulation Utilities
+    private func positionGlassDroplet(_ drop: GlassDroplet, inSize size: CGSize) {
+        let x = size.width * drop.xFrac
+        let y = size.height - drop.yOffset
+        let w = drop.radius * 3.1
+        let h = drop.radius * 4.2
+        drop.beadLayer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        drop.beadLayer.position = CGPoint(x: x, y: y)
+
+        if !reduceMotion {
+            let trailW = max(1.6, drop.radius * 0.55)
+            let trailH = min(drop.trail, max(4, drop.yOffset))
+            drop.trailLayer.bounds = CGRect(x: 0, y: 0, width: trailW, height: trailH)
+            drop.trailLayer.position = CGPoint(x: x, y: y + drop.radius * 0.9 + trailH * 0.5)
+        }
+    }
+
+    // MARK: - Layer & Math Utilities
+
+    private func makeSpriteLayer(contents: CGImage?, scale: CGFloat = 2.0) -> CALayer {
+        let layer = CALayer()
+        layer.actions = Self.disabledLayerActions
+        layer.contents = contents
+        layer.contentsScale = scale
+        layer.contentsGravity = .resize
+        return layer
+    }
 
     private static func compactInPlace<T>(_ array: inout [T], keep: (inout T) -> Bool) {
         guard !array.isEmpty else { return }
@@ -1687,30 +3374,8 @@ final class DesktopDecorationView: NSView {
     }
 
     private static func makeSeed(origin: CGPoint, salt: UInt64) -> UInt64 {
-        let x = UInt64(bitPattern: Int64(origin.x.rounded())), y = UInt64(bitPattern: Int64(origin.y.rounded()))
+        let x = UInt64(bitPattern: Int64(origin.x.rounded()))
+        let y = UInt64(bitPattern: Int64(origin.y.rounded()))
         return (x &* 0x9E37_79B9_7F4A_7C15) ^ (y &* 0xBF58_476D_1CE4_E5B9) ^ (salt &* 0x94D0_49BB_1331_11EB)
-    }
-}
-
-// MARK: - Core Graphics Helpers
-
-private extension CGContext {
-    func withGState(_ body: () -> Void) { saveGState(); body(); restoreGState() }
-    func fillOval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat? = nil) {
-        let h = ry ?? rx; fillEllipse(in: CGRect(x: x - rx, y: y - h, width: rx * 2, height: h * 2))
-    }
-    func fillPath(_ path: CGPath, color: CGColor) { addPath(path); setFillColor(color); fillPath() }
-    func strokePath(_ path: CGPath, color: CGColor, width: CGFloat) { addPath(path); setStrokeColor(color); setLineWidth(width); strokePath() }
-    func strokeLine(from a: CGPoint, to b: CGPoint) { move(to: a); addLine(to: b); strokePath() }
-    func drawGlow(_ gradient: CGGradient?, at center: CGPoint, startR: CGFloat = 0, endR: CGFloat, alpha: CGFloat) {
-        guard let gradient, alpha > 0.001 else { return }
-        withGState { setAlpha(alpha); drawRadialGradient(gradient, startCenter: center, startRadius: startR, endCenter: center, endRadius: endR, options: []) }
-    }
-    func drawFlame(base: CGPoint, width: CGFloat, height: CGFloat, sway: CGFloat, midRatio: CGFloat, color: CGColor) {
-        let tip = CGPoint(x: base.x + sway, y: base.y + height), midY = base.y + height * midRatio
-        beginPath(); move(to: base)
-        addQuadCurve(to: tip, control: CGPoint(x: base.x - width, y: midY))
-        addQuadCurve(to: base, control: CGPoint(x: base.x + width, y: midY))
-        closePath(); setFillColor(color); fillPath()
     }
 }

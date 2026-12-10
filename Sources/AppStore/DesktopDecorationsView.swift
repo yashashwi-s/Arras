@@ -52,8 +52,12 @@ struct DesktopDecorationsView: View {
                 }
             }
 
-            if reduceMotion && controller.activeDecoration != .none {
+            let staticReduceMotion = reduceMotion || controller.isReduceMotionEnabled
+            if staticReduceMotion && controller.activeDecoration != .none {
                 Text("Reduce Motion is on. Decorations stay still on your desktop.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if controller.prefersLowPowerMotion && controller.activeDecoration != .none && controller.requiresDisplayLink {
+                Text("Low power mode is active. Motion steps down to save battery.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text("A new decoration ships free to Pro owners for each festival.")
