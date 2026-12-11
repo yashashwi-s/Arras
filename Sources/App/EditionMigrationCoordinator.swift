@@ -28,20 +28,25 @@ struct EditionLibrarySummary: Codable, Equatable, Sendable {
 
 // MARK: - Edition Migration Coordinator
 
-/// Coordinates inspection, backup, handoff notifications, and safe post-migration cleanup
-/// between the Direct (`com.yashashwi.tableau`) and Mac App Store (`com.yashashwi.arras.appstore`) editions.
+/// Coordinates inspection, the folder handoff, completion notifications, and safe
+/// post-migration cleanup between the Direct (`com.yashashwi.tableau`) and Mac App Store
+/// (`com.yashashwi.arras.appstore`) editions.
+///
+/// The Direct edition hands its library folder to the Store app by opening the folder
+/// *with* that app. Launch Services delivers it to `application(_:open:)` together with a
+/// sandbox extension, so the sandboxed app can read the folder without an Open panel. The
+/// Store app still shows what it found and copies only after the person confirms.
 enum EditionMigrationCoordinator {
     static let migrationCompletedNotification = Notification.Name("com.yashashwi.arras.editionMigrationCompleted")
-    static let directRequestedHandoffNotification = Notification.Name("com.yashashwi.arras.directRequestedHandoff")
     private static let totalItemsPayloadPrefix = "totalItems="
+    private static let skippedItemsPayloadKey = "skipped="
 
     enum MigrationError: LocalizedError {
-        case sourceLibraryMissing, appBundleMissing, invalidBackupDestination
+        case sourceLibraryMissing, appBundleMissing
         var errorDescription: String? {
             switch self {
-            case .sourceLibraryMissing: "Could not find your previous Arras library folder."
+            case .sourceLibraryMissing: "Could not find your Arras library folder."
             case .appBundleMissing: "Could not locate the previous Arras application bundle to move to the Trash."
-            case .invalidBackupDestination: "Could not choose a safe backup folder in Documents."
             }
         }
     }
@@ -124,23 +129,34 @@ enum EditionMigrationCoordinator {
 
     // MARK: - Distributed Notifications
 
-    /// Encodes item count in `object` because App Sandbox strips `userInfo` on distributed notifications.
-    static func encodeCompletedPayload(totalItems: Int) -> String { "\(totalItemsPayloadPrefix)\(max(0, totalItems))" }
+    /// Encodes counts in `object` because App Sandbox strips `userInfo` on distributed
+    /// notifications: `totalItems=N` or, when some items were left behind, `totalItems=N;skipped=M`.
+    static func encodeCompletedPayload(totalItems: Int, skippedItems: Int = 0) -> String {
+        let base = "\(totalItemsPayloadPrefix)\(max(0, totalItems))"
+        return skippedItems > 0 ? base + ";\(skippedItemsPayloadKey)\(skippedItems)" : base
+    }
 
     static func parseCompletedTotalItems(from notification: Notification) -> Int? {
         if let object = notification.object as? String {
-            let numeric = object.hasPrefix(totalItemsPayloadPrefix) ? String(object.dropFirst(totalItemsPayloadPrefix.count)) : object
+            let first = object.split(separator: ";").first.map(String.init) ?? object
+            let numeric = first.hasPrefix(totalItemsPayloadPrefix) ? String(first.dropFirst(totalItemsPayloadPrefix.count)) : first
             if let parsed = Int(numeric) { return max(0, parsed) }
         }
         return (notification.userInfo?["totalItems"] as? Int).map { max(0, $0) }
     }
 
-    static func broadcastMigrationCompleted(totalItems: Int, center: DistributedNotificationCenter = .default()) {
-        center.postNotificationName(migrationCompletedNotification, object: encodeCompletedPayload(totalItems: totalItems), userInfo: nil, deliverImmediately: true)
+    static func parseCompletedSkippedItems(from notification: Notification) -> Int {
+        guard let object = notification.object as? String else { return 0 }
+        for part in object.split(separator: ";") where part.hasPrefix(skippedItemsPayloadKey) {
+            return max(0, Int(part.dropFirst(skippedItemsPayloadKey.count)) ?? 0)
+        }
+        return 0
     }
 
-    static func broadcastDirectRequestedHandoff(center: DistributedNotificationCenter = .default()) {
-        center.postNotificationName(directRequestedHandoffNotification, object: Constants.directBundleIdentifier, userInfo: nil, deliverImmediately: true)
+    static func broadcastMigrationCompleted(totalItems: Int, skippedItems: Int = 0, center: DistributedNotificationCenter = .default()) {
+        center.postNotificationName(migrationCompletedNotification,
+                                    object: encodeCompletedPayload(totalItems: totalItems, skippedItems: skippedItems),
+                                    userInfo: nil, deliverImmediately: true)
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -195,63 +211,46 @@ final class MigrationModalPresenter {
     }
 }
 
-// MARK: - Direct Edition Backup, Handoff & Safe Removal
+// MARK: - Direct Edition Handoff & Safe Removal
 
 #if !ARRAS_APP_STORE
 extension EditionMigrationCoordinator {
     static let didShowDirectFarewellKey = "migration.didShowDirectFarewell.2.6.0"
     static let completedToAppStoreKey = "migration.completedToAppStore"
     static let completedToAppStoreCountKey = "migration.completedToAppStoreCount"
+    static let completedToAppStoreSkippedKey = "migration.completedToAppStoreSkipped"
+    /// Set when Move found no Store app and opened its listing instead. The first launch of
+    /// the Store app then receives the library automatically (see `DirectAppStoreLaunchWatcher`).
+    static let pendingAppStoreHandoffKey = "migration.pendingAppStoreHandoff"
 
     enum DirectMoveOutcome: Equatable {
-        case openedAppStoreApp(backupURL: URL)
-        case openedAppStoreListing(url: URL, backupURL: URL)
+        case handedOffToAppStoreApp
+        case openedAppStoreListing(url: URL)
     }
 
-    @MainActor static var sessionDocumentsBackupURL: URL?
+    /// Store bundle identifiers that may receive the handoff. The Debug identifier lets a
+    /// development build of the Store app be tested against the Direct app.
+    static var appStoreBundleIdentifiers: [String] {
+        [Constants.appStoreBundleIdentifier, "\(Constants.appStoreBundleIdentifier).development"]
+    }
 
     static func didCompleteMigrationToAppStore(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: completedToAppStoreKey) }
     static func migratedItemCount(defaults: UserDefaults = .standard) -> Int { max(0, defaults.integer(forKey: completedToAppStoreCountKey)) }
+    static func skippedItemCount(defaults: UserDefaults = .standard) -> Int { max(0, defaults.integer(forKey: completedToAppStoreSkippedKey)) }
     static func shouldShowDirectFarewellOnLaunch(defaults: UserDefaults = .standard) -> Bool { !defaults.bool(forKey: didShowDirectFarewellKey) }
     static func markDirectFarewellShown(defaults: UserDefaults = .standard) { defaults.set(true, forKey: didShowDirectFarewellKey) }
+    static func hasPendingAppStoreHandoff(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: pendingAppStoreHandoffKey) }
+    static func setPendingAppStoreHandoff(_ pending: Bool, defaults: UserDefaults = .standard) { defaults.set(pending, forKey: pendingAppStoreHandoffKey) }
 
-    static func markCompletedMigrationToAppStore(totalItems: Int, defaults: UserDefaults = .standard) {
+    static func markCompletedMigrationToAppStore(totalItems: Int, skippedItems: Int = 0, defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: completedToAppStoreKey)
         defaults.set(max(0, totalItems), forKey: completedToAppStoreCountKey)
-    }
-
-    /// Copies the Direct library into `~/Documents/Arras Backup (Previous Version)/` via an atomic staging folder.
-    static func createDocumentsBackup(from libraryDirectory: URL, documentsDirectory: URL? = nil, now: Date = Date()) throws -> URL {
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: libraryDirectory.path, isDirectory: &isDir), isDir.boolValue else { throw MigrationError.sourceLibraryMissing }
-        guard let documentsRoot = documentsDirectory ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first else { throw MigrationError.invalidBackupDestination }
-
-        try fm.createDirectory(at: documentsRoot, withIntermediateDirectories: true)
-        let destinationURL = uniqueBackupURL(in: documentsRoot, now: now, fm: fm)
-        let canonicalSource = libraryDirectory.resolvingSymlinksInPath().standardizedFileURL
-        let canonicalDest = destinationURL.resolvingSymlinksInPath().standardizedFileURL
-        guard canonicalDest != canonicalSource, !canonicalDest.path.hasPrefix(canonicalSource.path + "/") else { throw MigrationError.invalidBackupDestination }
-
-        let stagingURL = documentsRoot.appendingPathComponent(".ArrasBackup-staging-\(UUID().uuidString)", isDirectory: true)
-        defer { if fm.fileExists(atPath: stagingURL.path) { try? fm.removeItem(at: stagingURL) } }
-        try fm.copyItem(at: libraryDirectory, to: stagingURL)
-        try fm.moveItem(at: stagingURL, to: destinationURL)
-        return destinationURL
-    }
-
-    @MainActor
-    static func ensureSessionDocumentsBackup(from libraryDirectory: URL, documentsDirectory: URL? = nil, now: Date = Date()) async throws -> URL {
-        if let existing = sessionDocumentsBackupURL, FileManager.default.fileExists(atPath: existing.path) { return existing }
-        let created = try await Task.detached(priority: .userInitiated) {
-            try createDocumentsBackup(from: libraryDirectory, documentsDirectory: documentsDirectory, now: now)
-        }.value
-        sessionDocumentsBackupURL = created
-        return created
+        defaults.set(max(0, skippedItems), forKey: completedToAppStoreSkippedKey)
+        defaults.set(false, forKey: pendingAppStoreHandoffKey)
     }
 
     /// Disables Launch at Login first, moves the old Direct bundle to Trash, and optionally moves
-    /// the old Application Support library folder to Trash. The Documents backup is never touched.
+    /// the old Application Support library folder to Trash (where it stays recoverable).
     static func trashOldDirectEdition(bundleURL: URL = Bundle.main.bundleURL, libraryDirectory: URL,
                                       deleteLibraryData: Bool, disableLaunchAtLogin: () -> Void) throws {
         disableLaunchAtLogin()
@@ -261,38 +260,94 @@ extension EditionMigrationCoordinator {
         if deleteLibraryData, fm.fileExists(atPath: libraryDirectory.path) { try fm.trashItem(at: libraryDirectory, resultingItemURL: nil) }
     }
 
+    /// Opens the library folder with the Store app, which shows its import sheet on the
+    /// confirmation step. Nothing is copied or changed here.
     @MainActor
-    static func performDirectMoveToAppStore(
-        libraryDirectory: URL, documentsDirectory: URL? = nil, now: Date = Date(), calendar: Calendar = .current,
-        isAppStoreInstalled: () -> URL? = { isAppStoreEditionInstalled() },
-        openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-    ) async throws -> DirectMoveOutcome {
-        let backupURL = try await ensureSessionDocumentsBackup(from: libraryDirectory, documentsDirectory: documentsDirectory, now: now)
-        broadcastDirectRequestedHandoff()
-        if isAppStoreInstalled() != nil {
-            _ = openURL(MigrationOfferPolicy.appStoreMigrateURL)
-            return .openedAppStoreApp(backupURL: backupURL)
+    static func handOffLibrary(_ libraryDirectory: URL, to appURL: URL) async throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: libraryDirectory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw MigrationError.sourceLibraryMissing
         }
-        let destinationURL = MigrationOfferPolicy.migrationDestinationURL(now: now, calendar: calendar)
-        _ = openURL(destinationURL)
-        return .openedAppStoreListing(url: destinationURL, backupURL: backupURL)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.promptsUserIfNeeded = false
+        _ = try await NSWorkspace.shared.open([libraryDirectory], withApplicationAt: appURL, configuration: configuration)
     }
 
-    private static func uniqueBackupURL(in root: URL, now: Date, fm: FileManager) -> URL {
-        let base = "Arras Backup (Previous Version)"
-        let initial = root.appendingPathComponent(base, isDirectory: true)
-        if !fm.fileExists(atPath: initial.path) { return initial }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
-        let stamped = "\(base) \(formatter.string(from: now))"
-        var suffix = 1
-        while true {
-            let candidate = root.appendingPathComponent(suffix == 1 ? stamped : "\(stamped)-\(suffix)", isDirectory: true)
-            if !fm.fileExists(atPath: candidate.path) { return candidate }
-            suffix += 1
+    /// Hands the library to the installed Store app, or opens its App Store listing and
+    /// remembers to hand the library over as soon as the newly installed app first launches.
+    @MainActor
+    static func performDirectMoveToAppStore(
+        libraryDirectory: URL, now: Date = Date(), calendar: Calendar = .current,
+        defaults: UserDefaults = .standard,
+        isAppStoreInstalled: () -> URL? = { isAppStoreEditionInstalled() },
+        handOff: (URL, URL) async throws -> Void = { try await handOffLibrary($0, to: $1) },
+        openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    ) async throws -> DirectMoveOutcome {
+        if let appURL = isAppStoreInstalled() {
+            try await handOff(libraryDirectory, appURL)
+            setPendingAppStoreHandoff(false, defaults: defaults)
+            return .handedOffToAppStoreApp
+        }
+        guard FileManager.default.fileExists(atPath: libraryDirectory.appendingPathComponent("photos.json").path) else {
+            throw MigrationError.sourceLibraryMissing
+        }
+        setPendingAppStoreHandoff(true, defaults: defaults)
+        let destinationURL = MigrationOfferPolicy.migrationDestinationURL(now: now, calendar: calendar)
+        _ = openURL(destinationURL)
+        return .openedAppStoreListing(url: destinationURL)
+    }
+}
+
+// MARK: - Direct Edition Store-Launch Watcher
+
+/// After Move opened the App Store listing, waits for the Store app's first launch and hands
+/// it the library, so a person who installs it from the listing never sees an Open panel.
+@MainActor
+final class DirectAppStoreLaunchWatcher {
+    private var token: NSObjectProtocol?
+    private let libraryDirectory: URL
+
+    init(libraryDirectory: URL) {
+        self.libraryDirectory = libraryDirectory
+        token = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier, bundleURL = app?.bundleURL
+            Task { @MainActor in self?.storeAppLaunched(bundleID: bundleID, bundleURL: bundleURL) }
         }
     }
+
+    /// Called at Direct startup too: the Store app may have been installed while this app
+    /// was not running. Handing off launches it and opens the confirmation sheet.
+    func handOffIfPending() {
+        guard EditionMigrationCoordinator.hasPendingAppStoreHandoff(),
+              !EditionMigrationCoordinator.didCompleteMigrationToAppStore(),
+              let appURL = EditionMigrationCoordinator.isAppStoreEditionInstalled() else { return }
+        handOff(to: appURL)
+    }
+
+    private func storeAppLaunched(bundleID: String?, bundleURL: URL?) {
+        guard let bundleID, let bundleURL,
+              EditionMigrationCoordinator.appStoreBundleIdentifiers.contains(bundleID),
+              EditionMigrationCoordinator.hasPendingAppStoreHandoff(),
+              !EditionMigrationCoordinator.didCompleteMigrationToAppStore() else { return }
+        handOff(to: bundleURL)
+    }
+
+    private func handOff(to appURL: URL) {
+        // Clear first so a second launch notification cannot open a second sheet.
+        EditionMigrationCoordinator.setPendingAppStoreHandoff(false)
+        let library = libraryDirectory
+        Task { @MainActor in
+            do { try await EditionMigrationCoordinator.handOffLibrary(library, to: appURL) }
+            catch { EditionMigrationCoordinator.setPendingAppStoreHandoff(true) }
+        }
+    }
+
+    func stop() { if let token { NSWorkspace.shared.notificationCenter.removeObserver(token); self.token = nil } }
+    deinit { if let token { NSWorkspace.shared.notificationCenter.removeObserver(token) } }
 }
 
 // MARK: - Direct Edition Completion Observer
@@ -303,23 +358,24 @@ final class DirectMigrationObserver {
     private let center: DistributedNotificationCenter
 
     init(manager: PhotoManager, center: DistributedNotificationCenter = .default(), requireRunningAppStoreHost: Bool? = nil,
-         onMigrationCompleted: @escaping @MainActor (_ totalItems: Int, _ backupURL: URL?) -> Void) {
+         onMigrationCompleted: @escaping @MainActor (_ totalItems: Int, _ skippedItems: Int) -> Void) {
         let shouldRequireHost = requireRunningAppStoreHost ?? !PhotoManager.isUnitTestHost
         self.center = center
         token = center.addObserver(forName: EditionMigrationCoordinator.migrationCompletedNotification, object: nil, queue: .main) { [weak manager] note in
             let payloadCount = EditionMigrationCoordinator.parseCompletedTotalItems(from: note)
+            let skipped = EditionMigrationCoordinator.parseCompletedSkippedItems(from: note)
             Task { @MainActor in
                 guard let manager else { return }
                 if shouldRequireHost {
-                    let ids = [Constants.appStoreBundleIdentifier, "\(Constants.appStoreBundleIdentifier).development"]
-                    guard ids.contains(where: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }) else { return }
+                    guard EditionMigrationCoordinator.appStoreBundleIdentifiers.contains(where: {
+                        !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+                    }) else { return }
                 }
                 let totalItems = payloadCount ?? EditionMigrationCoordinator.summarize(items: manager.photos).totalItems
-                EditionMigrationCoordinator.markCompletedMigrationToAppStore(totalItems: totalItems)
+                EditionMigrationCoordinator.markCompletedMigrationToAppStore(totalItems: totalItems, skippedItems: skipped)
                 manager.setLaunchAtLogin(false)
                 manager.hideAllDesktopWindowsForMigration()
-                let backupURL = try? await EditionMigrationCoordinator.ensureSessionDocumentsBackup(from: manager.storageDir)
-                onMigrationCompleted(totalItems, backupURL)
+                onMigrationCompleted(totalItems, skipped)
             }
         }
     }
@@ -342,7 +398,7 @@ extension PhotoManager {
 }
 #endif
 
-// MARK: - App Store Edition Handoff Listener
+// MARK: - App Store Edition First-Launch Offer
 
 #if ARRAS_APP_STORE
 extension EditionMigrationCoordinator {
@@ -350,9 +406,14 @@ extension EditionMigrationCoordinator {
     static func shouldOfferFirstLaunchMigration(defaults: UserDefaults = .standard) -> Bool { !defaults.bool(forKey: didDismissFirstLaunchOfferKey) }
     static func markFirstLaunchMigrationDismissed(defaults: UserDefaults = .standard) { defaults.set(true, forKey: didDismissFirstLaunchOfferKey) }
 
-    @MainActor
-    static func observeDirectHandoffRequest(center: DistributedNotificationCenter = .default(), handler: @escaping @MainActor () -> Void) -> NSObjectProtocol {
-        center.addObserver(forName: directRequestedHandoffNotification, object: nil, queue: .main) { _ in Task { @MainActor in handler() } }
+    /// A folder delivered through `application(_:open:)` rather than an `.arras` file or URL.
+    static func isHandedOffLibraryFolder(_ url: URL) -> Bool {
+        guard url.isFileURL, !BackupFormat.isArchiveURL(url) else { return false }
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true || url.hasDirectoryPath
+    }
+
+    static func isDirectEditionRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: Constants.directBundleIdentifier).isEmpty
     }
 }
 #endif

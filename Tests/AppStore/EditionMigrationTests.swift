@@ -97,12 +97,17 @@ final class EditionMigrationTests: XCTestCase {
 
         XCTAssertEqual(
             MigrationOfferPolicy.directRemovalPrompt(totalItems: 17),
-            "All 17 items are now in Arras from the App Store. Remove the old version? A backup of your old library is saved in Documents."
+            "All 17 items are now in Arras from the App Store. Remove the old version?"
         )
         XCTAssertEqual(
             MigrationOfferPolicy.directRemovalPrompt(totalItems: 1),
-            "All 1 item is now in Arras from the App Store. Remove the old version? A backup of your old library is saved in Documents."
+            "Your widget is now in Arras from the App Store. Remove the old version?"
         )
+        XCTAssertEqual(
+            MigrationOfferPolicy.directRemovalPrompt(totalItems: 16, skippedItems: 1),
+            "16 items are now in Arras from the App Store. 1 item couldn't be read and is still here, so you may want to keep this version for now."
+        )
+        XCTAssertFalse(MigrationOfferPolicy.directRemovalPrompt(totalItems: 3).contains("Documents"))
     }
 
     // MARK: - Library Inspection
@@ -164,57 +169,64 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertNil(EditionMigrationCoordinator.inspectLibrary(at: corruptDir))
     }
 
-    // MARK: - Partial Failure Guard & Full Import
+    // MARK: - Partial Import & Full Import
 
-    func testPartialFailureReportsExactItemsAndLeavesDestinationUntouched() throws {
+    func testUnreadableItemsAreSkippedAndListedWhileTheRestImports() throws {
         var validWidget = PhotoItem(filename: "ok.png")
         validWidget.customName = "Desk Portrait"
         var brokenWidget = PhotoItem(filename: "missing-sunset.png")
         brokenWidget.customName = "Kyoto Sunset"
+        var brokenCollage = PhotoItem(filename: "")
+        brokenCollage.customName = "Broken Board"
+        brokenCollage.desktopCollage = DesktopCollageSettings()
+        brokenCollage.spaceImageFilenames = ["missing-backdrop.png"]
+        var collageMember = PhotoItem(filename: "ok.png")
+        collageMember.collageParentID = brokenCollage.id
 
-        let source = try writeLibrary("partial-source", items: [validWidget, brokenWidget])
+        let source = try writeLibrary("partial-source", items: [validWidget, brokenWidget, brokenCollage, collageMember])
         try png.write(to: source.appendingPathComponent("ok.png"))
+        let sourceManifest = try Data(contentsOf: source.appendingPathComponent("photos.json"))
 
-        let destination = try writeLibrary("partial-destination", items: [])
-        let originalManifest = try Data(contentsOf: destination.appendingPathComponent("photos.json"))
-
-        var broadcastCalled = false
+        let destination = root.appendingPathComponent("partial-destination", isDirectory: true)
+        var broadcast: (total: Int, skipped: Int)?
         let result = EditionMigrationImporter.importLibrary(
-            from: source,
-            to: destination,
-            stagingParent: root,
-            broadcastCompletion: { _ in broadcastCalled = true }
+            from: source, to: destination, stagingParent: root,
+            broadcastCompletion: { broadcast = ($0, $1) }
         )
 
-        guard case .failed(let headline, let failures) = result else {
-            return XCTFail("Expected partial failure, got \(result)")
+        guard case .succeeded(let summary, let skipped) = result else {
+            return XCTFail("Expected the readable widget to import, got \(result)")
         }
-        XCTAssertEqual(headline, "Some items didn't move. Nothing was removed.")
-        XCTAssertEqual(failures.map(\.itemName), ["Kyoto Sunset"])
-        XCTAssertTrue(failures[0].reason.contains("missing-sunset.png"))
-        XCTAssertFalse(broadcastCalled)
-        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("photos.json")), originalManifest)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("ok.png").path))
+        XCTAssertEqual(summary.totalItems, 1)
+        XCTAssertEqual(skipped.map(\.itemName), ["Kyoto Sunset", "Broken Board"])
+        XCTAssertTrue(skipped[0].reason.contains("missing-sunset.png"))
+        XCTAssertEqual(broadcast?.total, 1)
+        XCTAssertEqual(broadcast?.skipped, 2)
 
-        // Multiple missing + corrupt files all reported together.
+        let imported = try JSONDecoder().decode([PhotoItem].self, from: Data(contentsOf: destination.appendingPathComponent("photos.json")))
+        XCTAssertEqual(imported.map(\.id), [validWidget.id], "Broken items and members of a broken collage stay behind")
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("photos.json")), sourceManifest, "The previous library is never modified")
+    }
+
+    func testLibraryWithNothingReadableFailsAndLeavesDestinationUntouched() throws {
         var missingItem = PhotoItem(filename: "missing.png")
         missingItem.customName = "Missing Postcard"
         var corruptItem = PhotoItem(filename: "corrupt.png")
         corruptItem.customName = "Damaged Polaroid"
-        let multiSource = try writeLibrary("multi-fail-source", items: [missingItem, corruptItem])
-        try Data("not-an-image".utf8).write(to: multiSource.appendingPathComponent("corrupt.png"))
-        let multiDest = try writeLibrary("multi-fail-dest", items: [])
+        let source = try writeLibrary("all-broken-source", items: [missingItem, corruptItem])
+        try Data("not-an-image".utf8).write(to: source.appendingPathComponent("corrupt.png"))
+        let destination = try writeLibrary("all-broken-dest", items: [])
 
-        guard case .failed(let multiHeadline, let multiFailures) = EditionMigrationImporter.importLibrary(
-            from: multiSource,
-            to: multiDest,
-            stagingParent: root
+        var broadcastCalled = false
+        guard case .failed(let headline, let failures) = EditionMigrationImporter.importLibrary(
+            from: source, to: destination, stagingParent: root, broadcastCompletion: { _, _ in broadcastCalled = true }
         ) else {
-            return XCTFail("Expected failure for missing and corrupt items")
+            return XCTFail("A library with no readable items must not report success")
         }
-        XCTAssertEqual(multiHeadline, "Some items didn't move. Nothing was removed.")
-        XCTAssertEqual(multiFailures.map(\.itemName), ["Missing Postcard", "Damaged Polaroid"])
-        XCTAssertTrue(SandboxLibraryImport.destinationIsEmpty(multiDest))
+        XCTAssertEqual(headline, MigrationOfferPolicy.importFailureHeadline)
+        XCTAssertEqual(failures.map(\.itemName), ["Missing Postcard", "Damaged Polaroid"])
+        XCTAssertFalse(broadcastCalled)
+        XCTAssertTrue(SandboxLibraryImport.destinationIsEmpty(destination))
     }
 
     @MainActor
@@ -248,16 +260,17 @@ final class EditionMigrationTests: XCTestCase {
         let result = await EditionMigrationImporter.importLibrary(
             from: source,
             into: manager,
-            broadcastCompletion: { broadcastedTotal = $0 }
+            broadcastCompletion: { total, _ in broadcastedTotal = total }
         )
 
-        guard case .succeeded(let summary) = result else {
+        guard case .succeeded(let summary, let skipped) = result else {
             return XCTFail("Expected validated import to succeed, got \(result)")
         }
         XCTAssertEqual(summary.widgetCount, 1)
         XCTAssertEqual(summary.collageCount, 1)
         XCTAssertEqual(summary.slideshowCount, 1)
         XCTAssertEqual(summary.totalItems, 3)
+        XCTAssertTrue(skipped.isEmpty)
         XCTAssertEqual(summary.linkedFolders.map(\.name), ["Studio Folder"])
         XCTAssertEqual(broadcastedTotal, 3)
         XCTAssertEqual(Set(manager.photos.map(\.id)), Set([widget.id, collage.id, liveFolder.id]))
@@ -281,7 +294,7 @@ final class EditionMigrationTests: XCTestCase {
         let source = try writeLibrary("previous-source", items: [previous])
         try png.write(to: source.appendingPathComponent("previous.png"))
 
-        guard case .ready(let archive, let summary) = EditionMigrationImporter.packageLibraryForMerge(
+        guard case .ready(let archive, let summary, _) = EditionMigrationImporter.packageLibraryForMerge(
             from: source, temporaryParent: root, version: "2.6.0"
         ) else { return XCTFail("Expected the previous library to package for merging") }
         XCTAssertEqual(summary.totalItems, 1)
@@ -308,6 +321,17 @@ final class EditionMigrationTests: XCTestCase {
         let payload = EditionMigrationCoordinator.encodeCompletedPayload(totalItems: 17)
         let note = Notification(name: EditionMigrationCoordinator.migrationCompletedNotification, object: payload, userInfo: nil)
         XCTAssertEqual(EditionMigrationCoordinator.parseCompletedTotalItems(from: note), 17)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedSkippedItems(from: note), 0)
+        let partial = Notification(name: EditionMigrationCoordinator.migrationCompletedNotification,
+                                   object: EditionMigrationCoordinator.encodeCompletedPayload(totalItems: 15, skippedItems: 2), userInfo: nil)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedTotalItems(from: partial), 15)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedSkippedItems(from: partial), 2)
+
+        let folder = root.appendingPathComponent("Handed Off Library", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertTrue(EditionMigrationCoordinator.isHandedOffLibraryFolder(folder))
+        XCTAssertFalse(EditionMigrationCoordinator.isHandedOffLibraryFolder(root.appendingPathComponent("backup.arras")))
+        XCTAssertFalse(EditionMigrationCoordinator.isHandedOffLibraryFolder(URL(string: "arras-store://migrate")!))
 
         XCTAssertTrue(EditionMigrationCoordinator.isMigrationURL(URL(string: "arras-store://migrate")!))
         XCTAssertFalse(EditionMigrationCoordinator.isMigrationURL(URL(string: "https://tryarras.tech/")!))

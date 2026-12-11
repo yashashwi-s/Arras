@@ -102,8 +102,12 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 - Let **Import Existing Arras Library…** add previous widgets to a library
   that already has some, through the usual backup selection.
 - Add guided two-way migration from the direct-download edition with exact
-  widget/collage/slideshow counts, atomic per-item validation, and sandbox
-  reconnection for linked Finder folders and Photos albums.
+  widget/collage/slideshow counts, per-item validation, and sandbox
+  reconnection for linked Finder folders and Photos albums. The direct edition
+  hands its library folder straight to the App Store edition (no Open panel, no
+  Documents backup), or does so on the App Store edition's first launch if it
+  was not installed yet. Unreadable items are skipped and listed instead of
+  blocking the move.
 - Keep App Store privacy at **Data Not Collected** (`NSPrivacyTracking: false`,
   `NSPrivacyCollectedDataTypes: []`); all Vision detection and StoreKit checks
   stay local / with Apple.
@@ -114,11 +118,11 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 - Add a one-time farewell sheet announcing the free Mac App Store edition and
   one-click migration (displaying the 20% off Arras Pro offer through December
   25, 2026 only, and removing the offer line completely from December 26 onward).
-- Add a permanent **Move to App Store…** menu bar command that backs up the
-  existing library to `~/Documents/Arras Backup (Previous Version)/`, opens the
-  App Store edition or store page, hides direct windows once full import is
-  confirmed, and asks before moving the old app (and optionally old library) to
-  the Trash.
+- Add a permanent **Move to App Store…** menu bar command that hands the library
+  to the App Store edition (or opens the store page and hands it over on first
+  launch), hides direct windows once the import is confirmed, and asks before
+  moving the old app (and optionally old library) to the Trash. **Keep it**
+  quits the old app.
 - Remove the general usage and configuration telemetry engine (`Telemetry.swift`,
   `TelemetryRuntime.swift`). Only the final direct-download build sends a single
   anonymous counter ping (no installation ID or user data) when moving to the

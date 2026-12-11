@@ -7,7 +7,7 @@ import Foundation
 enum MigrationOfferPolicy {
     static let discountCutoffComponents = (year: 2026, month: 12, day: 25)
     static let moveMenuItemTitle = "Move to App Store…"
-    static let partialFailureHeadline = "Some items didn't move. Nothing was removed."
+    static let waitingForInstallMessage = "Get Arras from the App Store page that just opened. When it first opens, your widgets are sent to it automatically. Keep this app running until then."
 
     /// Single Mac App Store offer code for early direct-edition users (20% off Arras Pro,
     /// configured in App Store Connect to expire at the end of December 25, 2026).
@@ -108,12 +108,27 @@ enum MigrationOfferPolicy {
         return "Bring over \(summary) from your previous Arras?"
     }
 
-    static func directRemovalPrompt(totalItems: Int) -> String {
-        let count = max(0, totalItems)
-        guard count > 0 else {
-            return "Your library is now in Arras from the App Store. Remove the old version? A backup of your old library is saved in Documents."
+    static func directRemovalPrompt(totalItems: Int, skippedItems: Int = 0) -> String {
+        let count = max(0, totalItems), skipped = max(0, skippedItems)
+        guard skipped == 0 else {
+            let moved = count == 1 ? "1 item is" : "\(count) items are"
+            let left = skipped == 1 ? "1 item couldn't be read and is" : "\(skipped) items couldn't be read and are"
+            return "\(moved) now in Arras from the App Store. \(left) still here, so you may want to keep this version for now."
         }
-        let verb = count == 1 ? "item is" : "items are"
-        return "All \(count) \(verb) now in Arras from the App Store. Remove the old version? A backup of your old library is saved in Documents."
+        guard count > 0 else {
+            return "Your library is now in Arras from the App Store. Remove the old version?"
+        }
+        guard count > 1 else { return "Your widget is now in Arras from the App Store. Remove the old version?" }
+        return "All \(count) items are now in Arras from the App Store. Remove the old version?"
+    }
+
+    // MARK: - Store Import Results
+
+    static let importFailureHeadline = "Your previous library couldn't be read. Nothing was changed."
+
+    static func skippedItemsSummary(count: Int) -> String {
+        count == 1
+            ? "1 item couldn't be read, so it was left in your previous Arras."
+            : "\(count) items couldn't be read, so they were left in your previous Arras."
     }
 }

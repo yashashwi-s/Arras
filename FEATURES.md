@@ -145,22 +145,29 @@ edition. Version **2.6.0** is the **final direct-download release**:
 
 When you move to the Mac App Store edition:
 
-1. **Move to App Store…** copies a safety backup of your previous library into
-   `~/Documents/Arras Backup (Previous Version)/` and opens the App Store edition
-   (or the [Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)).
-2. The App Store edition asks you to authorize
-   `~/Library/Application Support/PhotoWidget`, counts your items, and confirms
-   bringing over your widgets, collages, and slideshows.
-3. Every item is validated before commit. If any item cannot move, Arras reports
-   *"Some items didn't move. Nothing was removed."* with the names of those
-   items and leaves the direct edition intact.
-4. Once all items import cleanly, the App Store edition lists any linked Finder
-   folders or Photos albums that need permission again in the sandbox, each with
-   a **Reconnect** button.
-5. Simultaneously, the direct edition hides its desktop windows to prevent
-   duplicates and shows a confirmation sheet asking whether to move the old app
-   (and optionally the old library folder) to the Trash. Your backup in
-   Documents stays untouched.
+1. **Move to App Store…** hands your library folder straight to the App Store
+   edition, with no Open panel and nothing copied to Documents. If the App Store
+   edition is not installed yet, it opens the
+   [Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)
+   and hands the library over the first time the new app opens (keep the old
+   app running until then).
+2. The App Store edition opens on a confirmation step that counts your widgets,
+   collages, and slideshows. Nothing is copied until you click
+   **Bring them over**, and the previous library is never changed.
+3. Every item is validated. Items whose photos are missing or damaged are left
+   behind and listed by name; everything else moves. If nothing can be read,
+   nothing changes.
+4. The App Store edition then lists any linked Finder folders or Photos albums
+   that need permission again in the sandbox, each with a **Reconnect** button.
+5. The direct edition hides its desktop windows to prevent duplicates and asks
+   whether to move the old app (and optionally the old library folder) to the
+   Trash. If some items were left behind, it says so and suggests keeping it.
+   **Keep it** quits the old app and turns off its Launch at Login.
+
+With a direct edition older than 2.6, open the App Store edition and choose
+**Bring Over Previous Arras…** from its menu bar menu, then
+**Choose Library Folder…**: the panel opens on the right folder, so click
+**Continue**.
 
 If the App Store edition already has widgets, **Preferences → Import Existing
 Arras Library…** still works: choose the previous library folder, and Arras

@@ -30,7 +30,23 @@ enum SandboxLibraryImport {
         return setups.setups.isEmpty && setups.previous == nil && setups.removed == nil
     }
 
-    static func prepare(from source: URL, stagingParent: URL) throws -> URL {
+    /// Widgets in `excluded`, and collage members whose collage is excluded, are left out of
+    /// the copy everywhere they appear (desktop, saved setups, recovery), so one unreadable
+    /// item does not block the rest of a migration.
+    static func expandedExclusion(_ excluded: Set<UUID>, in items: [PhotoItem]) -> Set<UUID> {
+        guard !excluded.isEmpty else { return [] }
+        var result = excluded
+        var changed = true
+        while changed {
+            changed = false
+            for item in items where !result.contains(item.id) {
+                if let parent = item.collageParentID, result.contains(parent) { result.insert(item.id); changed = true }
+            }
+        }
+        return result
+    }
+
+    static func prepare(from source: URL, stagingParent: URL, excluding excludedIDs: Set<UUID> = []) throws -> URL {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let fileManager = FileManager.default
@@ -40,10 +56,23 @@ enum SandboxLibraryImport {
             _ = try safeFile("setups.json", in: canonicalSource)
         }
         guard let data = try? Data(contentsOf: manifest),
-              let original = try? JSONDecoder().decode([PhotoItem].self, from: data),
-              Set(original.map(\.id)).count == original.count,
-              let originalSetups = try? DesktopSetupLibrary.read(in: canonicalSource, desktopData: data) else {
+              let decoded = try? JSONDecoder().decode([PhotoItem].self, from: data),
+              Set(decoded.map(\.id)).count == decoded.count,
+              var originalSetups = try? DesktopSetupLibrary.read(in: canonicalSource, desktopData: data) else {
             throw ImportError.invalidLibrary
+        }
+        let excluded = expandedExclusion(excludedIDs, in: decoded + originalSetups.retainedPhotos)
+        func keep(_ photos: [PhotoItem]) -> [PhotoItem] { excluded.isEmpty ? photos : photos.filter { !excluded.contains($0.id) } }
+        let original = keep(decoded)
+        if !excluded.isEmpty {
+            for index in originalSetups.setups.indices { originalSetups.setups[index].photos = keep(originalSetups.setups[index].photos) }
+            if var previous = originalSetups.previous { previous.photos = keep(previous.photos); originalSetups.previous = previous }
+            if let removed = originalSetups.removed {
+                originalSetups.removed = RemovedWidgets(
+                    photos: keep(removed.photos),
+                    detachedChildren: removed.detachedChildren.filter { !excluded.contains($0.key) && !excluded.contains($0.value) }
+                )
+            }
         }
 
         let staging = stagingParent.appendingPathComponent("ArrasLibraryImport-" + UUID().uuidString, isDirectory: true)

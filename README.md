@@ -42,7 +42,7 @@ collects no data (**Data Not Collected**).
 - **Moving from the direct edition?** Install the free Mac App Store edition
   from the **[Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)**
   or choose **Move to App Store…** in the menu bar. Your widgets, collages, and
-  slideshows come with you in one click, with a backup saved in Documents.
+  slideshows come with you in one click; your old library is left as it was.
 
 ## Open Source and Direct Releases
 

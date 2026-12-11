@@ -1225,6 +1225,23 @@ the mirrored silhouette. On a real Debug build, window captures showed rain
 across the desktop overlay, the enlarged decorations on a contact sheet, and
 all four Settings tabs with the wordmark at the new 720-point default width.
 
+The migration rework the same day brought the bundle to 184 of 184 tests and
+the direct scheme built. New checks cover skipping unreadable items (and the
+members of an unreadable collage) while the rest import, refusing a library
+with nothing readable, the `totalItems=N;skipped=M` completion payload, and
+recognising a handed-over folder. On a real sandboxed Debug build, an
+unsandboxed process opened a scratch library folder under `/private/tmp` with
+the Store app through `NSWorkspace.open(_:withApplicationAt:)`: the sheet
+opened on the confirmation step with the right count, and **Bring them over**
+put the widget on the desktop. No folder document type is declared; Launch
+Services delivered the folder and its access anyway.
+
+Remaining manual migration checks: run **Move to App Store…** from a real
+direct build with the Store app installed, and again with it not installed
+(the handoff should follow the Store app's first launch), confirm the removal
+sheet's wording when some items were skipped, and confirm **Keep it** quits the
+direct app.
+
 Frame materials were reviewed from rendered contact sheets on light and dark
 backdrops. The built app's AppIntents metadata exports `ArrasFocusFilter` with
 the system Focus configuration protocol and both parameters.

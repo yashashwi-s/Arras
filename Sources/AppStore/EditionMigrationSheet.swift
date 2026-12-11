@@ -15,23 +15,32 @@ struct EditionMigrationItemFailure: Identifiable, Equatable, Sendable {
 }
 
 enum EditionMigrationImportResult: Equatable, Sendable {
-    case succeeded(summary: EditionLibrarySummary)
+    /// `skipped` lists items that could not be read and were left in the previous library.
+    case succeeded(summary: EditionLibrarySummary, skipped: [EditionMigrationItemFailure])
     case failed(headline: String, failures: [EditionMigrationItemFailure])
 }
 
 // MARK: - Validated Edition Migration Importer
 
-/// Validates every widget, collage, slideshow, saved setup, media file, and custom font
-/// before delegating atomic staging and commit to `SandboxLibraryImport`.
-/// Any failure leaves the destination untouched and never broadcasts completion.
+/// Validates every widget, collage, slideshow, saved setup, media file, and custom font,
+/// then delegates atomic staging and commit to `SandboxLibraryImport`. Unreadable items are
+/// skipped and reported rather than blocking the rest; a library that cannot be read at all,
+/// or has nothing readable, leaves the destination untouched and never broadcasts completion.
 enum EditionMigrationImporter {
+    struct ValidationReport: Equatable, Sendable {
+        /// Counts only what will be copied.
+        let summary: EditionLibrarySummary
+        let skipped: [EditionMigrationItemFailure]
+        let excludedIDs: Set<UUID>
+    }
+
     enum ValidationOutcome: Equatable, Sendable {
-        case valid(EditionLibrarySummary)
+        case valid(ValidationReport)
         case invalid([EditionMigrationItemFailure])
     }
 
     private struct FailureList: Error, Sendable { let failures: [EditionMigrationItemFailure] }
-    private typealias PreparedResult = Result<(staging: URL, summary: EditionLibrarySummary), FailureList>
+    private typealias PreparedResult = Result<(staging: URL, report: ValidationReport), FailureList>
 
     static func validateLibrary(at sourceDirectory: URL) -> ValidationOutcome {
         EditionMigrationCoordinator.withSecurityScopedAccess(to: sourceDirectory) { validateLibraryUnlocked(at: sourceDirectory) }
@@ -39,19 +48,21 @@ enum EditionMigrationImporter {
 
     static func importLibrary(
         from sourceDirectory: URL, to destinationDirectory: URL,
-        stagingParent: URL? = nil, broadcastCompletion: ((Int) -> Void)? = nil
+        stagingParent: URL? = nil, broadcastCompletion: ((Int, Int) -> Void)? = nil
     ) -> EditionMigrationImportResult {
         if let blocked = preflightError(from: sourceDirectory, to: destinationDirectory, canImport: SandboxLibraryImport.destinationIsEmpty(destinationDirectory)) {
             return blocked
         }
         let prepared = validateAndPrepare(from: sourceDirectory, stagingParent: stagingParent ?? destinationDirectory.deletingLastPathComponent())
-        return commitStaged(prepared, to: destinationDirectory) { broadcastCompletion?($0.totalItems) }
+        return commitStaged(prepared, to: destinationDirectory) { broadcastCompletion?($0.summary.totalItems, $0.skipped.count) }
     }
 
     @MainActor
     static func importLibrary(
         from sourceDirectory: URL, into manager: PhotoManager,
-        broadcastCompletion: @escaping (Int) -> Void = { EditionMigrationCoordinator.broadcastMigrationCompleted(totalItems: $0) }
+        broadcastCompletion: @escaping (Int, Int) -> Void = {
+            EditionMigrationCoordinator.broadcastMigrationCompleted(totalItems: $0, skippedItems: $1)
+        }
     ) async -> EditionMigrationImportResult {
         let destination = manager.storageDir
         if let blocked = preflightError(from: sourceDirectory, to: destination, canImport: manager.canImportExistingLibrary) {
@@ -73,18 +84,18 @@ enum EditionMigrationImporter {
                 return failure("Current desktop", SandboxLibraryImport.ImportError.changedDesktop.localizedDescription)
             }
             return nil
-        }, afterCommit: { summary in
+        }, afterCommit: { report in
             manager.loadSaved()
             manager.removedWidgetCount = (try? DesktopSetupLibrary.read(in: destination).removed?.photos.count) ?? 0
             manager.installLiveFolderWatchers()
-            broadcastCompletion(summary.totalItems)
+            broadcastCompletion(report.summary.totalItems, report.skipped.count)
         })
     }
 
     // MARK: - Adding to a Non-Empty Desktop
 
     enum MergePackageResult: Sendable {
-        case ready(archive: URL, summary: EditionLibrarySummary)
+        case ready(archive: URL, summary: EditionLibrarySummary, skipped: [EditionMigrationItemFailure])
         case failed(headline: String, failures: [EditionMigrationItemFailure])
     }
 
@@ -97,7 +108,7 @@ enum EditionMigrationImporter {
         let container = temporaryParent.appendingPathComponent("ArrasLibraryMerge-" + UUID().uuidString, isDirectory: true)
         switch validateAndPrepare(from: sourceDirectory, stagingParent: temporaryParent) {
         case .failure(let error):
-            return .failed(headline: MigrationOfferPolicy.partialFailureHeadline, failures: error.failures)
+            return .failed(headline: MigrationOfferPolicy.importFailureHeadline, failures: error.failures)
         case .success(let staged):
             defer { try? FileManager.default.removeItem(at: staged.staging) }
             do {
@@ -107,10 +118,10 @@ enum EditionMigrationImporter {
                 let archive = container.appendingPathComponent("Previous Arras Library.arras")
                 _ = try PhotoManager.writeLibraryArchive(items: items, storageDirectory: staged.staging,
                                                          to: archive, version: version)
-                return .ready(archive: archive, summary: staged.summary)
+                return .ready(archive: archive, summary: staged.report.summary, skipped: staged.report.skipped)
             } catch {
                 try? FileManager.default.removeItem(at: container)
-                return .failed(headline: MigrationOfferPolicy.partialFailureHeadline,
+                return .failed(headline: MigrationOfferPolicy.importFailureHeadline,
                                failures: [EditionMigrationItemFailure(itemName: "Library transfer", reason: error.localizedDescription)])
             }
         }
@@ -121,7 +132,7 @@ enum EditionMigrationImporter {
     private static func canonicalURL(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
 
     private static func failure(_ itemName: String, _ reason: String) -> EditionMigrationImportResult {
-        .failed(headline: MigrationOfferPolicy.partialFailureHeadline, failures: [EditionMigrationItemFailure(itemName: itemName, reason: reason)])
+        .failed(headline: MigrationOfferPolicy.importFailureHeadline, failures: [EditionMigrationItemFailure(itemName: itemName, reason: reason)])
     }
 
     private static func preflightError(from source: URL, to destination: URL, canImport: Bool) -> EditionMigrationImportResult? {
@@ -133,18 +144,18 @@ enum EditionMigrationImporter {
     private static func commitStaged(
         _ prepared: PreparedResult, to destination: URL,
         preCommit: () -> EditionMigrationImportResult? = { nil },
-        afterCommit: (EditionLibrarySummary) -> Void
+        afterCommit: (ValidationReport) -> Void
     ) -> EditionMigrationImportResult {
         switch prepared {
         case .failure(let error):
-            return .failed(headline: MigrationOfferPolicy.partialFailureHeadline, failures: error.failures)
+            return .failed(headline: MigrationOfferPolicy.importFailureHeadline, failures: error.failures)
         case .success(let staged):
             defer { try? FileManager.default.removeItem(at: staged.staging) }
             if let blocked = preCommit() { return blocked }
             do {
                 try SandboxLibraryImport.commit(staged.staging, to: destination)
-                afterCommit(staged.summary)
-                return .succeeded(summary: staged.summary)
+                afterCommit(staged.report)
+                return .succeeded(summary: staged.report.summary, skipped: staged.report.skipped)
             } catch {
                 return failure("Library transfer", error.localizedDescription)
             }
@@ -156,9 +167,13 @@ enum EditionMigrationImporter {
             switch validateLibraryUnlocked(at: sourceDirectory) {
             case .invalid(let failures):
                 return .failure(FailureList(failures: failures))
-            case .valid(let summary):
-                do { return .success((try SandboxLibraryImport.prepare(from: sourceDirectory, stagingParent: stagingParent), summary)) }
-                catch { return .failure(FailureList(failures: [EditionMigrationItemFailure(itemName: "Library transfer", reason: error.localizedDescription)])) }
+            case .valid(let report):
+                do {
+                    let staging = try SandboxLibraryImport.prepare(from: sourceDirectory, stagingParent: stagingParent, excluding: report.excludedIDs)
+                    return .success((staging, report))
+                } catch {
+                    return .failure(FailureList(failures: [EditionMigrationItemFailure(itemName: "Library transfer", reason: error.localizedDescription)]))
+                }
             }
         }
     }
@@ -174,30 +189,37 @@ enum EditionMigrationImporter {
             return .invalid([EditionMigrationItemFailure(itemName: "Library manifest (photos.json)", reason: "Could not decode the saved widget list.")])
         }
 
-        var failures: [EditionMigrationItemFailure] = []
         var setups = DesktopSetupLibrary()
         if FileManager.default.fileExists(atPath: canonical.appendingPathComponent("setups.json").path) {
             if EditionMigrationCoordinator.safeRegularFile("setups.json", in: canonical) == nil {
-                failures.append(EditionMigrationItemFailure(itemName: "Saved Setups (setups.json)", reason: "Saved setups file is an unsupported link or unreadable."))
+                return .invalid([EditionMigrationItemFailure(itemName: "Saved Setups (setups.json)", reason: "Saved setups file is an unsupported link or unreadable.")])
             } else if let decoded = try? DesktopSetupLibrary.read(in: canonical, desktopData: manifestData) {
                 setups = decoded
             } else {
-                failures.append(EditionMigrationItemFailure(itemName: "Saved Setups (setups.json)", reason: "Could not read saved setups."))
+                return .invalid([EditionMigrationItemFailure(itemName: "Saved Setups (setups.json)", reason: "Could not read saved setups.")])
             }
         }
 
-        func validateList(_ list: [PhotoItem], suffix: String, keepItemID: Bool) {
-            for (index, item) in list.enumerated() where !item.isRetiredCompositionContainer {
+        var skipped: [EditionMigrationItemFailure] = []
+        var excluded = Set<UUID>()
+        func validateList(_ list: [PhotoItem], suffix: String) {
+            for (index, item) in list.enumerated() where !item.isRetiredCompositionContainer && !excluded.contains(item.id) {
                 if let reason = validateItemFiles(item, in: canonical) {
-                    failures.append(EditionMigrationItemFailure(
-                        id: keepItemID ? item.id : UUID(), itemName: "\(displayName(for: item, index: index))\(suffix)", reason: reason
-                    ))
+                    excluded.insert(item.id)
+                    skipped.append(EditionMigrationItemFailure(itemName: "\(displayName(for: item, index: index))\(suffix)", reason: reason))
                 }
             }
         }
-        validateList(items, suffix: "", keepItemID: true)
-        validateList(setups.retainedPhotos, suffix: " (Saved Setup)", keepItemID: false)
-        return failures.isEmpty ? .valid(EditionMigrationCoordinator.summarize(items: items)) : .invalid(failures)
+        validateList(items, suffix: "")
+        validateList(setups.retainedPhotos, suffix: " (Saved Setup)")
+
+        let allExcluded = SandboxLibraryImport.expandedExclusion(excluded, in: items + setups.retainedPhotos)
+        let kept = items.filter { !allExcluded.contains($0.id) }
+        let summary = EditionMigrationCoordinator.summarize(items: kept)
+        // Copying an empty desktop would only look like success, so a library whose every
+        // widget is unreadable reports those failures instead.
+        if summary.totalItems == 0, !skipped.isEmpty { return .invalid(skipped) }
+        return .valid(ValidationReport(summary: summary, skipped: skipped, excludedIDs: excluded))
     }
 
     private static func validateItemFiles(_ item: PhotoItem, in canonicalSource: URL) -> String? {
@@ -271,7 +293,7 @@ struct EditionMigrationSheet: View {
         case confirm(sourceURL: URL, summary: EditionLibrarySummary)
         case importing(summary: EditionLibrarySummary)
         case failed(headline: String, failures: [EditionMigrationItemFailure])
-        case completed(summary: EditionLibrarySummary)
+        case completed(summary: EditionLibrarySummary, skipped: [EditionMigrationItemFailure])
     }
 
     private var isAlreadyOccupied: Bool { if case .locate = step { return !manager.canImportExistingLibrary }; return false }
@@ -294,11 +316,11 @@ struct EditionMigrationSheet: View {
     private var contentView: some View {
         if isAlreadyOccupied {
             appIconHeader("Add Your Previous Arras Widgets") {
-                Text("This desktop already has widgets, so nothing here will be replaced. Choose your previous PhotoWidget folder, then pick which widgets to add alongside the ones you have.")
+                Text(initialSourceDirectory != nil
+                    ? "Your previous Arras sent over its library. This desktop already has widgets, so nothing here will be replaced: next, pick which widgets to add alongside the ones you have."
+                    : "This desktop already has widgets, so nothing here will be replaced. Choose your previous library folder, then pick which widgets to add alongside the ones you have.")
                     .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                Text("~/Library/Application Support/PhotoWidget")
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6).settingsSectionSurface()
+                if initialSourceDirectory == nil { libraryPathHint }
                 caption("Saved setups stay in the previous app. Export them there as .arras backups to bring them over too.")
                 if isPackagingMerge {
                     HStack(spacing: 8) {
@@ -330,30 +352,25 @@ struct EditionMigrationSheet: View {
                 scrollableSection(
                     symbol: "exclamationmark.triangle.fill", tint: .orange,
                     title: headline, titleID: "edition-migration-failure-headline",
-                    subtitle: "Fix or remove the items below in your previous Arras, or export a fresh backup, then try again.",
+                    subtitle: "Open your previous Arras to check these, or export an .arras backup there and import it here instead.",
                     maxHeight: 220, listID: "edition-migration-failure-list"
                 ) {
-                    ForEach(failures) { failure in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(failure.itemName).font(.subheadline.weight(.medium))
-                            caption(failure.reason)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(10).settingsSectionSurface()
-                    }
+                    ForEach(failures) { failureRow($0) }
                 }
-            case .completed(let summary):
-                completedView(summary: summary)
+            case .completed(let summary, let skipped):
+                completedView(summary: summary, skipped: skipped)
             }
         }
     }
 
     private var locateView: some View {
-        appIconHeader(openedFromHandoff ? "Bring Over Your Widgets" : "Move From Previous Arras") {
-            Text("Select your previous PhotoWidget folder so Arras can read your widgets, collages, and slideshows. Your original library is never modified.")
+        appIconHeader("Bring Over Your Previous Arras") {
+            Text("If your previous Arras is version 2.6, open it and choose Move to App Store… from its menu. It sends your widgets here by itself.")
                 .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-            Text("~/Library/Application Support/PhotoWidget")
-                .font(.caption.monospaced()).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 6).settingsSectionSurface()
+                .accessibilityIdentifier("edition-migration-handoff-hint")
+            Text("With an older version, click Choose Library Folder… The panel opens on the right folder, so just click Continue. Your previous library is never changed.")
+                .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            libraryPathHint
             if let locateError {
                 Label(locateError, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -362,8 +379,14 @@ struct EditionMigrationSheet: View {
         }
     }
 
+    private var libraryPathHint: some View {
+        Text("~/Library/Application Support/PhotoWidget")
+            .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            .padding(.horizontal, 10).padding(.vertical, 6).settingsSectionSurface()
+    }
+
     private func confirmView(summary: EditionLibrarySummary) -> some View {
-        appIconHeader("Confirm Library Import") {
+        appIconHeader(openedFromHandoff ? "Your Widgets Are Ready to Move" : "Confirm Library Import") {
             Text(summary.migrationPrompt)
                 .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("edition-migration-summary-prompt")
@@ -376,29 +399,52 @@ struct EditionMigrationSheet: View {
     }
 
     @ViewBuilder
-    private func completedView(summary: EditionLibrarySummary) -> some View {
-        if summary.needsReconnection {
-            scrollableSection(
-                symbol: "checkmark.circle.fill", tint: .green, title: "Reconnect Linked Sources",
-                subtitle: "Your widgets are now on your desktop. Grant access again to any linked Finder folders or Photos albums below to keep them syncing.",
-                maxHeight: 240, listID: "edition-migration-reconnect-list"
-            ) {
-                ForEach(summary.reconnectableSources) { reconnectRow(for: $0) }
+    private func completedView(summary: EditionLibrarySummary, skipped: [EditionMigrationItemFailure]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if summary.needsReconnection {
+                scrollableSection(
+                    symbol: "checkmark.circle.fill", tint: .green, title: "Reconnect Linked Sources",
+                    subtitle: "Your widgets are now on your desktop. Grant access again to any linked Finder folders or Photos albums below to keep them syncing.",
+                    maxHeight: skipped.isEmpty ? 240 : 150, listID: "edition-migration-reconnect-list"
+                ) {
+                    ForEach(summary.reconnectableSources) { reconnectRow(for: $0) }
+                }
+            } else {
+                let count = summary.totalItems
+                HStack(alignment: .top, spacing: 16) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 32)).foregroundStyle(.green).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Your Widgets Are Ready").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        Text(count > 1
+                            ? "\(skipped.isEmpty ? "All " : "")\(count) items have moved over to Arras from the App Store."
+                            : count == 1 ? "Your widget has moved over to Arras from the App Store."
+                            : "Your library has moved over to Arras from the App Store.")
+                            .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("edition-migration-completed-message")
+                    }
+                }
+                .padding(.vertical, 8)
             }
-        } else {
-            let count = summary.totalItems
-            HStack(alignment: .top, spacing: 16) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 32)).foregroundStyle(.green).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your Widgets Are Ready").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Text(count > 0
-                        ? "All \(count) \(count == 1 ? "item has" : "items have") moved over to Arras from the App Store."
-                        : "Your library has moved over to Arras from the App Store.")
-                        .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !skipped.isEmpty {
+                scrollableSection(
+                    symbol: "exclamationmark.triangle.fill", tint: .orange,
+                    title: MigrationOfferPolicy.skippedItemsSummary(count: skipped.count),
+                    titleID: "edition-migration-skipped-headline",
+                    subtitle: "Their photos may be missing or damaged. Keep your previous Arras if you still need them.",
+                    maxHeight: 150, listID: "edition-migration-skipped-list"
+                ) {
+                    ForEach(skipped) { failureRow($0) }
                 }
             }
-            .padding(.vertical, 8)
         }
+    }
+
+    private func failureRow(_ failure: EditionMigrationItemFailure) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(failure.itemName).font(.subheadline.weight(.medium))
+            caption(failure.reason)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(10).settingsSectionSurface()
     }
 
     private func reconnectRow(for source: ReconnectableSource) -> some View {
@@ -473,10 +519,17 @@ struct EditionMigrationSheet: View {
             Spacer()
             if isAlreadyOccupied {
                 Button("Cancel", action: finishAndDismiss).keyboardShortcut(.cancelAction)
-                Button("Choose Library Folder…", action: chooseLibraryFolderToAdd)
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(isPackagingMerge)
-                    .accessibilityIdentifier("edition-migration-add-folder-button")
+                if let initialSourceDirectory {
+                    Button("Choose Widgets…") { addLibrary(from: initialSourceDirectory) }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .disabled(isPackagingMerge)
+                        .accessibilityIdentifier("edition-migration-add-handoff-button")
+                } else {
+                    Button("Choose Library Folder…", action: chooseLibraryFolderToAdd)
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .disabled(isPackagingMerge)
+                        .accessibilityIdentifier("edition-migration-add-folder-button")
+                }
             } else {
                 switch step {
                 case .locate:
@@ -514,7 +567,7 @@ struct EditionMigrationSheet: View {
         if let summary = EditionMigrationCoordinator.inspectLibrary(at: initialSourceDirectory) {
             step = .confirm(sourceURL: initialSourceDirectory, summary: summary)
         } else {
-            locateError = "Could not read a valid Arras library from the selected folder."
+            locateError = "The folder your previous Arras sent isn't a readable library. Choose it yourself with Choose Library Folder…"
         }
     }
 
@@ -534,7 +587,7 @@ struct EditionMigrationSheet: View {
         if let summary = EditionMigrationCoordinator.inspectLibrary(at: url) {
             locateError = nil; step = .confirm(sourceURL: url, summary: summary)
         } else {
-            locateError = "That folder doesn't contain a valid Arras library (photos.json). Choose the PhotoWidget folder in Application Support."
+            locateError = "That folder isn't an Arras library. Choose the PhotoWidget folder in Library › Application Support."
         }
     }
 
@@ -543,12 +596,17 @@ struct EditionMigrationSheet: View {
             prompt: "Continue", message: "Choose the PhotoWidget folder in ~/Library/Application Support.",
             directoryURL: EditionMigrationCoordinator.directLibraryHintURL()
         ) else { return }
+        addLibrary(from: url)
+    }
+
+    private func addLibrary(from url: URL) {
         guard EditionMigrationCoordinator.inspectLibrary(at: url) != nil else {
-            locateError = "That folder doesn't contain a valid Arras library (photos.json). Choose the PhotoWidget folder in Application Support."
+            locateError = "That folder isn't an Arras library. Choose the PhotoWidget folder in Library › Application Support."
             return
         }
         locateError = nil
         isPackagingMerge = true
+        EditionMigrationPresenter.importInProgress = true
         let version = Constants.version
         Task { @MainActor in
             manager.beginMediaImport()
@@ -557,9 +615,11 @@ struct EditionMigrationSheet: View {
             }.value
             manager.endMediaImport()
             isPackagingMerge = false
+            EditionMigrationPresenter.importInProgress = false
             switch result {
-            case .ready(let archive, _):
+            case .ready(let archive, _, let skipped):
                 finishAndDismiss()
+                if !skipped.isEmpty { Self.showSkippedAlert(skipped) }
                 LayoutArchiveImportFlow.present(url: archive, manager: manager, onMenuUpdate: onMenuUpdate,
                                                 removeArchiveWhenDone: true)
             case .failed(let headline, let failures):
@@ -568,11 +628,23 @@ struct EditionMigrationSheet: View {
         }
     }
 
+    private static func showSkippedAlert(_ skipped: [EditionMigrationItemFailure]) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = MigrationOfferPolicy.skippedItemsSummary(count: skipped.count)
+        let names = skipped.prefix(6).map(\.itemName).joined(separator: ", ")
+        alert.informativeText = skipped.count > 6 ? "\(names), and \(skipped.count - 6) more." : names
+        alert.addButton(withTitle: "Continue")
+        alert.runModal()
+    }
+
     private func beginImport(from sourceURL: URL, summary: EditionLibrarySummary) {
         step = .importing(summary: summary)
+        EditionMigrationPresenter.importInProgress = true
         Task { @MainActor in
+            defer { EditionMigrationPresenter.importInProgress = false }
             switch await EditionMigrationImporter.importLibrary(from: sourceURL, into: manager) {
-            case .succeeded(let imported): onMenuUpdate?(); step = .completed(summary: imported)
+            case .succeeded(let imported, let skipped): onMenuUpdate?(); step = .completed(summary: imported, skipped: skipped)
             case .failed(let headline, let failures): step = .failed(headline: headline, failures: failures)
             }
         }
@@ -636,13 +708,20 @@ struct EditionMigrationSheet: View {
 @MainActor
 enum EditionMigrationPresenter {
     private static let modal = MigrationModalPresenter()
+    /// While a copy or merge package is being prepared, a late handoff must not replace the
+    /// sheet that owns it; the visible sheet is brought forward instead.
+    static var importInProgress = false
 
-    static func present(manager: PhotoManager, parentWindow: NSWindow? = nil,
-                        openedFromHandoff: Bool = false, onMenuUpdate: (() -> Void)? = nil) {
-        // Deduplicate when Direct posts a handoff notification and opens arras-store://migrate together.
-        modal.present(title: "Bring Over Your Previous Arras", parentWindow: parentWindow, deduplicate: true) {
+    /// `sourceDirectory` is a library folder handed over by the Direct edition. It replaces a
+    /// visible locate sheet (for example the first-launch offer) so the person lands on the
+    /// confirmation step rather than an Open panel.
+    static func present(manager: PhotoManager, parentWindow: NSWindow? = nil, sourceDirectory: URL? = nil,
+                        onMenuUpdate: (() -> Void)? = nil) {
+        let handoff = sourceDirectory != nil
+        modal.present(title: "Bring Over Your Previous Arras", parentWindow: parentWindow,
+                      deduplicate: !handoff || importInProgress) {
             let controller = NSHostingController(rootView: EditionMigrationSheet(
-                manager: manager, openedFromHandoff: openedFromHandoff,
+                manager: manager, initialSourceDirectory: sourceDirectory, openedFromHandoff: handoff,
                 onMenuUpdate: onMenuUpdate, onDismiss: dismissCurrent
             ))
             controller.sizingOptions = .preferredContentSize

@@ -27,8 +27,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     private var pasteMonitor: Any?
     #if !ARRAS_APP_STORE
     private var directMigrationObserver: DirectMigrationObserver?
+    private var storeLaunchWatcher: DirectAppStoreLaunchWatcher?
     #else
-    private var directHandoffObserver: NSObjectProtocol?
     private var frameInspectorObserver: NSObjectProtocol?
     private(set) var handlesFrameInspectorNotifications = false
     private var proAccessCancellable: AnyCancellable?
@@ -117,9 +117,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
                         self?.rebuildMenu()
                     }
                 }
-            directHandoffObserver = EditionMigrationCoordinator.observeDirectHandoffRequest { [weak self] in
-                self?.presentAppStoreMigrationSheet(openedFromHandoff: true)
-            }
         }
         if isUITesting {
             showSettingsWindow()
@@ -129,8 +126,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             if EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(),
                (EditionMigrationCoordinator.isDirectEditionInstalled() != nil
                 || FileManager.default.fileExists(atPath: EditionMigrationCoordinator.directLibraryHintURL().appendingPathComponent("photos.json").path)) {
-                DispatchQueue.main.async { [weak self] in
-                    self?.presentAppStoreMigrationSheet(openedFromHandoff: false)
+                // A running Direct app that asked to move hands its folder over moments after
+                // this launch. Waiting briefly lets that handoff open the confirmation step
+                // first; the offer then only brings the same sheet forward.
+                let delay: TimeInterval = EditionMigrationCoordinator.isDirectEditionRunning() ? 2.0 : 0
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.manager.canImportExistingLibrary else { return }
+                    self.presentAppStoreMigrationSheet()
                 }
             }
         }
@@ -161,17 +163,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         }
 
         if !isUITesting {
-            directMigrationObserver = DirectMigrationObserver(manager: manager) { [weak self] totalItems, backupURL in
+            directMigrationObserver = DirectMigrationObserver(manager: manager) { [weak self] totalItems, skippedItems in
                 guard let self else { return }
                 MigrationTelemetry.recordMigrationCompleted()
+                self.storeLaunchWatcher?.stop()
                 self.rebuildMenu()
                 DirectMigrationPresenter.presentPostMigrationRemoval(
                     totalItems: totalItems,
+                    skippedItems: skippedItems,
                     manager: self.manager,
-                    backupURL: backupURL,
                     parentWindow: self.settingsWindow
                 )
             }
+            storeLaunchWatcher = DirectAppStoreLaunchWatcher(libraryDirectory: manager.storageDir)
             DispatchQueue.main.async { [weak self] in
                 self?.finishDirectStartup(updateReceipt: updateReceipt, relocatedRecovery: relocatedRecovery)
                 guard let self else { return }
@@ -182,10 +186,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
                     self.rebuildMenu()
                     DirectMigrationPresenter.presentPostMigrationRemoval(
                         totalItems: EditionMigrationCoordinator.migratedItemCount(),
+                        skippedItems: EditionMigrationCoordinator.skippedItemCount(),
                         manager: self.manager,
-                        backupURL: EditionMigrationCoordinator.sessionDocumentsBackupURL,
                         parentWindow: self.settingsWindow
                     )
+                } else if EditionMigrationCoordinator.hasPendingAppStoreHandoff() {
+                    self.storeLaunchWatcher?.handOffIfPending()
                 } else if EditionMigrationCoordinator.shouldShowDirectFarewellOnLaunch() {
                     EditionMigrationCoordinator.markDirectFarewellShown()
                     DirectMigrationPresenter.presentFarewell(
@@ -256,8 +262,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     /// merge/replace choice used by Settings before calling the validated archive importer.
     func application(_ application: NSApplication, open urls: [URL]) {
         #if ARRAS_APP_STORE
-        if urls.contains(where: EditionMigrationCoordinator.isMigrationURL) {
-            presentAppStoreMigrationSheet(openedFromHandoff: true)
+        // The Direct edition's Move to App Store opens its library folder with this app;
+        // Launch Services delivers the folder here with read access for this process.
+        if let folder = urls.first(where: EditionMigrationCoordinator.isHandedOffLibraryFolder) {
+            showSettingsWindow()
+            presentAppStoreMigrationSheet(sourceDirectory: folder)
+        } else if urls.contains(where: EditionMigrationCoordinator.isMigrationURL) {
+            presentAppStoreMigrationSheet()
         }
         #endif
         let archives = urls.filter(BackupFormat.isArchiveURL)
@@ -967,14 +978,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     }
 
     @objc func showEditionMigrationFromMenu() {
-        presentAppStoreMigrationSheet(openedFromHandoff: false)
+        presentAppStoreMigrationSheet()
     }
 
-    func presentAppStoreMigrationSheet(openedFromHandoff: Bool) {
+    func presentAppStoreMigrationSheet(sourceDirectory: URL? = nil) {
         EditionMigrationPresenter.present(
             manager: manager,
             parentWindow: settingsWindow,
-            openedFromHandoff: openedFromHandoff,
+            sourceDirectory: sourceDirectory,
             onMenuUpdate: { [weak self] in self?.rebuildMenu() }
         )
     }

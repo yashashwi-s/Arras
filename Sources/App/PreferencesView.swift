@@ -378,7 +378,6 @@ struct PreferencesView: View {
                         EditionMigrationPresenter.present(
                             manager: manager,
                             parentWindow: AppDelegate.current?.settingsWindow,
-                            openedFromHandoff: false,
                             onMenuUpdate: onMenuUpdate
                         )
                     }

@@ -64,8 +64,9 @@ only distribution-specific behavior. Never include the direct updater,
 self-installer, telemetry or automatic legacy storage migration in that target.
 Its production ID is `com.yashashwi.arras.appstore`; Debug adds `.development`
 and displays as Arras App Store Dev. Storage stays in that app's container.
-Copy an existing library only after an explicit folder selection, into an empty
-Store library; use .arras backups to merge into existing content.
+Copy an existing library only after an explicit folder selection or a handoff
+from the direct edition's Move to App Store, and only after the person confirms;
+copy into an empty Store library and use .arras backups to merge into existing content.
 
 `./build.sh --app-store` validates a local ad-hoc universal sandbox build under
 `build/app-store`. `--app-store-archive` creates a signed archive there for App

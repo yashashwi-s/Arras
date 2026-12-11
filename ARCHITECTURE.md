@@ -23,7 +23,7 @@ Source files below live in `Sources/App/`.
 | Linked sources | `LiveFolderSpace.swift` and `PhotosLibraryCollection.swift` reconcile bounded managed snapshots. `PhotosLibraryModels.swift` retains compatible metadata and snapshot policy independently of PhotoKit acquisition and observers. |
 | Placement and runtime | `WidgetSelection.swift`, `WidgetInteraction.swift`, `SnapEngine.swift`, `SnapGuideOverlay.swift` and `DisplayManager.swift` own selection, layout and display placement. `RuntimeActivity.swift`, `WindowCoverage.swift` and `PresenceManager.swift` own energy, occlusion and presence policy. |
 | Archives and removal | `LayoutArchive.swift`, `LayoutArchiveImportFlow.swift`, `ArchiveMedia.swift`, `ArchiveZip.swift` and `BackupFormat.swift` own manifests, integrity, staging and portable import/export. `RemovalConfirmation.swift` owns removal confirmation. |
-| Edition migration | `MigrationOfferPolicy.swift` owns the December 25, 2026 discount cutoff and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, creates Documents backups, coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
+| Edition migration | `MigrationOfferPolicy.swift` owns the December 25, 2026 discount cutoff and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, hands the direct library folder to the Store app (`NSWorkspace.open(_:withApplicationAt:)`, or on the Store app's first launch through `DirectAppStoreLaunchWatcher`), coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
 | Settings and commands | `MainWindowView.swift`, `ContentView.swift`, `PhotoRowView.swift`, `PhotoToolsView.swift`, `FrameInspector.swift`, `PreferencesView.swift` and `PrivacyView.swift` compose views. `HotKeyManager.swift`, `ArrasIntents.swift` and `MenuBarCustomization.swift` expose external commands. |
 | Updates (direct only) | `Updater.swift` owns checks, notifications, download validation, installation and rollback for the final direct-download edition. `UpdateStatusView.swift` presents live status. |
 | Telemetry (direct only) | `TelemetryRuntime.swift` copies only broad type counts after durable saves. `Telemetry.swift` owns actor-isolated identity, queue and transport. Excluded from `ArrasAppStore`; [the telemetry reference](SECURITY.md#telemetry-protocol-and-activation) owns the protocol. |
@@ -453,13 +453,19 @@ Debug adds `.development` and uses a separate visible app name. Both schemes
 retain the `Arras` Swift module.
 
 The Store library is container-local. `SandboxLibraryImport` and
-`EditionMigrationSheet` stage referenced media and fonts from a user-selected
-direct library (`~/Library/Application Support/PhotoWidget`), validate every
-decoded item and file atomically, strip old folder grants, list linked folders
-and Photos albums for sandbox reconnection, and broadcast completion only after
-100% of items import. Partial failure leaves the destination untouched and never
-prompts removal of the direct edition. `ArrasAppStore` never reads the direct
-library automatically or copies telemetry state.
+`EditionMigrationSheet` stage referenced media and fonts from the direct library
+(`~/Library/Application Support/PhotoWidget`) once it has been handed over:
+either the direct edition opens that folder with the Store app, and
+`application(_:open:)` receives it with a Launch Services sandbox extension, or
+the person selects it in an Open panel. The sheet opens on a confirmation step;
+nothing is copied before the person confirms. Validation is per item: unreadable
+items (and members of an unreadable collage) are excluded everywhere they appear
+and listed, the rest commit atomically, and the completion broadcast carries
+both counts (`totalItems=N;skipped=M`) so the direct edition can recommend
+keeping itself. A library with nothing readable leaves the destination
+untouched. Old folder grants are stripped and linked folders and Photos albums
+are listed for sandbox reconnection. `ArrasAppStore` never reads the direct
+library without a handoff or selection, and never copies telemetry state.
 Photo/PDF reads balance security-scoped access; persistent folder grants are read-only.
 Store region capture uses ScreenCaptureKit after transient selection overlays close.
 `AppStoreUpdates` opens Apple's Updates page; no executable download helper is linked.
