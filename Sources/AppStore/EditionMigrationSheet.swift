@@ -60,10 +60,13 @@ enum EditionMigrationImporter {
     @MainActor
     static func importLibrary(
         from sourceDirectory: URL, into manager: PhotoManager,
-        broadcastCompletion: @escaping (Int, Int) -> Void = {
-            EditionMigrationCoordinator.broadcastMigrationCompleted(totalItems: $0, skippedItems: $1)
-        }
+        broadcastCompletion: ((Int, Int) -> Void)? = nil
     ) async -> EditionMigrationImportResult {
+        let broadcastCompletion = broadcastCompletion ?? { total, skipped in
+            EditionMigrationCoordinator.broadcastMigrationCompleted(
+                totalItems: total, skippedItems: skipped, sourcePath: sourceDirectory.path
+            )
+        }
         let destination = manager.storageDir
         if let blocked = preflightError(from: sourceDirectory, to: destination, canImport: manager.canImportExistingLibrary) {
             return blocked
@@ -720,12 +723,10 @@ enum EditionMigrationPresenter {
         let handoff = sourceDirectory != nil
         modal.present(title: "Bring Over Your Previous Arras", parentWindow: parentWindow,
                       deduplicate: !handoff || importInProgress) {
-            let controller = NSHostingController(rootView: EditionMigrationSheet(
+            EditionMigrationSheet(
                 manager: manager, initialSourceDirectory: sourceDirectory, openedFromHandoff: handoff,
                 onMenuUpdate: onMenuUpdate, onDismiss: dismissCurrent
-            ))
-            controller.sizingOptions = .preferredContentSize
-            return controller
+            )
         }
     }
 

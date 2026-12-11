@@ -461,8 +461,13 @@ the person selects it in an Open panel. The sheet opens on a confirmation step;
 nothing is copied before the person confirms. Validation is per item: unreadable
 items (and members of an unreadable collage) are excluded everywhere they appear
 and listed, the rest commit atomically, and the completion broadcast carries
-both counts (`totalItems=N;skipped=M`) so the direct edition can recommend
-keeping itself. A library with nothing readable leaves the destination
+both counts and the source folder (`totalItems=N;skipped=M;source=/path`, path
+last). A direct edition acts only when `source` is its own library folder, and
+never offers to trash that folder while skipped items remain in it.
+`MigrationModalPresenter` sizes its sheets and panels from the SwiftUI content's
+reported size *after* layout (`sizingOptions = []`); `.preferredContentSize`
+resized the window inside the layout pass and AppKit aborted the app with a
+constraints-pass loop. A library with nothing readable leaves the destination
 untouched. Old folder grants are stripped and linked folders and Photos albums
 are listed for sandbox reconnection. `ArrasAppStore` never reads the direct
 library without a handoff or selection, and never copies telemetry state.

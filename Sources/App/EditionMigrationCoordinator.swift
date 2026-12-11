@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import SwiftUI
 
 // MARK: - Library Inspection Models
 
@@ -40,6 +41,7 @@ enum EditionMigrationCoordinator {
     static let migrationCompletedNotification = Notification.Name("com.yashashwi.arras.editionMigrationCompleted")
     private static let totalItemsPayloadPrefix = "totalItems="
     private static let skippedItemsPayloadKey = "skipped="
+    private static let sourcePathPayloadKey = "source="
 
     enum MigrationError: LocalizedError {
         case sourceLibraryMissing, appBundleMissing
@@ -130,10 +132,26 @@ enum EditionMigrationCoordinator {
     // MARK: - Distributed Notifications
 
     /// Encodes counts in `object` because App Sandbox strips `userInfo` on distributed
-    /// notifications: `totalItems=N` or, when some items were left behind, `totalItems=N;skipped=M`.
-    static func encodeCompletedPayload(totalItems: Int, skippedItems: Int = 0) -> String {
-        let base = "\(totalItemsPayloadPrefix)\(max(0, totalItems))"
-        return skippedItems > 0 ? base + ";\(skippedItemsPayloadKey)\(skippedItems)" : base
+    /// notifications: `totalItems=N;skipped=M;source=/path`. The source path comes last
+    /// because a path may itself contain `;`. Every running direct edition hears the
+    /// notification, so each one acts only when `source` names its own library folder.
+    static func encodeCompletedPayload(totalItems: Int, skippedItems: Int = 0, sourcePath: String? = nil) -> String {
+        var payload = "\(totalItemsPayloadPrefix)\(max(0, totalItems))"
+        if skippedItems > 0 { payload += ";\(skippedItemsPayloadKey)\(skippedItems)" }
+        if let sourcePath { payload += ";\(sourcePathPayloadKey)\(sourcePath)" }
+        return payload
+    }
+
+    static func parseCompletedSourcePath(from notification: Notification) -> String? {
+        guard let object = notification.object as? String,
+              let range = object.range(of: ";\(sourcePathPayloadKey)") else { return nil }
+        let path = String(object[range.upperBound...])
+        return path.isEmpty ? nil : path
+    }
+
+    static func isSameLibrary(_ path: String, as directory: URL) -> Bool {
+        func canonical(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+        return canonical(URL(fileURLWithPath: path, isDirectory: true)) == canonical(directory)
     }
 
     static func parseCompletedTotalItems(from notification: Notification) -> Int? {
@@ -147,15 +165,17 @@ enum EditionMigrationCoordinator {
 
     static func parseCompletedSkippedItems(from notification: Notification) -> Int {
         guard let object = notification.object as? String else { return 0 }
-        for part in object.split(separator: ";") where part.hasPrefix(skippedItemsPayloadKey) {
+        let counts = object.range(of: ";\(sourcePathPayloadKey)").map { String(object[..<$0.lowerBound]) } ?? object
+        for part in counts.split(separator: ";") where part.hasPrefix(skippedItemsPayloadKey) {
             return max(0, Int(part.dropFirst(skippedItemsPayloadKey.count)) ?? 0)
         }
         return 0
     }
 
-    static func broadcastMigrationCompleted(totalItems: Int, skippedItems: Int = 0, center: DistributedNotificationCenter = .default()) {
+    static func broadcastMigrationCompleted(totalItems: Int, skippedItems: Int = 0, sourcePath: String,
+                                            center: DistributedNotificationCenter = .default()) {
         center.postNotificationName(migrationCompletedNotification,
-                                    object: encodeCompletedPayload(totalItems: totalItems, skippedItems: skippedItems),
+                                    object: encodeCompletedPayload(totalItems: totalItems, skippedItems: skippedItems, sourcePath: sourcePath),
                                     userInfo: nil, deliverImmediately: true)
     }
 
@@ -167,25 +187,53 @@ enum EditionMigrationCoordinator {
 
 // MARK: - Shared Modal Sheet / Panel Presenter
 
+/// Reports the content's ideal size so the presenter can resize its window *after* layout.
+/// `NSHostingController.sizingOptions = .preferredContentSize` resized the window from
+/// inside the layout pass; on a titled panel the resize changed the hosting view's safe
+/// area, which requested another constraints pass and AppKit aborted the app ("more
+/// Update Constraints in Window passes than there are views"). Reproduced with the
+/// direct edition's farewell panel on launch.
+private struct SelfSizingModalContent<Content: View>: View {
+    let content: Content
+    let resize: @MainActor (CGSize) -> Void
+
+    var body: some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                DispatchQueue.main.async { resize(size) }
+            }
+    }
+}
+
 @MainActor
 final class MigrationModalPresenter {
     private var activePanel: NSPanel?
     private var activeSheetWindow: NSWindow?
 
-    func present(title: String, parentWindow: NSWindow?, deduplicate: Bool, makeController: () -> NSViewController) {
+    func present<Content: View>(title: String, parentWindow: NSWindow?, deduplicate: Bool, content: () -> Content) {
         if deduplicate, let visible = [activeSheetWindow, activePanel].compactMap({ $0 }).first(where: \.isVisible) {
             NSApp.activate(ignoringOtherApps: true)
             visible.makeKeyAndOrderFront(nil)
             return
         }
         dismissCurrent()
-        let controller = makeController()
+        weak var hostWindow: NSWindow?
+        let controller = NSHostingController(rootView: SelfSizingModalContent(content: content()) { size in
+            guard let window = hostWindow, size.width > 1, size.height > 1,
+                  window.contentRect(forFrameRect: window.frame).size != size else { return }
+            window.setContentSize(size)
+        })
+        controller.sizingOptions = []
+        let initialSize = controller.view.fittingSize
         NSApp.activate(ignoringOtherApps: true)
 
         if let parentWindow, parentWindow.isVisible {
             let sheet = NSWindow(contentViewController: controller)
             sheet.styleMask = [.titled]
             sheet.isReleasedWhenClosed = false
+            sheet.setContentSize(initialSize)
+            hostWindow = sheet
             activeSheetWindow = sheet
             parentWindow.beginSheet(sheet) { [weak self] _ in
                 Task { @MainActor in if self?.activeSheetWindow === sheet { self?.activeSheetWindow = nil } }
@@ -200,7 +248,9 @@ final class MigrationModalPresenter {
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.level = .normal
+        panel.setContentSize(initialSize)
         panel.center()
+        hostWindow = panel
         activePanel = panel
         panel.makeKeyAndOrderFront(nil)
     }
@@ -364,8 +414,12 @@ final class DirectMigrationObserver {
         token = center.addObserver(forName: EditionMigrationCoordinator.migrationCompletedNotification, object: nil, queue: .main) { [weak manager] note in
             let payloadCount = EditionMigrationCoordinator.parseCompletedTotalItems(from: note)
             let skipped = EditionMigrationCoordinator.parseCompletedSkippedItems(from: note)
+            let sourcePath = EditionMigrationCoordinator.parseCompletedSourcePath(from: note)
             Task { @MainActor in
-                guard let manager else { return }
+                // Another library was imported (a test library, a second Mac account's copy):
+                // this app's widgets did not move, so it must not hide them or offer removal.
+                guard let manager, let sourcePath,
+                      EditionMigrationCoordinator.isSameLibrary(sourcePath, as: manager.storageDir) else { return }
                 if shouldRequireHost {
                     guard EditionMigrationCoordinator.appStoreBundleIdentifiers.contains(where: {
                         !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty

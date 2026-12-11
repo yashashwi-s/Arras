@@ -364,14 +364,17 @@ struct DirectPostMigrationRemovalSheet: View {
                 .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("direct-removal-prompt")
 
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("Also move the old library to the Trash", isOn: $deleteLibraryData)
-                    .toggleStyle(.checkbox).disabled(isRemoving)
-                    .accessibilityIdentifier("direct-removal-delete-library-toggle")
-                Text("Arras from the App Store keeps its own copy. You can restore the old folder from the Trash until you empty it.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // Skipped items exist only in the old library, so never offer to trash it then.
+            if skippedItems == 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Also move the old library to the Trash", isOn: $deleteLibraryData)
+                        .toggleStyle(.checkbox).disabled(isRemoving)
+                        .accessibilityIdentifier("direct-removal-delete-library-toggle")
+                    Text("Arras from the App Store keeps its own copy. You can restore the old folder from the Trash until you empty it.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading).settingsSectionSurface()
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading).settingsSectionSurface()
         } footer: {
             Button("Keep it", role: .cancel) {
                 disableLaunchAtLogin()
@@ -398,7 +401,7 @@ struct DirectPostMigrationRemovalSheet: View {
         do {
             try EditionMigrationCoordinator.trashOldDirectEdition(
                 bundleURL: bundleURL, libraryDirectory: libraryDirectory,
-                deleteLibraryData: deleteLibraryData, disableLaunchAtLogin: disableLaunchAtLogin
+                deleteLibraryData: deleteLibraryData && skippedItems == 0, disableLaunchAtLogin: disableLaunchAtLogin
             )
             dismiss()
             if let onRemoved { onRemoved() } else { NSApp.terminate(nil) }
@@ -437,11 +440,7 @@ enum DirectMigrationPresenter {
     static func dismissCurrent() { modal.dismissCurrent() }
 
     private static func present<V: View>(_ title: String, on parentWindow: NSWindow?, _ makeView: () -> V) {
-        modal.present(title: title, parentWindow: parentWindow, deduplicate: false) {
-            let controller = NSHostingController(rootView: makeView())
-            controller.sizingOptions = .preferredContentSize
-            return controller
-        }
+        modal.present(title: title, parentWindow: parentWindow, deduplicate: false, content: makeView)
     }
 }
 #endif

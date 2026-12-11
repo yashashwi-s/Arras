@@ -137,7 +137,8 @@ updates.
   sandbox-incompatible folder grants, prompts the user to reconnect linked
   Finder folders and Photos albums, and signals the direct edition via local
   macOS distributed notifications only after the import commits, with the moved
-  and skipped counts and no other data. Removing the
+  and skipped counts and the imported folder's path (so only the direct edition
+  whose library it is reacts), and no other data. Removing the
   old direct app (and optionally its old library folder) always requires
   explicit confirmation.
 - **Permissions and capture:** Selected file reads and persistent folder

@@ -108,6 +108,10 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   Documents backup), or does so on the App Store edition's first launch if it
   was not installed yet. Unreadable items are skipped and listed instead of
   blocking the move.
+- Fix the direct edition quitting when its farewell or removal sheet opened (an
+  AppKit layout loop from sizing the sheet to its SwiftUI content during
+  layout), and act on an import's completion only when it copied this app's own
+  library, so another import no longer hides a direct edition's widgets.
 - Keep App Store privacy at **Data Not Collected** (`NSPrivacyTracking: false`,
   `NSPrivacyCollectedDataTypes: []`); all Vision detection and StoreKit checks
   stay local / with Apple.

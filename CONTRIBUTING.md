@@ -1236,6 +1236,17 @@ opened on the confirmation step with the right count, and **Bring them over**
 put the widget on the desktop. No folder document type is declared; Launch
 Services delivered the folder and its access anyway.
 
+A follow-up fixed two problems found on real builds. The direct edition's
+farewell panel crashed the app about 3 seconds after launch with AppKit's
+update-constraints loop (the same stack as crash reports from 10 and 11
+December). This was reproduced in an isolated copy of the direct Debug build:
+renamed bundle identifier, scratch library, updater and ping disabled. The fix
+was confirmed by rebuilding without it (crash) and with it (no crash). Second,
+a completion notification from a scratch Store import had hidden a real direct
+edition's widgets. In the isolated copy, a notification naming another library
+is now ignored, and one naming its own library shows the removal sheet without
+crashing.
+
 Remaining manual migration checks: run **Move to App Store…** from a real
 direct build with the Store app installed, and again with it not installed
 (the handoff should follow the Store app's first launch), confirm the removal

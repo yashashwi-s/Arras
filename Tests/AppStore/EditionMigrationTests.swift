@@ -326,6 +326,16 @@ final class EditionMigrationTests: XCTestCase {
                                    object: EditionMigrationCoordinator.encodeCompletedPayload(totalItems: 15, skippedItems: 2), userInfo: nil)
         XCTAssertEqual(EditionMigrationCoordinator.parseCompletedTotalItems(from: partial), 15)
         XCTAssertEqual(EditionMigrationCoordinator.parseCompletedSkippedItems(from: partial), 2)
+        XCTAssertNil(EditionMigrationCoordinator.parseCompletedSourcePath(from: partial))
+
+        let library = "/Users/someone/Library/Application Support/PhotoWidget;odd"
+        let sourced = Notification(name: EditionMigrationCoordinator.migrationCompletedNotification,
+                                   object: EditionMigrationCoordinator.encodeCompletedPayload(totalItems: 4, skippedItems: 1, sourcePath: library), userInfo: nil)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedTotalItems(from: sourced), 4)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedSkippedItems(from: sourced), 1)
+        XCTAssertEqual(EditionMigrationCoordinator.parseCompletedSourcePath(from: sourced), library)
+        XCTAssertTrue(EditionMigrationCoordinator.isSameLibrary(library + "/", as: URL(fileURLWithPath: library, isDirectory: true)))
+        XCTAssertFalse(EditionMigrationCoordinator.isSameLibrary("/private/tmp/scratch-library", as: URL(fileURLWithPath: library, isDirectory: true)))
 
         let folder = root.appendingPathComponent("Handed Off Library", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
