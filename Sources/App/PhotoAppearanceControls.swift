@@ -88,9 +88,8 @@ extension PhotoManager {
             item.filmLab = settings
             if settings != nil {
                 item.frameMaterial = nil
-                if item.subjectEffect?.mode == .cutoutSticker {
-                    item.subjectEffect = nil
-                }
+                // Prints are flat paper; cutouts and 3D depth treat the photo as an object.
+                item.subjectEffect = nil
             }
         }
         syncDesktopDecorationsAndFilmScheduler()
@@ -100,9 +99,9 @@ extension PhotoManager {
         editAppearance(id) { item in
             if let settings, settings.isActive {
                 item.subjectEffect = settings
+                item.filmLab = nil
                 if settings.mode == .cutoutSticker {
                     item.frameMaterial = nil
-                    item.filmLab = nil
                 }
             } else {
                 item.subjectEffect = nil

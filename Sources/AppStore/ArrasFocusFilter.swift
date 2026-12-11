@@ -163,7 +163,7 @@ struct ArrasFocusFilter: SetFocusFilterIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard ArrasProStore.shared.hasProAccess else {
+        guard ArrasProStore.shared.hasAccess(to: .feature(.smartSetups)) else {
             return .result()
         }
         SetupAutomationController.shared.applyFocusFilter(

@@ -247,6 +247,35 @@ actor SubjectCutoutEngine {
 
     // MARK: - Sticker Margin Geometry
 
+    /// An opaque-black mask of a rendered sticker's body (subject plus outline) without its
+    /// soft drop shadow. The shadow is composited at no more than 32% alpha, so a short alpha
+    /// ramp between 40% and 60% keeps the die-cut edge antialiased and drops the shadow.
+    nonisolated static func stickerSilhouetteMask(from sticker: CGImage) -> CGImage? {
+        let width = sticker.width, height = sticker.height
+        guard width > 0, height > 0, width * height <= 64_000_000 else { return nil }
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        let drew: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: bytesPerRow, space: space, bitmapInfo: info) else { return false }
+            ctx.draw(sticker, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drew else { return nil }
+        // Black with the ramped alpha; premultiplied black stays zero in every colour channel.
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = Int(pixels[i + 3])
+            pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0
+            pixels[i + 3] = UInt8(max(0, min(255, (a - 102) * 5)))
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                       space: space, bitmapInfo: CGBitmapInfo(rawValue: info),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
     /// Symmetric outward expansion in points required so sticker outlines and drop shadows
     /// never clip when a subject touches any edge of the source photo.
     nonisolated static func stickerContentExpansionPoints(outlineWidth: CGFloat, shadowBlur: CGFloat) -> CGFloat {
@@ -621,34 +650,44 @@ actor SubjectCutoutEngine {
         return renderNSImage(blendAlpha(src, over: CIImage.clear.cropped(to: ext), mask: alpha).cropped(to: ext), extent: ext, displaySize: displaySize ?? CGSize(width: cgImage.width, height: cgImage.height))
     }
 
-    /// Synthesizes an opaque softly filled background behind the subject silhouette so
-    /// 3D parallax shifts never expose harsh seams or double edges.
+    /// The plate behind the 3D foreground. The subject's hole is filled only from background
+    /// pixels (normalized convolution at several scales), and the hole is grown past the mask's
+    /// soft fringe first. Blending a blurred copy of the whole photo, subject included, made light
+    /// fur or hair bleed into the plate and show as a glow around the shifted subject.
     nonisolated static func renderBackgroundImage(from cgImage: CGImage, mask: CGImage, displaySize: CGSize? = nil) -> NSImage? {
         guard cgImage.width > 0, cgImage.height > 0, mask.width > 0, mask.height > 0 else { return nil }
         let src = CIImage(cgImage: cgImage), ext = src.extent, minDim = min(ext.width, ext.height)
+        let grow = Double(AppStoreGraphics.clamp(minDim * 0.014, min: 2, max: 12))
         let bgAlpha = normalizedGrayscaleMask(from: mask, targetExtent: ext)
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: grow]).cropped(to: ext)
             .applyingFilter("CIColorInvert").cropped(to: ext)
             .applyingFilter("CIMaskToAlpha").cropped(to: ext)
-
-        let expand = CGAffineTransform(translationX: ext.midX, y: ext.midY).scaledBy(x: 1.06, y: 1.06).translatedBy(x: -ext.midX, y: -ext.midY)
-        let expandedBase = src.clampedToExtent().transformed(by: expand)
-            .applyingGaussianBlur(sigma: Double(AppStoreGraphics.clamp(minDim * 0.025, min: 4, max: 18))).cropped(to: ext)
-
         let bgOnly = blendAlpha(src, over: CIImage.clear.cropped(to: ext), mask: bgAlpha).cropped(to: ext)
-        let blurredBg = bgOnly.applyingGaussianBlur(sigma: Double(AppStoreGraphics.clamp(minDim * 0.035, min: 6, max: 24))).cropped(to: ext)
-        let holeFill = colorMatrix(
-            blurredBg.unpremultiplyingAlpha(),
-            r: CIVector(x: 1, y: 0, z: 0, w: 0),
-            g: CIVector(x: 0, y: 1, z: 0, w: 0),
-            b: CIVector(x: 0, y: 0, z: 1, w: 0),
-            a: CIVector(x: 0, y: 0, z: 0, w: 4)
-        )
-            .applyingFilter("CIColorClamp", parameters: ["inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0), "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)])
-            .premultiplyingAlpha().cropped(to: ext)
 
-        let finalBG = bgOnly.composited(over: holeFill).composited(over: expandedBase).cropped(to: ext)
+        // Blurring premultiplied background and dividing by its blurred coverage averages only
+        // background colours; any coverage at all is then made opaque. CIColorMatrix already
+        // un-premultiplies its input (that division is the normalization), so the image must not
+        // be un-premultiplied first: dividing twice overflowed the fill to white.
+        func normalizedFill(_ fraction: CGFloat, min lo: CGFloat, max hi: CGFloat) -> CIImage {
+            let sigma = Double(AppStoreGraphics.clamp(minDim * fraction, min: lo, max: hi))
+            let blurred = bgOnly.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: ext)
+            return colorMatrix(
+                blurred,
+                r: CIVector(x: 1, y: 0, z: 0, w: 0),
+                g: CIVector(x: 0, y: 1, z: 0, w: 0),
+                b: CIVector(x: 0, y: 0, z: 1, w: 0),
+                a: CIVector(x: 0, y: 0, z: 0, w: 400)
+            )
+            .applyingFilter("CIColorClamp", parameters: ["inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0), "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)])
+            .cropped(to: ext)
+        }
+        let fine = normalizedFill(0.02, min: 4, max: 24)
+        let medium = normalizedFill(0.06, min: 10, max: 70)
+        let coarse = normalizedFill(0.18, min: 30, max: 220)
+        let finalBG = bgOnly.composited(over: fine).composited(over: medium).composited(over: coarse)
+            .cropped(to: ext)
             .clampedToExtent()
-            .applyingGaussianBlur(sigma: Double(AppStoreGraphics.clamp(minDim * 0.005, min: 1.2, max: 4.0)))
+            .applyingGaussianBlur(sigma: Double(AppStoreGraphics.clamp(minDim * 0.004, min: 1.0, max: 3.0)))
             .cropped(to: ext)
         return renderNSImage(finalBG, extent: ext, displaySize: displaySize ?? CGSize(width: cgImage.width, height: cgImage.height))
     }

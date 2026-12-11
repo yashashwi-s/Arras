@@ -56,6 +56,7 @@ final class ArrasProStore: ObservableObject {
         static let earlyBuyerCreditsGranted = "arras.pro.earlyBuyerCreditsGranted"
         static let proPurchaseCreditsGranted = "arras.pro.proPurchaseCreditsGranted"
         static let creditsBalance = "arras.pro.creditsBalance"
+        static let freeItems = "arras.pro.freeItems"
     }
 
     // MARK: - Types
@@ -90,6 +91,11 @@ final class ArrasProStore: ObservableObject {
     @Published private(set) var creditsBalance: Int
     /// Published mirror of `hasProAccess`, updated whenever an entitlement changes.
     @Published private(set) var cachedHasProAccess = false
+    /// Pro items currently open to everyone (bundled season default, then the remote list).
+    @Published private(set) var freeItems: FreeItemsConfig
+    /// Bumped whenever Pro access or the free set changes, so live widgets, decorations and
+    /// menus reconcile once for either cause.
+    @Published private(set) var entitlementRevision = 0
     @Published private(set) var statusMessage: String?
     @Published private(set) var errorMessage: String?
 
@@ -98,6 +104,7 @@ final class ArrasProStore: ObservableObject {
     private let calendar: Calendar
     private let openURL: @MainActor (URL) -> Bool
     private var transactionListenerTask: Task<Void, Never>?
+    private var freeItemsBoundaryTimer: Timer?
     /// True only in a local validation build of the developer's own copy.
     let isLocalBuildUnlocked: Bool
 
@@ -126,11 +133,64 @@ final class ArrasProStore: ObservableObject {
         self.hasSharedFramesSubscription = defaults.bool(forKey: DefaultsKey.hasSharedSubscription)
         self.isEarlyBuyer = defaults.bool(forKey: DefaultsKey.isEarlyBuyer)
         self.creditsBalance = max(0, defaults.integer(forKey: DefaultsKey.creditsBalance))
+        self.freeItems = defaults.data(forKey: DefaultsKey.freeItems).flatMap(FreeItemsConfig.decode) ?? .seasonDefault
         self.cachedHasProAccess = localBuildUnlock || hasPurchasedPro || isEarlyBuyer
+        scheduleFreeItemsBoundary()
     }
 
     deinit {
         transactionListenerTask?.cancel()
+        freeItemsBoundaryTimer?.invalidate()
+    }
+
+    // MARK: - Per-Item Access & Free Items
+
+    /// Whether `item` is usable: Pro unlocks everything, and the free list opens single items
+    /// or whole features to everyone.
+    func hasAccess(to item: ProItem) -> Bool {
+        hasProAccess || freeItems.includes(item, at: now())
+    }
+
+    func isFree(_ item: ProItem) -> Bool { freeItems.includes(item, at: now()) }
+
+    var activeFreeItems: [ProItem] { freeItems.activeItems(at: now()) }
+
+    /// Short badge text for an item that is free right now without Pro, such as
+    /// "Free until Jan 8". Nil when the item is not free or Pro already owns it.
+    func freeBadgeText(for item: ProItem) -> String? {
+        guard !hasProAccess, let until = freeItems.freeUntil(item, at: now()) else { return nil }
+        guard let until else { return "Free" }
+        let style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        // `until` is exclusive; show the last free day.
+        return "Free until \(until.addingTimeInterval(-1).formatted(style))"
+    }
+
+    /// Adopts a validated free list (from the remote file) and persists it for offline launches.
+    func applyFreeItems(_ config: FreeItemsConfig) {
+        guard config != freeItems else { return }
+        freeItems = config
+        if let data = config.encoded() { defaults.set(data, forKey: DefaultsKey.freeItems) }
+        scheduleFreeItemsBoundary()
+        entitlementRevision &+= 1
+    }
+
+    /// Re-evaluates time-boxed entries (for example Snow ending after the holidays).
+    func refreshFreeItemsWindow() {
+        scheduleFreeItemsBoundary()
+        entitlementRevision &+= 1
+    }
+
+    private func scheduleFreeItemsBoundary() {
+        freeItemsBoundaryTimer?.invalidate()
+        freeItemsBoundaryTimer = nil
+        guard let boundary = freeItems.nextBoundary(after: now()) else { return }
+        let delay = max(1, boundary.timeIntervalSince(now()))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshFreeItemsWindow() }
+        }
+        timer.tolerance = min(60, delay * 0.05)
+        RunLoop.main.add(timer, forMode: .common)
+        freeItemsBoundaryTimer = timer
     }
 
     // MARK: - Derived Entitlements
@@ -143,7 +203,10 @@ final class ArrasProStore: ObservableObject {
 
     private func recomputeProAccess() {
         let next = hasProAccess
-        if cachedHasProAccess != next { cachedHasProAccess = next }
+        if cachedHasProAccess != next {
+            cachedHasProAccess = next
+            entitlementRevision &+= 1
+        }
     }
 
     nonisolated static func isTwentyPercentDiscountActive(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -236,6 +299,7 @@ final class ArrasProStore: ObservableObject {
             await self?.refreshEntitlements()
             await self?.loadProducts()
         }
+        FreeItemsRemote.shared.start(store: self)
     }
 
     func loadProducts() async {

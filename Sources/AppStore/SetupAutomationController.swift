@@ -88,7 +88,7 @@ final class SetupAutomationController: ObservableObject {
         calendar: Calendar = .autoupdatingCurrent
     ) {
         self.defaults = defaults
-        self.hasProAccessProvider = hasProAccessProvider ?? { ArrasProStore.shared.hasProAccess }
+        self.hasProAccessProvider = hasProAccessProvider ?? { ArrasProStore.shared.hasAccess(to: .feature(.smartSetups)) }
         self.currentAppearanceProvider = currentAppearanceProvider ?? { Self.appearanceCondition(for: NSApp?.effectiveAppearance) }
         self.now = now
         self.calendar = calendar

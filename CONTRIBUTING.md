@@ -1204,3 +1204,28 @@ The public downloads match the receipt. The updater feed was published in
 [43472957658](https://github.com/yashashwi-s/Arras/actions/runs/43472957658)
 was canceled after publication to avoid a second build of the same release.
 These checks did not replace a live 2.5.1 installation with 2.5.2.
+
+### App Store 2.6.0 polish verification — 11 December 2026
+
+On `feat/appstore-freemium-pro`, the `ArrasAppStoreTests` bundle passed 182 of
+182 tests and the direct `Arras` scheme built. The documentation, product
+metadata and script validators passed. New coverage includes the free-items
+list (identifiers, date windows, rejection of malformed or future-version
+files, persistence, the bounded remote load and the repository file matching
+the bundled default), per-item access, starter examples, the double-click Flip
+Over default, the sticker-back silhouette, the depth-plate hole fill, Googly
+Eyes remapping for cropped frames and photo-booth panels, the screenshot
+overlay coverage rule, Monsoon rain after a pause, and adding a previous
+library to a non-empty one.
+
+Frame materials were reviewed from rendered contact sheets on light and dark
+backdrops. The built app's AppIntents metadata exports `ArrasFocusFilter` with
+the system Focus configuration protocol and both parameters.
+
+Remaining manual checks before App Review: turn a Focus with an Arras filter
+on and off in System Settings, flip a sticker cutout on the desktop, take a
+screenshot with Googly Eyes and 3D Depth visible, switch Monsoon rain off and
+on, run Import Existing Arras Library… into a non-empty library, and confirm
+the Free badges with a non-Pro build (local `--app-store` builds unlock Pro, so
+they show no badges). `free-items.json` must be on `main` before the remote
+list can load; until then the bundled list applies.

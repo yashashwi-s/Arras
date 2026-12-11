@@ -79,9 +79,9 @@ enum FrameMaterialStyle: String, Codable, CaseIterable, Identifiable {
     private var metadata: (name: String, detail: String) {
         switch self {
         case .none: ("None", "Use your standard border and mat.")
-        case .walnut: ("Walnut", "Warm dark walnut wood frame with beveled edge.")
-        case .brass: ("Brass", "Brushed brass moulding with subtle metallic sheen.")
-        case .galleryWhite: ("Gallery white", "Deep matte white museum box frame.")
+        case .walnut: ("Walnut", "Rounded walnut moulding around a linen mat.")
+        case .brass: ("Brass", "Polished brass moulding with a dark inner liner.")
+        case .galleryWhite: ("Gallery white", "Slim white frame around a wide museum mat.")
         case .filmNegativeStrip: ("Film-negative strip", "35mm celluloid border with sprocket holes.")
         case .postageStamp: ("Postage stamp", "Perforated stamp margin around the photo.")
         case .tornPaper: ("Torn paper", "Hand-torn deckled paper border.")
@@ -480,4 +480,144 @@ enum ArrasProFeature: String, Identifiable, CaseIterable {
         case .smartSetups: ("Smart Setup Switching", "Automatically switch saved desktop setups for Light and Dark appearance, daytime and evening, or macOS Focus modes.")
         }
     }
+}
+
+// MARK: - Free Items (App Store edition)
+
+/// One Pro item that the free list can open to everyone without an app update.
+enum ProItem: Hashable {
+    case feature(ArrasProFeature)
+    case decoration(DesktopDecorationKind)
+    case frameMaterial(FrameMaterialStyle)
+    case hangingHardware(HangingHardwareKind)
+    case filmStock(FilmStockKind)
+    case googlyStyle(GooglyEyeStyle)
+    case subjectEffect(SubjectEffectMode)
+
+    /// The feature an individual item belongs to. Freeing a feature frees all of its items.
+    var feature: ArrasProFeature {
+        switch self {
+        case .feature(let feature): feature
+        case .decoration: .decorations
+        case .frameMaterial: .frameMaterials
+        case .hangingHardware: .hangingFrames
+        case .filmStock: .filmLab
+        case .googlyStyle: .googlyEyesStyles
+        case .subjectEffect: .subjectCutoutAndParallax
+        }
+    }
+
+    /// Stable identifier used in `free-items.json`, such as `decoration.snow`.
+    var identifier: String {
+        switch self {
+        case .feature(let value): "feature.\(value.rawValue)"
+        case .decoration(let value): "decoration.\(value.rawValue)"
+        case .frameMaterial(let value): "frameMaterial.\(value.rawValue)"
+        case .hangingHardware(let value): "hangingHardware.\(value.rawValue)"
+        case .filmStock(let value): "filmStock.\(value.rawValue)"
+        case .googlyStyle(let value): "googlyStyle.\(value.rawValue)"
+        case .subjectEffect(let value): "subjectEffect.\(value.rawValue)"
+        }
+    }
+
+    init?(identifier: String) {
+        let parts = identifier.split(separator: ".", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        let value = parts[1]
+        switch parts[0] {
+        case "feature": guard let v = ArrasProFeature(rawValue: value) else { return nil }; self = .feature(v)
+        case "decoration": guard let v = DesktopDecorationKind(rawValue: value), v != .none else { return nil }; self = .decoration(v)
+        case "frameMaterial": guard let v = FrameMaterialStyle(rawValue: value), v != .none else { return nil }; self = .frameMaterial(v)
+        case "hangingHardware": guard let v = HangingHardwareKind(rawValue: value), v != .none else { return nil }; self = .hangingHardware(v)
+        case "filmStock": guard let v = FilmStockKind(rawValue: value) else { return nil }; self = .filmStock(v)
+        case "googlyStyle": guard let v = GooglyEyeStyle(rawValue: value), v != .classic else { return nil }; self = .googlyStyle(v)
+        case "subjectEffect": guard let v = SubjectEffectMode(rawValue: value), v != .none else { return nil }; self = .subjectEffect(v)
+        default: return nil
+        }
+    }
+}
+
+/// Which Pro items are free right now. The App Store edition ships `seasonDefault` and replaces
+/// it with `free-items.json` from the public repository, so the free set changes without an
+/// update. Unknown identifiers are ignored so an older app never rejects a newer list.
+struct FreeItemsConfig: Codable, Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
+        var item: String
+        var from: Date?
+        var until: Date?
+    }
+
+    static let currentVersion = 1
+    static let maximumEntries = 200
+
+    var version: Int
+    var free: [Entry]
+
+    func includes(_ item: ProItem, at date: Date) -> Bool {
+        let ids: Set<String> = [item.identifier, ProItem.feature(item.feature).identifier]
+        return free.contains { entry in
+            ids.contains(entry.item)
+                && (entry.from.map { date >= $0 } ?? true)
+                && (entry.until.map { date < $0 } ?? true)
+        }
+    }
+
+    /// The next instant an entry starts or ends, so access is reconciled exactly then.
+    func nextBoundary(after date: Date) -> Date? {
+        free.flatMap { [$0.from, $0.until] }.compactMap { $0 }.filter { $0 > date }.min()
+    }
+
+    /// When a currently free item stops being free. `.some(nil)` means free with no end date;
+    /// `nil` means it is not free right now.
+    func freeUntil(_ item: ProItem, at date: Date) -> Date?? {
+        let ids: Set<String> = [item.identifier, ProItem.feature(item.feature).identifier]
+        let active = free.filter { entry in
+            ids.contains(entry.item)
+                && (entry.from.map { date >= $0 } ?? true)
+                && (entry.until.map { date < $0 } ?? true)
+        }
+        guard !active.isEmpty else { return nil }
+        if active.contains(where: { $0.until == nil }) { return .some(nil) }
+        return .some(active.compactMap(\.until).max())
+    }
+
+    /// Items currently free, for the Pro sheet and Settings.
+    func activeItems(at date: Date) -> [ProItem] {
+        var seen = Set<String>()
+        return free.compactMap { entry -> ProItem? in
+            guard (entry.from.map { date >= $0 } ?? true), (entry.until.map { date < $0 } ?? true),
+                  seen.insert(entry.item).inserted else { return nil }
+            return ProItem(identifier: entry.item)
+        }
+    }
+
+    static func decode(_ data: Data) -> FreeItemsConfig? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let config = try? decoder.decode(FreeItemsConfig.self, from: data),
+              config.version == currentVersion, config.free.count <= maximumEntries else { return nil }
+        return config
+    }
+
+    func encoded() -> Data? {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return try? encoder.encode(self)
+    }
+
+    /// Bundled launch season: Snow through Orthodox Christmas, two frame materials, the
+    /// classic instant film stock and washi tape. Matches `free-items.json` at release.
+    static let seasonDefault: FreeItemsConfig = {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let snowEnds = utc.date(from: DateComponents(year: 2027, month: 1, day: 8))
+        return FreeItemsConfig(version: currentVersion, free: [
+            Entry(item: "decoration.snow", until: snowEnds),
+            Entry(item: "frameMaterial.galleryWhite"),
+            Entry(item: "frameMaterial.walnut"),
+            Entry(item: "filmStock.classicInstant"),
+            Entry(item: "hangingHardware.washiTape"),
+        ])
+    }()
 }

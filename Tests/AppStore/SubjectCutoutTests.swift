@@ -640,4 +640,74 @@ final class SubjectCutoutTests: XCTestCase {
     private func countPixels(in bytes: [UInt8], minAlpha: UInt8) -> Int {
         stride(from: 3, to: bytes.count, by: 4).reduce(0) { $0 + (bytes[$1] >= minAlpha ? 1 : 0) }
     }
+
+    // MARK: - Effect Coherence
+
+    func testDepthPlateFillsTheSubjectHoleWithBackgroundNotSubjectColour() throws {
+        // Mid-grey backdrop with a white subject: the old fill bled the subject (and overflowed
+        // to white), which showed as a glow around the shifting 3D foreground.
+        let size = 200
+        let space = CGColorSpaceCreateDeviceRGB()
+        let photo = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        photo.setFillColor(CGColor(red: 0.45, green: 0.45, blue: 0.45, alpha: 1))
+        photo.fill(CGRect(x: 0, y: 0, width: size, height: size))
+        photo.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        photo.fill(CGRect(x: 60, y: 60, width: 80, height: 80))
+        let mask = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        mask.setFillColor(gray: 0, alpha: 1)
+        mask.fill(CGRect(x: 0, y: 0, width: size, height: size))
+        mask.setFillColor(gray: 1, alpha: 1)
+        mask.fill(CGRect(x: 60, y: 60, width: 80, height: 80))
+
+        let plate = try XCTUnwrap(SubjectCutoutEngine.renderBackgroundImage(
+            from: try XCTUnwrap(photo.makeImage()), mask: try XCTUnwrap(mask.makeImage())))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(plate.tiffRepresentation)))
+        // Compare with the plate's own backdrop so the result does not depend on the display
+        // profile that Device RGB resolves to on this Mac.
+        func red(_ x: Int, _ y: Int) throws -> CGFloat {
+            try XCTUnwrap(rep.colorAt(x: x * rep.pixelsWide / size, y: y * rep.pixelsHigh / size)?.usingColorSpace(.sRGB)).redComponent
+        }
+        let backdrop = try red(12, 12)
+        XCTAssertLessThan(backdrop, 0.8, "The backdrop sample must be the grey, not the subject")
+        for point in [(100, 100), (64, 100), (136, 100), (100, 64)] {
+            XCTAssertEqual(try red(point.0, point.1), backdrop, accuracy: 0.06, "Hole at \(point) must take the backdrop colour")
+        }
+    }
+
+    func testCroppedSlotsMoveEyesOntoTheVisibleSubjectAndDropCroppedOnes() {
+        let pair = DetectedEyePair(leftEyeCenter: CGPoint(x: 0.40, y: 0.60), rightEyeCenter: CGPoint(x: 0.55, y: 0.60), baseDiameter: 0.10)
+        // A wide 400x200 image aspect-filled into a 200x200 slot shows its middle half.
+        let slot = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let image = CGRect(x: -100, y: 0, width: 400, height: 200)
+        let centred = DetectedEyePair.remapped([pair], imageFrame: image, visibleRect: slot)
+        XCTAssertEqual(centred.count, 1)
+        XCTAssertEqual(centred[0].leftEyeCenter.x, 0.30, accuracy: 0.001)
+        XCTAssertEqual(centred[0].rightEyeCenter.x, 0.60, accuracy: 0.001)
+        XCTAssertEqual(centred[0].leftEyeCenter.y, 0.60, accuracy: 0.001)
+        XCTAssertEqual(centred[0].baseDiameter, 0.10, accuracy: 0.001, "Diameter stays relative to the slot's short side")
+        // A focal point that crops the subject out drops the eyes instead of drawing them over a neighbour.
+        let croppedOut = CGRect(x: -200, y: 0, width: 400, height: 200)
+        XCTAssertTrue(DetectedEyePair.remapped([pair], imageFrame: croppedOut, visibleRect: slot).isEmpty)
+        // An uncropped slot keeps the original pairs exactly.
+        XCTAssertEqual(DetectedEyePair.remapped([pair], imageFrame: slot, visibleRect: slot), [pair])
+    }
+
+    func testPhotoBoothEyesLandInsideEveryPanelNotTheGutters() {
+        let outer = CGSize(width: 520, height: 420)
+        let frames = FilmLabEngine.primaryImageFrames(for: outer, stock: .photoBoothStrip, imageSize: CGSize(width: 1200, height: 900))
+        XCTAssertEqual(frames.count, 4)
+        let print = CGRect(origin: .zero, size: outer)
+        let pair = DetectedEyePair(leftEyeCenter: CGPoint(x: 0.45, y: 0.70), rightEyeCenter: CGPoint(x: 0.55, y: 0.70), baseDiameter: 0.08)
+        let placed = frames.flatMap { DetectedEyePair.remapped([pair], imageFrame: $0.imageFrame, visibleRect: $0.panel, container: print) }
+        XCTAssertEqual(placed.count, 4, "One pair per booth frame")
+        for (eyes, frame) in zip(placed, frames) {
+            let left = CGPoint(x: eyes.leftEyeCenter.x * outer.width, y: eyes.leftEyeCenter.y * outer.height)
+            XCTAssertTrue(frame.panel.contains(left), "Eyes must sit inside their own panel")
+        }
+        // With extra strip photos only the panels showing the primary photo get its eyes.
+        XCTAssertEqual(FilmLabEngine.primaryImageFrames(for: outer, stock: .photoBoothStrip,
+                                                        imageSize: CGSize(width: 1200, height: 900), extraImageCount: 1).count, 2)
+    }
 }

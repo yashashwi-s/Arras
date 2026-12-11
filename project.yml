@@ -168,6 +168,7 @@ targets:
       - path: Tests/AppStore/BackNoteAndFilmCaptionTests.swift
       - path: Tests/AppStore/SetupAutomationTests.swift
       - path: Tests/AppStore/StarterExamplesAppStoreTests.swift
+      - path: Tests/AppStore/FreeItemsTests.swift
     dependencies:
       - target: ArrasAppStore
     settings:

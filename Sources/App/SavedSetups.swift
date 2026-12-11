@@ -307,12 +307,12 @@ struct SavedSetupsView: View {
                 HStack(spacing: 6) {
                     Text("Switch Automatically")
                         .font(.subheadline.weight(.semibold))
-                    if !proStore.hasProAccess {
+                    if !proStore.hasAccess(to: .feature(.smartSetups)) {
                         ProBadge()
                             .accessibilityHidden(true)
                     }
                     Spacer(minLength: 0)
-                    if proStore.hasProAccess && setupAutomation.configuration.hasActiveRule {
+                    if proStore.hasAccess(to: .feature(.smartSetups)) && setupAutomation.configuration.hasActiveRule {
                         Text("Active")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -320,7 +320,7 @@ struct SavedSetupsView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel(proStore.hasProAccess ? "Switch Automatically" : "Switch Automatically, Arras Pro")
+            .accessibilityLabel(proStore.hasAccess(to: .feature(.smartSetups)) ? "Switch Automatically" : "Switch Automatically, Arras Pro")
             .accessibilityIdentifier("saved-setups-automation-disclosure")
             #endif
             Divider()

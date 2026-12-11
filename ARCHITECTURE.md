@@ -35,11 +35,12 @@ Compiled only in the primary `ArrasAppStore` target (`ARRAS_APP_STORE`):
 | Area | Owners and responsibility |
 | --- | --- |
 | Entitlements and StoreKit | `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` purchases (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro + 4 credits) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
+| Free items | `ProItem` and `FreeItemsConfig` (`FeatureModels.swift`) name individual Pro items (`decoration.snow`, `frameMaterial.walnut`, or a whole `feature.*`) and their optional half-open `from`/`until` UTC window. `ArrasProStore.hasAccess(to:)` is the only access check for a Pro item: Pro, or the item being on the current free list. `FreeItemsRemote.swift` replaces the bundled `seasonDefault` with the repository's `free-items.json` (kept equal to `seasonDefault` at release by a test) and the store schedules a timer at the next window boundary. Every change bumps `entitlementRevision`, which `AppDelegate` observes to refresh widgets, decorations and menus. Locked settings stay saved and render plainly; nothing is removed when an item stops being free. |
 | Googly Eyes | `GooglyEyesEngine.swift` owns on-device Apple Vision face and pet detection (`GooglyEyesFaceDetector`), `CALayer` eye overlays (`GooglyEyesOverlayController`) and an active-only cursor tracker. |
 | Pro frames and hanging | `FrameMaterialRenderer.swift` owns bounded-cache procedural rendering and silhouette masks for all 6 frame materials. `HangingFrameOverlay.swift` owns all 5 hanging hardware styles, top clearance, deterministic crooked tilt and damped `CAKeyframeAnimation` release swing. |
 | Film Lab | `FilmLabEngine.swift` owns Core Image stock grading, chemical development progression across all 6 stocks and 3 speeds, drag-shake boost detection and an active-only development scheduler. |
-| Desktop Decorations | `DesktopDecorationsController.swift` and `DesktopDecorationsView.swift` own per-screen click-through overlay panels for all 8 seasonal/festival decorations, live widget-frame collision/settling, cursor brush-off and Preferences controls. |
-| Sandbox migration and system bridges | `EditionMigrationSheet.swift` and `SandboxLibraryImport.swift` own security-scoped direct-library import, per-item validation and linked-source reconnection. `AppStoreUpdates.swift`, `AppStoreReviewPrompt.swift`, `ScreenRegionCapture.swift` and `PrivacyInfo.xcprivacy` own Apple updates, rating prompts, ScreenCaptureKit capture and the **Data Not Collected** privacy manifest. |
+| Desktop Decorations | `DesktopDecorationsController.swift` owns per-screen click-through overlay panels for all 8 seasonal/festival decorations, live widget-frame collision/settling and cursor brush-off. Emitter `beginTime` values use the scene layer's own clock (`sceneLocalTime()`), because a paused-then-resumed scene has a shifted local time and a host-time `beginTime` would start the emitter in the future. `DesktopDecorationsView.swift` and `DecorationsTabView.swift` own the dedicated Settings tab with per-decoration access and Free badges. |
+| Sandbox migration and system bridges | `EditionMigrationSheet.swift` and `SandboxLibraryImport.swift` own security-scoped direct-library import, per-item validation and linked-source reconnection. A direct copy goes only into an empty Store library; for a non-empty one, `EditionMigrationImporter.packageLibraryForMerge` validates the selected folder and writes a temporary `.arras` archive that goes through the normal backup preflight and selection (`LayoutArchiveImportFlow`, which deletes the temporary archive afterwards). `AppStoreUpdates.swift`, `AppStoreReviewPrompt.swift`, `ScreenRegionCapture.swift` and `PrivacyInfo.xcprivacy` own Apple updates, rating prompts, ScreenCaptureKit capture and the **Data Not Collected** privacy manifest. |
 | Planned later-release UI (not live in 2.6.0) | `CreditsConsentSheet.swift` and `SharedFramesView.swift` hold pre-upload consent and Shared Frames UI/models staged for later App Store releases; neither feature performs live uploads or network relay in 2.6.0. |
 
 ## Persistence and compatibility
@@ -330,6 +331,10 @@ conferencing/fullscreen detection remains a separate heuristic.
   single shared tolerant timer firing one-shot blinks (no infinite Core
   Animation loops). Film Lab ticks only for visible, unpaused prints
   (`0 < progress < 1`) and renders one catch-up frame on resume.
+- Window coverage ignores the system screenshot overlay (`screencapture`,
+  `screencaptureui`, Screenshot): a display-sized window above the screen-saver
+  level from those owners is a capture UI, not an app covering the desktop, and
+  counting it froze Googly Eyes and 3D Depth during every screenshot.
 - Desktop Decorations use one click-through panel per display. String lights,
   diyas, Holi dust, cobwebs and rain streaks animate on the render server with
   no app-side frame loop; snow, petals, leaves and rain droplets step pooled
@@ -337,7 +342,8 @@ conferencing/fullscreen detection remains a separate heuristic.
   `.serious` thermal pressure). Motion pauses only when every panel is fully
   occluded, the screen sleeps or locks, Reduce Motion is on, thermal pressure is
   `.critical`, or presence hiding applies; partial photo coverage never pauses
-  them. Off or non-Pro tears down all panels, links and pointer taps.
+  them. Off, or a decoration this Mac cannot use (not Pro and not on the free
+  list), tears down all panels, links and pointer taps.
 - `PhotoManager.syncDesktopDecorationTargets` sends `DecorationTarget`s keyed by
   photo ID, with the rendered tilt, corner radius and cutout-sticker state, on
   every `onPhotoFrameChanged`, including each live drag step. Settled snow is

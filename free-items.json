@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "free": [
+    { "item": "decoration.snow", "until": "2027-01-08T00:00:00Z" },
+    { "item": "frameMaterial.galleryWhite" },
+    { "item": "frameMaterial.walnut" },
+    { "item": "filmStock.classicInstant" },
+    { "item": "hangingHardware.washiTape" }
+  ]
+}

@@ -126,8 +126,27 @@ enum StarterExample: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The exact Pro items this example applies, so a free-listed one (such as the classic
+    /// instant film stock) can be added without Pro.
+    var requiredProItems: [ProItem] {
+        switch self {
+        case .minimal, .polaroid, .galleryWall, .moodboard, .animated, .rotatingSpace, .googlyEyes:
+            []
+        case .instantFilmNote:
+            [.filmStock(.classicInstant)]
+        case .hangingFrame:
+            [.hangingHardware(.pushpin), .frameMaterial(.galleryWhite)]
+        case .stickerCutout:
+            [.subjectEffect(.cutoutSticker)]
+        }
+    }
+
     func requiresProPreview(hasProAccess: Bool) -> Bool {
-        requiredProFeature != nil && !hasProAccess
+        requiresProPreview { _ in hasProAccess }
+    }
+
+    func requiresProPreview(access: (ProItem) -> Bool) -> Bool {
+        requiredProItems.contains { !access($0) }
     }
     #endif
     var isGrouped: Bool { self == .galleryWall || self == .moodboard }
@@ -318,6 +337,7 @@ extension PhotoManager {
                 if case .animated = content { item.media = PhotoMedia(kind: .animatedImage) }
                 for url in urls { item.mediaFidelity[url.lastPathComponent] = .transformed }
                 example.configure(&item, index: index)
+                if item.spaceImageFilenames.isEmpty { item.clickAction = .newWidgetDefault(isVideo: false) }
                 item.stackOrder = stackBase + index + 1
                 item.collageParentID = parent?.id
                 item.cornerRadius *= scale
@@ -451,7 +471,7 @@ struct StarterExamplesView: View {
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 #if ARRAS_APP_STORE
-                                if example.requiresProPreview(hasProAccess: proStore.hasProAccess) {
+                                if example.requiresProPreview(access: proStore.hasAccess(to:)) {
                                     ProBadge()
                                 }
                                 #endif
@@ -491,7 +511,7 @@ struct StarterExamplesView: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text(selected.title).font(.system(size: 20, weight: .semibold))
                         #if ARRAS_APP_STORE
-                        if selected.requiresProPreview(hasProAccess: proStore.hasProAccess) {
+                        if selected.requiresProPreview(access: proStore.hasAccess(to:)) {
                             ProBadge()
                         }
                         #endif
@@ -541,7 +561,7 @@ struct StarterExamplesView: View {
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             #if ARRAS_APP_STORE
-            if selected.requiresProPreview(hasProAccess: proStore.hasProAccess) {
+            if selected.requiresProPreview(access: proStore.hasAccess(to:)) {
                 Button("Preview…") {
                     proPreviewExample = selected
                 }
@@ -591,7 +611,7 @@ struct StarterExamplesView: View {
 
     private func sidebarAccessibilityLabel(for example: StarterExample) -> String {
         #if ARRAS_APP_STORE
-        if example.requiresProPreview(hasProAccess: proStore.hasProAccess) {
+        if example.requiresProPreview(access: proStore.hasAccess(to:)) {
             return "\(example.title), Pro feature"
         }
         #endif

@@ -298,17 +298,17 @@ class PhotoManager: ObservableObject {
             WindowCoverageMonitor.shared.add(win)
         }
 
-        let hasPro = ArrasProStore.shared.cachedHasProAccess
+        let store = ArrasProStore.shared
         var pausedIDs: Set<UUID> = []
-        let developingItems: [(id: UUID, settings: FilmLabSettings)] = hasPro
-            ? photos.compactMap { item in
-                guard let win = windows[item.id], win.isVisible, let film = item.filmLab else { return nil }
-                if win.effectsActivityDecision.isPaused {
-                    pausedIDs.insert(item.id)
-                }
-                return (item.id, film)
+        let developingItems: [(id: UUID, settings: FilmLabSettings)] = photos.compactMap { item in
+            guard let win = windows[item.id], win.isVisible, let film = item.filmLab,
+                  item.subjectEffect?.isActive != true,
+                  store.hasAccess(to: .filmStock(film.stock)) else { return nil }
+            if win.effectsActivityDecision.isPaused {
+                pausedIDs.insert(item.id)
             }
-            : []
+            return (item.id, film)
+        }
         FilmDevelopmentScheduler.shared.sync(items: developingItems, pausedIDs: pausedIDs)
     }
 
@@ -366,7 +366,9 @@ class PhotoManager: ObservableObject {
         } else {
             var settings = item.googlyEyes ?? GooglyEyesSettings()
             settings.isEnabled = true
-            if !ArrasProStore.shared.cachedHasProAccess {
+            if !ArrasProStore.shared.hasAccess(to: .feature(.googlyEyesStyles))
+                && (settings.style.requiresPro && !ArrasProStore.shared.hasAccess(to: .googlyStyle(settings.style))
+                    || abs(settings.scale - 1.0) > 0.01 || settings.irisColorHex.uppercased() != GooglyEyesSettings.defaultIrisColorHex) {
                 settings = GooglyEyesSettings(isEnabled: true, style: .classic)
             }
             setGooglyEyes(id, settings)
@@ -375,7 +377,7 @@ class PhotoManager: ObservableObject {
     }
 
     func toggleCutoutSticker(_ id: UUID) {
-        guard ArrasProStore.shared.cachedHasProAccess,
+        guard ArrasProStore.shared.hasAccess(to: .subjectEffect(.cutoutSticker)),
               let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
         if item.subjectEffect?.mode == .cutoutSticker {
             setSubjectEffect(id, nil)
@@ -388,7 +390,7 @@ class PhotoManager: ObservableObject {
     }
 
     func toggleDepthParallax(_ id: UUID) {
-        guard ArrasProStore.shared.cachedHasProAccess,
+        guard ArrasProStore.shared.hasAccess(to: .subjectEffect(.depthParallax)),
               let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
         if item.subjectEffect?.mode == .depthParallax {
             setSubjectEffect(id, nil)
@@ -401,7 +403,7 @@ class PhotoManager: ObservableObject {
     }
 
     func toggleInstantFilm(_ id: UUID) {
-        guard ArrasProStore.shared.cachedHasProAccess,
+        guard ArrasProStore.shared.hasAccess(to: .filmStock(.classicInstant)),
               let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
         if item.filmLab?.stock == .classicInstant {
             setFilmLab(id, nil)
@@ -419,7 +421,7 @@ class PhotoManager: ObservableObject {
     }
 
     func togglePushpinHangingFrame(_ id: UUID) {
-        guard ArrasProStore.shared.cachedHasProAccess,
+        guard ArrasProStore.shared.hasAccess(to: .hangingHardware(.pushpin)),
               let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else { return }
         if item.hangingFrame?.hardware == .pushpin {
             setHangingFrame(id, nil)
@@ -429,9 +431,11 @@ class PhotoManager: ObservableObject {
         AppDelegate.current?.rebuildMenu()
     }
 
+    /// Quick toggles for the effects this Mac can use right now: everything with Pro, and
+    /// whichever of these are on the free list without it.
     func makeProQuickEffectMenuItems(for id: UUID) -> [NSMenuItem] {
-        guard ArrasProStore.shared.cachedHasProAccess,
-              let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else {
+        let store = ArrasProStore.shared
+        guard let item = photos.first(where: { $0.id == id && $0.desktopCollage == nil }) else {
             return []
         }
 
@@ -471,7 +475,12 @@ class PhotoManager: ObservableObject {
         pushpin.representedObject = id
         pushpin.state = item.hangingFrame?.hardware == .pushpin ? .on : .off
 
-        return [cutout, depth, instantFilm, pushpin]
+        return [
+            (cutout, ProItem.subjectEffect(.cutoutSticker)),
+            (depth, .subjectEffect(.depthParallax)),
+            (instantFilm, .filmStock(.classicInstant)),
+            (pushpin, .hangingHardware(.pushpin)),
+        ].compactMap { store.hasAccess(to: $0.1) ? $0.0 : nil }
     }
 
     @objc private func toggleCutoutStickerFromMenu(_ sender: NSMenuItem) {
@@ -1035,6 +1044,7 @@ class PhotoManager: ObservableObject {
         if case .animated = content {
             item.media = PhotoMedia(kind: .animatedImage)
         }
+        item.clickAction = .newWidgetDefault(isVideo: false)
         // This API receives an NSImage rather than source bytes, and its storage path re-encodes
         // the image. Keep that distinction visible to archival exports instead of implying the
         // original file is still available.
@@ -1580,6 +1590,10 @@ class PhotoManager: ObservableObject {
             revealStoredMedia(id)
         case .copyPath:
             copyStoredMediaPath(id)
+        #if ARRAS_APP_STORE
+        case .flip:
+            toggleBackNoteFlip(id)
+        #endif
         }
     }
 

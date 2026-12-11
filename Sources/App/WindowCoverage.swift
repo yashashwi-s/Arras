@@ -6,6 +6,7 @@ struct CoverageWindow {
     let layer: Int
     let alpha: Double
     var ownerPID: pid_t? = nil
+    var ownerName: String? = nil
 }
 
 /// WindowServer lists windows front to back. Only geometry and process identity are used;
@@ -13,6 +14,11 @@ struct CoverageWindow {
 enum WindowCoveragePolicy {
     /// Interactive effects keep running until at least this share of the widget is hidden.
     static let mostlyHiddenFraction: CGFloat = 0.85
+
+    /// macOS screenshot and recording UI. Cmd-Shift-3/4/5 put a transparent, display-sized
+    /// `screencapture` window at layer ~1500 above everything (measured on macOS 27). Treating
+    /// it as a cover froze Googly Eyes and 3D Depth exactly while the user framed a screenshot.
+    static let captureOverlayOwners: Set<String> = ["screencapture", "screencaptureui", "Screenshot"]
 
     static func isCovered(
         windowID: Int,
@@ -68,6 +74,13 @@ enum WindowCoveragePolicy {
             // Desktop backgrounds/icon surfaces are not app content. Ignore invisible helper
             // windows, and mere edge contact, but pause for any actual app-window overlap.
             guard candidate.layer >= 0, candidate.alpha > 0.05 else { return false }
+            if let owner = candidate.ownerName, captureOverlayOwners.contains(owner) { return false }
+            // Display-sized windows above the screen-saver level are system overlays (capture
+            // crosshairs, accessibility zoom shields), not app content hiding the desktop.
+            if candidate.layer > Int(CGWindowLevelForKey(.screenSaverWindow)),
+               displayBounds.contains(where: { !$0.isEmpty && candidate.bounds.contains($0) }) {
+                return false
+            }
             // macOS can report an opaque, display-sized Dock helper above every widget even
             // when the desktop is visible. Exclude only that shell surface, not app panels
             // at the same level or the actual Dock strip. AppKit's occlusion signal still
@@ -166,7 +179,8 @@ final class WindowCoverageMonitor {
                   let layer = entry[kCGWindowLayer as String] as? Int else { return nil }
             return CoverageWindow(id: id, bounds: rect, layer: layer,
                                   alpha: entry[kCGWindowAlpha as String] as? Double ?? 1,
-                                  ownerPID: entry[kCGWindowOwnerPID as String] as? pid_t)
+                                  ownerPID: entry[kCGWindowOwnerPID as String] as? pid_t,
+                                  ownerName: entry[kCGWindowOwnerName as String] as? String)
         }
         for window in targets {
             guard let record = snapshot.first(where: { $0.id == window.windowNumber }) else {

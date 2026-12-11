@@ -105,7 +105,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             SetupAutomationController.shared.reconcileProAccess()
             // No `dropFirst`: StoreKit can resolve entitlement after widgets were built but
             // before this subscription exists, and that first value must still reach them.
-            proAccessCancellable = store.$cachedHasProAccess
+            // The revision changes with Pro ownership and with the free-items list, so a
+            // decoration or frame that becomes free (or stops being free) updates live.
+            proAccessCancellable = store.$entitlementRevision
                 .removeDuplicates()
                 .sink { [weak self] _ in
                     Task { @MainActor [weak self] in
@@ -837,7 +839,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         menu.addItem(decorationsItem)
 
         let proItem = NSMenuItem(
-            title: ArrasProStore.shared.hasProAccess ? "Arras Pro…" : "Try Arras Pro…",
+            title: ArrasProStore.shared.hasProAccess ? "Arras Pro…" : "Get Arras Pro…",
             action: #selector(showProSettings),
             keyEquivalent: ""
         )

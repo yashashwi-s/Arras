@@ -81,6 +81,41 @@ enum EditionMigrationImporter {
         })
     }
 
+    // MARK: - Adding to a Non-Empty Desktop
+
+    enum MergePackageResult: Sendable {
+        case ready(archive: URL, summary: EditionLibrarySummary)
+        case failed(headline: String, failures: [EditionMigrationItemFailure])
+    }
+
+    /// A desktop that already has widgets is never overwritten by a folder copy. Instead the
+    /// selected library is validated exactly as for an empty import, then packed into a
+    /// temporary `.arras` archive so the user picks widgets in the Import Backup merge flow.
+    static func packageLibraryForMerge(
+        from sourceDirectory: URL, temporaryParent: URL = FileManager.default.temporaryDirectory, version: String
+    ) -> MergePackageResult {
+        let container = temporaryParent.appendingPathComponent("ArrasLibraryMerge-" + UUID().uuidString, isDirectory: true)
+        switch validateAndPrepare(from: sourceDirectory, stagingParent: temporaryParent) {
+        case .failure(let error):
+            return .failed(headline: MigrationOfferPolicy.partialFailureHeadline, failures: error.failures)
+        case .success(let staged):
+            defer { try? FileManager.default.removeItem(at: staged.staging) }
+            do {
+                let data = try Data(contentsOf: staged.staging.appendingPathComponent("photos.json"))
+                let items = try JSONDecoder().decode([PhotoItem].self, from: data)
+                try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+                let archive = container.appendingPathComponent("Previous Arras Library.arras")
+                _ = try PhotoManager.writeLibraryArchive(items: items, storageDirectory: staged.staging,
+                                                         to: archive, version: version)
+                return .ready(archive: archive, summary: staged.summary)
+            } catch {
+                try? FileManager.default.removeItem(at: container)
+                return .failed(headline: MigrationOfferPolicy.partialFailureHeadline,
+                               failures: [EditionMigrationItemFailure(itemName: "Library transfer", reason: error.localizedDescription)])
+            }
+        }
+    }
+
     // MARK: - Validation & Commit Internals
 
     private static func canonicalURL(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
@@ -229,6 +264,7 @@ struct EditionMigrationSheet: View {
     @State private var reconnectedIDs: Set<UUID> = []
     @State private var reconnectingID: UUID?
     @State private var reconnectErrors: [UUID: String] = [:]
+    @State private var isPackagingMerge = false
 
     private enum Step: Equatable {
         case locate
@@ -257,9 +293,24 @@ struct EditionMigrationSheet: View {
     @ViewBuilder
     private var contentView: some View {
         if isAlreadyOccupied {
-            appIconHeader("This Library Already Has Widgets") {
-                Text(SandboxLibraryImport.ImportError.destinationNotEmpty.localizedDescription)
-                    .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            appIconHeader("Add Your Previous Arras Widgets") {
+                Text("This desktop already has widgets, so nothing here will be replaced. Choose your previous PhotoWidget folder, then pick which widgets to add alongside the ones you have.")
+                    .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                Text("~/Library/Application Support/PhotoWidget")
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 6).settingsSectionSurface()
+                caption("Saved setups stay in the previous app. Export them there as .arras backups to bring them over too.")
+                if isPackagingMerge {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        caption("Checking the library…")
+                    }
+                }
+                if let locateError {
+                    Label(locateError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("edition-migration-locate-error")
+                }
             }
         } else {
             switch step {
@@ -421,7 +472,11 @@ struct EditionMigrationSheet: View {
             }
             Spacer()
             if isAlreadyOccupied {
-                Button("Done", action: finishAndDismiss).keyboardShortcut(.defaultAction)
+                Button("Cancel", action: finishAndDismiss).keyboardShortcut(.cancelAction)
+                Button("Choose Library Folder…", action: chooseLibraryFolderToAdd)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(isPackagingMerge)
+                    .accessibilityIdentifier("edition-migration-add-folder-button")
             } else {
                 switch step {
                 case .locate:
@@ -480,6 +535,36 @@ struct EditionMigrationSheet: View {
             locateError = nil; step = .confirm(sourceURL: url, summary: summary)
         } else {
             locateError = "That folder doesn't contain a valid Arras library (photos.json). Choose the PhotoWidget folder in Application Support."
+        }
+    }
+
+    private func chooseLibraryFolderToAdd() {
+        guard let url = chooseDirectory(
+            prompt: "Continue", message: "Choose the PhotoWidget folder in ~/Library/Application Support.",
+            directoryURL: EditionMigrationCoordinator.directLibraryHintURL()
+        ) else { return }
+        guard EditionMigrationCoordinator.inspectLibrary(at: url) != nil else {
+            locateError = "That folder doesn't contain a valid Arras library (photos.json). Choose the PhotoWidget folder in Application Support."
+            return
+        }
+        locateError = nil
+        isPackagingMerge = true
+        let version = Constants.version
+        Task { @MainActor in
+            manager.beginMediaImport()
+            let result = await Task.detached(priority: .userInitiated) {
+                EditionMigrationImporter.packageLibraryForMerge(from: url, version: version)
+            }.value
+            manager.endMediaImport()
+            isPackagingMerge = false
+            switch result {
+            case .ready(let archive, _):
+                finishAndDismiss()
+                LayoutArchiveImportFlow.present(url: archive, manager: manager, onMenuUpdate: onMenuUpdate,
+                                                removeArchiveWhenDone: true)
+            case .failed(let headline, let failures):
+                locateError = ([headline] + failures.prefix(3).map { "\($0.itemName): \($0.reason)" }).joined(separator: "\n")
+            }
         }
     }
 

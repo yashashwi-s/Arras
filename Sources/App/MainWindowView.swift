@@ -7,7 +7,6 @@ final class SettingsNavigation: ObservableObject {
     @Published var selection: MainWindowView.Tab = .photos
     @Published var updatesRequest: UUID?
     #if ARRAS_APP_STORE
-    @Published var decorationsRequest: UUID?
     @Published var proRequest: UUID?
     #endif
     private var selectionRequest = UUID()
@@ -32,8 +31,7 @@ final class SettingsNavigation: ObservableObject {
     #if ARRAS_APP_STORE
     func showDecorations() {
         selectionRequest = UUID()
-        selection = .preferences
-        decorationsRequest = UUID()
+        selection = .decorations
     }
 
     func showPro() {
@@ -57,6 +55,9 @@ struct MainWindowView: View {
 
     enum Tab: Hashable {
         case photos, preferences, privacy
+        #if ARRAS_APP_STORE
+        case decorations
+        #endif
     }
 
     var body: some View {
@@ -65,6 +66,12 @@ struct MainWindowView: View {
                 ContentView(manager: manager, onMenuUpdate: onMenuUpdate)
                     .tabItem { Label("Photos", systemImage: "photo.on.rectangle") }
                     .tag(Tab.photos)
+
+                #if ARRAS_APP_STORE
+                DecorationsTabView(manager: manager, onMenuUpdate: onMenuUpdate)
+                    .tabItem { Label("Decorations", systemImage: "sparkles") }
+                    .tag(Tab.decorations)
+                #endif
 
                 PreferencesView(manager: manager, navigation: navigation, onMenuUpdate: onMenuUpdate)
                     .tabItem { Label("Preferences", systemImage: "gearshape") }

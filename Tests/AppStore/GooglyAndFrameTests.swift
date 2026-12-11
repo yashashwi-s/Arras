@@ -373,6 +373,29 @@ final class GooglyAndFrameTests: XCTestCase {
         XCTAssertEqual(coverage([]).hidden, 0)
     }
 
+    func testScreenshotOverlayNeverFreezesInteractiveEffects() {
+        let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let widget = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let photo = CoverageWindow(id: 1, bounds: widget, layer: -2147483602, alpha: 1)
+        // Measured Cmd-Shift-4 state: a display-sized `screencapture` window at layer 1498.
+        let crosshair = CoverageWindow(id: 9, bounds: display, layer: 1498, alpha: 1, ownerPID: 77, ownerName: "screencapture")
+        XCTAssertEqual(WindowCoveragePolicy.coveredFraction(windowID: 1, contentBounds: widget, windows: [crosshair, photo],
+                                                            displayBounds: [display]), 0)
+        XCTAssertFalse(WindowCoveragePolicy.isCovered(windowID: 1, contentBounds: widget, windows: [crosshair, photo],
+                                                      displayBounds: [display]))
+        // The floating thumbnail after a capture is UI chrome too.
+        let thumbnail = CoverageWindow(id: 10, bounds: widget.insetBy(dx: 20, dy: 20), layer: 1500, alpha: 1, ownerName: "screencaptureui")
+        XCTAssertFalse(WindowCoveragePolicy.isCovered(windowID: 1, contentBounds: widget, windows: [thumbnail, photo]))
+        // Any other display-sized overlay above the screen-saver level is ignored as well,
+        // while an ordinary maximised app window still hides the widget.
+        let shield = CoverageWindow(id: 11, bounds: display, layer: 2000, alpha: 1, ownerName: "SomeOverlay")
+        XCTAssertEqual(WindowCoveragePolicy.coveredFraction(windowID: 1, contentBounds: widget, windows: [shield, photo],
+                                                            displayBounds: [display]), 0)
+        let app = CoverageWindow(id: 12, bounds: display, layer: 0, alpha: 1, ownerName: "Safari")
+        XCTAssertEqual(WindowCoveragePolicy.coveredFraction(windowID: 1, contentBounds: widget, windows: [app, photo],
+                                                            displayBounds: [display]), 1)
+    }
+
     // MARK: - Frame Material Renderer
 
     func testFrameMaterialRendererProducesImagesAndMasksForAllSixMaterials() throws {

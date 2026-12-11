@@ -54,6 +54,37 @@ struct DetectedEyePair: Codable, Equatable, Sendable {
     static func clampDiameter(_ d: CGFloat) -> CGFloat {
         AppStoreGraphics.clampFinite(d, min: minimumDiameter, max: maximumDiameter, fallback: 0.12)
     }
+
+    /// Re-expresses pairs detected on the whole image in the coordinates of the visible slot.
+    /// Collage cells and fixed Spaces crop (or letterbox) the image, so placing eyes from
+    /// whole-image coordinates put them on the wrong spot, even between cells. Pairs whose eyes
+    /// are cropped out of the slot are dropped instead of being drawn over a neighbour.
+    /// `container` is the rectangle the result is normalized to; it defaults to the visible
+    /// slot and is the whole print when several Film Lab panels share one overlay.
+    static func remapped(_ pairs: [DetectedEyePair], imageFrame: CGRect, visibleRect: CGRect,
+                         container: CGRect? = nil) -> [DetectedEyePair] {
+        let box = container ?? visibleRect
+        guard imageFrame.width > 0, imageFrame.height > 0, visibleRect.width > 0, visibleRect.height > 0,
+              box.width > 0, box.height > 0 else { return pairs }
+        if container == nil, abs(imageFrame.minX - visibleRect.minX) < 0.5, abs(imageFrame.minY - visibleRect.minY) < 0.5,
+           abs(imageFrame.width - visibleRect.width) < 0.5, abs(imageFrame.height - visibleRect.height) < 0.5 {
+            return pairs
+        }
+        func absolute(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: imageFrame.minX + p.x * imageFrame.width, y: imageFrame.minY + p.y * imageFrame.height)
+        }
+        // Keep a small margin so an eye is never sliced by the slot edge.
+        let safe = visibleRect.insetBy(dx: visibleRect.width * 0.02, dy: visibleRect.height * 0.02)
+        let diameterScale = min(imageFrame.width, imageFrame.height) / min(box.width, box.height)
+        return pairs.compactMap { pair in
+            let left = absolute(pair.leftEyeCenter), right = absolute(pair.rightEyeCenter)
+            guard safe.contains(left), safe.contains(right) else { return nil }
+            return DetectedEyePair(
+                leftEyeCenter: CGPoint(x: (left.x - box.minX) / box.width, y: (left.y - box.minY) / box.height),
+                rightEyeCenter: CGPoint(x: (right.x - box.minX) / box.width, y: (right.y - box.minY) / box.height),
+                baseDiameter: pair.baseDiameter * diameterScale, isPet: pair.isPet)
+        }
+    }
 }
 
 // MARK: - Vision Face & Pet Detector

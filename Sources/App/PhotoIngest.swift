@@ -687,6 +687,7 @@ extension PhotoManager {
             item.customName = candidate.file.originalName
             item.media = candidate.file.media
             item.mediaFidelity = candidate.file.mediaFidelityByFilename
+            item.clickAction = .newWidgetDefault(isVideo: item.media.kind.isVideoKind)
             return item
         }
         guard commitImportedItems(items, replacing: false) else {

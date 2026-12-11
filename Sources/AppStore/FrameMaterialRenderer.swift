@@ -4,7 +4,8 @@ import CoreText
 
 // MARK: - Frame Material Renderer
 
-/// Procedural Core Graphics renderer and bounded `NSCache` for all six Pro `FrameMaterialStyle` materials.
+/// Procedural Core Graphics renderer and bounded `NSCache` for all six `FrameMaterialStyle` materials.
+/// Walnut and gallery white include a cut mat; brass has a dark liner; the paper styles are die-cut.
 enum FrameMaterialRenderer {
 
     private static let defaultSilhouetteSeed = UUID(uuidString: "A55A0001-F8A3-4D1E-9C22-4B7E10293847")!
@@ -72,9 +73,10 @@ enum FrameMaterialRenderer {
         }
         switch material {
         case .none:              return NSEdgeInsets()
-        case .walnut:            return uniform(0.085, 14, 32)
-        case .brass:             return uniform(0.055, 10, 22)
-        case .galleryWhite:      return uniform(0.095, 16, 34)
+        case .walnut, .galleryWhite:
+            let p = mouldingWidth(for: material, short: short) + matWidth(for: material, short: short)
+            return NSEdgeInsets(top: p, left: p, bottom: p, right: p)
+        case .brass:             return uniform(0.07, 11, 24)
         case .postageStamp:      return uniform(0.082, 14, 28)
         case .tornPaper:         return uniform(0.092, 16, 30)
         case .filmNegativeStrip:
@@ -82,6 +84,35 @@ enum FrameMaterialRenderer {
             let h = AppStoreGraphics.clamp(short * 0.045, min: 8, max: 16)
             return NSEdgeInsets(top: v, left: h, bottom: v, right: h)
         }
+    }
+
+    /// Visible moulding width for framed materials. Walnut and gallery white add a mat inside it.
+    private static func mouldingWidth(for material: FrameMaterialStyle, short: CGFloat) -> CGFloat {
+        switch material {
+        case .walnut:       return AppStoreGraphics.clamp(short * 0.07, min: 11, max: 24)
+        case .galleryWhite: return AppStoreGraphics.clamp(short * 0.045, min: 7, max: 16)
+        default:            return 0
+        }
+    }
+
+    /// Passe-partout width between the moulding and the photo.
+    private static func matWidth(for material: FrameMaterialStyle, short: CGFloat) -> CGFloat {
+        switch material {
+        case .walnut:       return AppStoreGraphics.clamp(short * 0.075, min: 10, max: 28)
+        case .galleryWhite: return AppStoreGraphics.clamp(short * 0.11, min: 16, max: 40)
+        default:            return 0
+        }
+    }
+
+    /// The mat's outer edge inside a framed material. Derived from the actual surround so a
+    /// clamped tiny widget keeps the same moulding-to-mat proportion.
+    private static func matRect(for material: FrameMaterialStyle, outer: CGRect, photo: CGRect) -> CGRect {
+        let short = min(photo.width, photo.height)
+        let mould = mouldingWidth(for: material, short: short), mat = matWidth(for: material, short: short)
+        guard mould + mat > 0 else { return photo }
+        let surround = min(photo.minX - outer.minX, outer.maxX - photo.maxX, photo.minY - outer.minY, outer.maxY - photo.maxY)
+        let m = max(0, surround) * mat / (mould + mat)
+        return photo.insetBy(dx: -m, dy: -m)
     }
 
     /// Exact inner photo aperture inside `outerRect` for a given `FrameMaterialStyle`.
@@ -267,23 +298,29 @@ enum FrameMaterialRenderer {
 
     // MARK: - 1. Walnut
 
+    /// A rounded walnut moulding (outer roll, flat face, inner cove and bead) around a warm
+    /// linen mat with a white-core bevel, as a framer would cut it.
     private static func drawWalnutFrame(in ctx: CGContext, outer: CGRect, photo: CGRect, rng: inout DeterministicRNG) {
         let c = AppStoreGraphics.sRGBColor
-        let lit = [c(0.24, 0.14, 0.08, 1), c(0.41, 0.25, 0.14, 1), c(0.32, 0.19, 0.10, 1), c(0.18, 0.10, 0.05, 1)]
-        let shaded = [c(0.18, 0.10, 0.05, 1), c(0.34, 0.20, 0.11, 1), c(0.27, 0.15, 0.08, 1), c(0.14, 0.07, 0.04, 1)]
-
-        for (index, rail) in miterRails(outer: outer, inner: photo).enumerated() {
+        let mat = matRect(for: .walnut, outer: outer, photo: photo)
+        let profile: [(CGFloat, CGColor)] = [
+            (0.00, c(0.15, 0.09, 0.05, 1)), (0.07, c(0.36, 0.22, 0.13, 1)), (0.20, c(0.56, 0.37, 0.22, 1)),
+            (0.36, c(0.41, 0.26, 0.15, 1)), (0.68, c(0.35, 0.21, 0.12, 1)), (0.80, c(0.19, 0.11, 0.06, 1)),
+            (0.89, c(0.50, 0.33, 0.19, 1)), (1.00, c(0.21, 0.12, 0.07, 1)),
+        ]
+        for (index, rail) in miterRails(outer: outer, inner: mat).enumerated() {
             withClipped(rail.path, in: ctx) {
-                fillLinearGradient(in: ctx, colors: rail.isLit ? lit : shaded, locations: [0, 0.28, 0.78, 1],
-                                   start: rail.profileStart, end: rail.profileEnd, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                fillProfile(in: ctx, rail: rail, stops: profile)
                 drawWoodGrain(in: ctx, bounds: rail.bounds, horizontal: rail.isHorizontal, phaseOffset: CGFloat(index) * 1.73, rng: &rng)
+                shadeRail(in: ctx, rail: rail, lit: c(1.0, 0.86, 0.66, 0.06), shaded: c(0.05, 0.02, 0.0, 0.20))
             }
         }
+        drawMiterSeams(in: ctx, outer: outer, inner: mat, darkAlpha: 0.42, highlightAlpha: 0.10)
+        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(0.66, 0.46, 0.28, 0.40), bottomRight: c(0.06, 0.03, 0.01, 0.70), width: 1.0)
 
-        drawMiterSeams(in: ctx, outer: outer, inner: photo, darkAlpha: 0.48, highlightAlpha: 0.10)
-        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(0.62, 0.42, 0.26, 0.45), bottomRight: c(0.08, 0.04, 0.02, 0.65), width: 1.0)
-        punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0.5)
-        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.14, 0.08, 0.04, 0.85), shadowDepth: 3.5)
+        drawMat(in: ctx, matRect: mat, photo: photo, base: (0.945, 0.925, 0.878), linen: true, rng: &rng)
+        punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0)
+        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.55, 0.50, 0.42, 0.40), shadowDepth: 1.6)
     }
 
     private static func drawWoodGrain(in ctx: CGContext, bounds: CGRect, horizontal: Bool, phaseOffset: CGFloat, rng: inout DeterministicRNG) {
@@ -323,62 +360,124 @@ enum FrameMaterialRenderer {
 
     // MARK: - 2. Brass
 
+    /// A polished brass moulding with two specular ridges, brushed along its length, and a
+    /// narrow dark liner where it meets the photo.
     private static func drawBrassFrame(in ctx: CGContext, outer: CGRect, photo: CGRect, rng: inout DeterministicRNG) {
         let c = AppStoreGraphics.sRGBColor
-        let lit = [c(0.62, 0.48, 0.20, 1), c(0.95, 0.85, 0.54, 1), c(0.82, 0.67, 0.32, 1), c(0.90, 0.78, 0.44, 1), c(0.49, 0.36, 0.14, 1)]
-        let shaded = [c(0.46, 0.34, 0.13, 1), c(0.80, 0.65, 0.31, 1), c(0.68, 0.52, 0.22, 1), c(0.76, 0.62, 0.29, 1), c(0.38, 0.27, 0.10, 1)]
-        let sheen = [c(1.0, 0.96, 0.80, 0.18), c(1.0, 0.96, 0.80, 0), c(0.24, 0.16, 0.04, 0.14)]
-
+        let profile: [(CGFloat, CGColor)] = [
+            (0.00, c(0.34, 0.24, 0.09, 1)), (0.07, c(0.78, 0.62, 0.29, 1)), (0.15, c(0.99, 0.92, 0.66, 1)),
+            (0.29, c(0.74, 0.57, 0.24, 1)), (0.50, c(0.55, 0.41, 0.16, 1)), (0.67, c(0.86, 0.72, 0.40, 1)),
+            (0.76, c(1.00, 0.94, 0.72, 1)), (0.86, c(0.64, 0.48, 0.19, 1)), (0.905, c(0.40, 0.29, 0.11, 1)),
+            (0.915, c(0.20, 0.14, 0.07, 1)), (1.00, c(0.13, 0.09, 0.05, 1)),
+        ]
         for rail in miterRails(outer: outer, inner: photo) {
             withClipped(rail.path, in: ctx) {
-                fillLinearGradient(in: ctx, colors: rail.isLit ? lit : shaded, locations: [0, 0.24, 0.54, 0.84, 1],
-                                   start: rail.profileStart, end: rail.profileEnd, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                fillProfile(in: ctx, rail: rail, stops: profile)
                 let b = rail.bounds
-                fillLinearGradient(in: ctx, colors: sheen, locations: [0, 0.48, 1],
-                                   start: rail.isHorizontal ? CGPoint(x: b.minX, y: b.midY) : CGPoint(x: b.midX, y: b.maxY),
-                                   end: rail.isHorizontal ? CGPoint(x: b.maxX, y: b.midY) : CGPoint(x: b.midX, y: b.minY))
-
                 let across = rail.isHorizontal ? b.height : b.width, along = rail.isHorizontal ? b.width : b.height
-                ctx.setLineWidth(0.5)
-                for _ in 0..<max(24, Int(across * 2.4)) {
-                    let pos = rng.nextRange(0...across), s0 = rng.nextRange(0...0.25) * along, s1 = rng.nextRange(0.75...1.0) * along
-                    ctx.setStrokeColor(rng.nextUnit() > 0.45
-                        ? c(1.0, 0.96, 0.80, rng.nextRange(0.06...0.16))
-                        : c(0.28, 0.19, 0.05, rng.nextRange(0.06...0.15)))
-                    ctx.move(to: rail.isHorizontal ? CGPoint(x: b.minX + s0, y: b.minY + pos) : CGPoint(x: b.minX + pos, y: b.minY + s0))
-                    ctx.addLine(to: rail.isHorizontal ? CGPoint(x: b.minX + s1, y: b.minY + pos) : CGPoint(x: b.minX + pos, y: b.minY + s1))
+                ctx.setLineWidth(0.45)
+                for _ in 0..<max(28, Int(across * 3.0)) {
+                    let pos = rng.nextRange(0...(across * 0.9)), s0 = rng.nextRange(0...0.3) * along, s1 = rng.nextRange(0.7...1.0) * along
+                    ctx.setStrokeColor(rng.nextUnit() > 0.5
+                        ? c(1.0, 0.97, 0.84, rng.nextRange(0.05...0.13))
+                        : c(0.25, 0.17, 0.04, rng.nextRange(0.05...0.12)))
+                    let offset = rail.edge == .top || rail.edge == .right ? across - pos : pos
+                    ctx.move(to: rail.isHorizontal ? CGPoint(x: b.minX + s0, y: b.minY + offset) : CGPoint(x: b.minX + offset, y: b.minY + s0))
+                    ctx.addLine(to: rail.isHorizontal ? CGPoint(x: b.minX + s1, y: b.minY + offset) : CGPoint(x: b.minX + offset, y: b.minY + s1))
                     ctx.strokePath()
                 }
+                shadeRail(in: ctx, rail: rail, lit: c(1.0, 0.97, 0.85, 0.08), shaded: c(0.10, 0.06, 0.0, 0.18))
             }
         }
-
-        drawMiterSeams(in: ctx, outer: outer, inner: photo, darkAlpha: 0.36, highlightAlpha: 0.24)
-        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(1.0, 0.96, 0.78, 0.78), bottomRight: c(0.32, 0.22, 0.07, 0.70), width: 1.0)
+        drawMiterSeams(in: ctx, outer: outer, inner: photo, darkAlpha: 0.34, highlightAlpha: 0.22)
+        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(1.0, 0.95, 0.76, 0.70), bottomRight: c(0.26, 0.17, 0.05, 0.75), width: 1.0)
         punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0)
-        drawBevelBorder(in: ctx, rect: photo.insetBy(dx: -0.75, dy: -0.75), topLeft: c(0.30, 0.20, 0.06, 0.72), bottomRight: c(0.98, 0.90, 0.62, 0.72), width: 1.2)
-        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.24, 0.16, 0.05, 0.65), shadowDepth: 2.5)
+        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.10, 0.07, 0.04, 0.60), shadowDepth: 2.0)
     }
 
     // MARK: - 3. Gallery White
 
+    /// A slim matte white box frame around a wide bright mat, as in a museum print room.
     private static func drawGalleryWhiteFrame(in ctx: CGContext, outer: CGRect, photo: CGRect, rng: inout DeterministicRNG) {
         let c = AppStoreGraphics.sRGBColor
-        fillLinearGradient(in: ctx, colors: [c(0.985, 0.980, 0.968, 1), c(0.955, 0.949, 0.935, 1), c(0.915, 0.908, 0.892, 1)],
-                           locations: [0, 0.52, 1], start: CGPoint(x: outer.minX, y: outer.maxY), end: CGPoint(x: outer.maxX, y: outer.minY))
+        let mat = matRect(for: .galleryWhite, outer: outer, photo: photo)
+        let profile: [(CGFloat, CGColor)] = [
+            (0.00, c(0.78, 0.78, 0.77, 1)), (0.08, c(0.965, 0.963, 0.955, 1)), (0.55, c(0.985, 0.983, 0.977, 1)),
+            (0.82, c(0.955, 0.952, 0.944, 1)), (0.90, c(0.88, 0.878, 0.87, 1)), (1.00, c(0.80, 0.80, 0.79, 1)),
+        ]
+        for rail in miterRails(outer: outer, inner: mat) {
+            withClipped(rail.path, in: ctx) {
+                fillProfile(in: ctx, rail: rail, stops: profile)
+                shadeRail(in: ctx, rail: rail, lit: c(1, 1, 1, 0.10), shaded: c(0.30, 0.28, 0.25, 0.08))
+            }
+        }
+        drawPaperSpeckles(in: ctx, rect: outer, density: 0.0012, warmTone: false, rng: &rng)
+        drawMiterSeams(in: ctx, outer: outer, inner: mat, darkAlpha: 0.08, highlightAlpha: 0.30)
+        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(1, 1, 1, 0.9), bottomRight: c(0.62, 0.61, 0.58, 0.85), width: 1.0)
 
-        fillMiterPlanes(in: ctx, outer: outer, inner: photo, colors: (
-            top: c(1, 1, 1, 0.20), left: c(1, 0.995, 0.985, 0.12), right: c(0.70, 0.68, 0.64, 0.10), bottom: c(0.62, 0.60, 0.56, 0.15)
-        ))
-        drawPaperSpeckles(in: ctx, rect: outer, density: 0.0022, warmTone: false, rng: &rng)
-        drawMiterSeams(in: ctx, outer: outer, inner: photo, darkAlpha: 0.07, highlightAlpha: 0.35)
-        drawBevelBorder(in: ctx, rect: outer.insetBy(dx: 0.5, dy: 0.5), topLeft: c(1, 1, 1, 0.92), bottomRight: c(0.75, 0.73, 0.69, 0.85), width: 1.0)
-
-        let depth = AppStoreGraphics.clamp((photo.minX - outer.minX) * 0.18, min: 2.5, max: 4.5)
-        fillMiterPlanes(in: ctx, outer: photo.insetBy(dx: -depth, dy: -depth), inner: photo, colors: (
-            top: c(0.70, 0.68, 0.65, 0.95), left: c(0.78, 0.76, 0.73, 0.95), right: c(0.95, 0.94, 0.92, 0.95), bottom: c(0.99, 0.985, 0.975, 0.98)
-        ))
+        drawMat(in: ctx, matRect: mat, photo: photo, base: (0.982, 0.980, 0.972), linen: false, rng: &rng)
         punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0)
-        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.55, 0.53, 0.50, 0.45), shadowDepth: 4.0)
+        drawInnerRabbetShadow(in: ctx, photoRect: photo, lipColor: c(0.62, 0.61, 0.58, 0.35), shadowDepth: 1.4)
+    }
+
+    /// A passe-partout with a 45° white-core bevel at the opening and the shadow the moulding
+    /// casts onto it under top-left light.
+    private static func drawMat(
+        in ctx: CGContext, matRect: CGRect, photo: CGRect, base: (CGFloat, CGFloat, CGFloat), linen: Bool, rng: inout DeterministicRNG
+    ) {
+        let c = AppStoreGraphics.sRGBColor
+        guard matRect.width > photo.width else { return }
+        ctx.saveGState()
+        ctx.clip(to: matRect)
+        fillLinearGradient(in: ctx, colors: [c(base.0, base.1, base.2, 1), c(base.0 - 0.025, base.1 - 0.025, base.2 - 0.025, 1)],
+                           locations: [0, 1], start: CGPoint(x: matRect.minX, y: matRect.maxY), end: CGPoint(x: matRect.maxX, y: matRect.minY))
+        if linen {
+            // Fine crossing threads read as linen without competing with the photo.
+            ctx.setLineWidth(0.4)
+            var y = matRect.minY
+            while y < matRect.maxY {
+                ctx.setStrokeColor(c(0.55, 0.48, 0.38, rng.nextRange(0.03...0.07)))
+                ctx.move(to: CGPoint(x: matRect.minX, y: y)); ctx.addLine(to: CGPoint(x: matRect.maxX, y: y)); ctx.strokePath()
+                y += rng.nextRange(1.1...1.9)
+            }
+            var x = matRect.minX
+            while x < matRect.maxX {
+                ctx.setStrokeColor(c(0.55, 0.48, 0.38, rng.nextRange(0.02...0.05)))
+                ctx.move(to: CGPoint(x: x, y: matRect.minY)); ctx.addLine(to: CGPoint(x: x, y: matRect.maxY)); ctx.strokePath()
+                x += rng.nextRange(1.1...1.9)
+            }
+        }
+        drawPaperSpeckles(in: ctx, rect: matRect, density: 0.0018, warmTone: linen, rng: &rng)
+
+        let matW = photo.minX - matRect.minX
+        let castDepth = AppStoreGraphics.clamp(matW * 0.30, min: 2.5, max: 6)
+        let castEdges: [(CGPoint, CGPoint, CGFloat)] = [
+            (CGPoint(x: matRect.midX, y: matRect.maxY), CGPoint(x: matRect.midX, y: matRect.maxY - castDepth), 0.26),
+            (CGPoint(x: matRect.minX, y: matRect.midY), CGPoint(x: matRect.minX + castDepth, y: matRect.midY), 0.17),
+            (CGPoint(x: matRect.maxX, y: matRect.midY), CGPoint(x: matRect.maxX - castDepth * 0.6, y: matRect.midY), 0.07),
+            (CGPoint(x: matRect.midX, y: matRect.minY), CGPoint(x: matRect.midX, y: matRect.minY + castDepth * 0.5), 0.05),
+        ]
+        for (start, end, alpha) in castEdges {
+            fillLinearGradient(in: ctx, colors: [c(0.10, 0.07, 0.04, alpha), c(0.10, 0.07, 0.04, 0)], locations: [0, 1], start: start, end: end)
+        }
+        ctx.restoreGState()
+
+        let bevel = AppStoreGraphics.clamp(matW * 0.09, min: 1.2, max: 2.6)
+        fillMiterPlanes(in: ctx, outer: photo.insetBy(dx: -bevel, dy: -bevel), inner: photo, colors: (
+            top: c(0.78, 0.77, 0.74, 1), left: c(0.88, 0.87, 0.84, 1), right: c(0.985, 0.983, 0.975, 1), bottom: c(1, 1, 1, 1)
+        ))
+    }
+
+    /// Fills a mitred rail with a cross-section profile running from its outer edge to its inner edge.
+    private static func fillProfile(in ctx: CGContext, rail: MiterRail, stops: [(CGFloat, CGColor)]) {
+        fillLinearGradient(in: ctx, colors: stops.map(\.1), locations: stops.map(\.0),
+                           start: rail.profileStart, end: rail.profileEnd, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+
+    /// Top and left rails face the light; right and bottom fall into shade.
+    private static func shadeRail(in ctx: CGContext, rail: MiterRail, lit: CGColor, shaded: CGColor) {
+        ctx.setFillColor(rail.isLit ? lit : shaded)
+        ctx.fill(rail.bounds)
     }
 
     // MARK: - 4. Film-Negative Strip
@@ -483,12 +582,18 @@ enum FrameMaterialRenderer {
             ctx.addPath(stampPath)
             ctx.strokePath()
 
-            let mx = max(2, (photo.minX - outer.minX) * 0.36), my = max(2, (photo.minY - outer.minY) * 0.36)
-            let hairline = photo.insetBy(dx: -mx, dy: -my)
-            if hairline.width > 4, hairline.height > 4 {
-                ctx.setStrokeColor(c(0.66, 0.60, 0.50, 0.62)); ctx.setLineWidth(0.75); ctx.stroke(hairline)
-                ctx.setStrokeColor(c(0.72, 0.66, 0.56, 0.38)); ctx.setLineWidth(0.5)
-                ctx.stroke(photo.insetBy(dx: -max(1.5, mx * 0.45), dy: -max(1.5, my * 0.45)))
+            // A printed ink border, in one of the classic stamp inks chosen per widget.
+            let inks = [c(0.74, 0.25, 0.20, 1), c(0.19, 0.30, 0.58, 1), c(0.17, 0.42, 0.31, 1), c(0.43, 0.27, 0.52, 1)]
+            let ink = inks[Int(rng.nextUInt64() % UInt64(inks.count))]
+            let margin = min(photo.minX - outer.minX, photo.minY - outer.minY)
+            let gap = max(1.5, margin * 0.12), band = max(1.5, margin * 0.16)
+            let inner = photo.insetBy(dx: -gap, dy: -gap), outerBand = inner.insetBy(dx: -band, dy: -band)
+            if outerBand.width > 4, outerBand.height > 4 {
+                let ring = CGMutablePath()
+                ring.addRect(outerBand); ring.addRect(inner)
+                ctx.addPath(ring); ctx.setFillColor(ink.copy(alpha: 0.88) ?? ink); ctx.fillPath(using: .evenOdd)
+                ctx.setStrokeColor(ink.copy(alpha: 0.55) ?? ink); ctx.setLineWidth(0.5)
+                ctx.stroke(outerBand.insetBy(dx: -max(1, band * 0.5), dy: -max(1, band * 0.5)))
             }
         }
         punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0)
@@ -497,9 +602,9 @@ enum FrameMaterialRenderer {
 
     private static func makePostageStampPath(in rect: CGRect) -> CGPath? {
         guard rect.width > 8, rect.height > 8 else { return nil }
-        let pitch = AppStoreGraphics.clamp(min(rect.width, rect.height) * 0.048, min: 8.5, max: 14.5)
+        let pitch = AppStoreGraphics.clamp(min(rect.width, rect.height) * 0.055, min: 9, max: 15)
         let hCount = max(4, Int((rect.width / pitch).rounded())), vCount = max(4, Int((rect.height / pitch).rounded()))
-        let radius = min(rect.width / CGFloat(hCount), rect.height / CGFloat(vCount)) * 0.33
+        let radius = min(rect.width / CGFloat(hCount), rect.height / CGFloat(vCount)) * 0.36
 
         // Counter-clockwise perimeter so `clockwise: true` arcs notch strictly inward.
         let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
@@ -537,8 +642,24 @@ enum FrameMaterialRenderer {
                                locations: [0, 0.55, 1], start: CGPoint(x: outer.minX, y: outer.maxY), end: CGPoint(x: outer.maxX, y: outer.minY))
             drawPaperSpeckles(in: ctx, rect: outer, density: 0.0055, warmTone: true, rng: &rng)
             drawCottonFibers(in: ctx, rect: outer, rng: &rng)
-            for (color, width) in [(c(0.76, 0.70, 0.60, 0.34), CGFloat(3.2)), (c(1.0, 0.99, 0.96, 0.78), CGFloat(1.5))] {
-                ctx.setStrokeColor(color); ctx.setLineWidth(width); ctx.addPath(deckled); ctx.strokePath()
+            // A tear exposes the paper's paler core and loose fibres along the edge.
+            ctx.setStrokeColor(c(1.0, 0.995, 0.975, 0.85)); ctx.setLineWidth(4.2); ctx.addPath(deckled); ctx.strokePath()
+            ctx.setStrokeColor(c(0.80, 0.74, 0.64, 0.30)); ctx.setLineWidth(7.0); ctx.addPath(deckled); ctx.strokePath()
+            ctx.setStrokeColor(c(1.0, 0.995, 0.975, 0.85)); ctx.setLineWidth(3.0); ctx.addPath(deckled); ctx.strokePath()
+            var edgePoints: [CGPoint] = []
+            deckled.applyWithBlock { element in
+                let e = element.pointee
+                if e.type == .addLineToPoint || e.type == .moveToPoint { edgePoints.append(e.points[0]) }
+            }
+            ctx.setLineWidth(0.5)
+            for point in edgePoints where rng.nextUnit() > 0.35 {
+                let toCentre = CGVector(dx: outer.midX - point.x, dy: outer.midY - point.y)
+                let angle = atan2(toCentre.dy, toCentre.dx) + rng.nextRange(-0.9...0.9)
+                let hair = rng.nextRange(1.5...4.5)
+                ctx.setStrokeColor(c(1.0, 0.99, 0.96, rng.nextRange(0.45...0.85)))
+                ctx.move(to: point)
+                ctx.addLine(to: CGPoint(x: point.x + cos(angle) * hair, y: point.y + sin(angle) * hair))
+                ctx.strokePath()
             }
         }
         punchPhotoOpening(in: ctx, photoRect: photo, cornerRadius: 0)

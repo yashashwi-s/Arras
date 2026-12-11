@@ -165,6 +165,15 @@ In the **Mac App Store edition (2.6.0)**:
   `https://api.github.com/repos/yashashwi-s/Arras` (cached in memory for an hour,
   no cookies, credentials, disk cache, or installation UUID; redirects refused,
   64 KiB cap, 3 s / 5 s timeouts).
+- The list of Pro items that are free for a limited time is read from
+  `https://raw.githubusercontent.com/yashashwi-s/Arras/main/free-items.json` at
+  launch, every six hours and on wake (ephemeral session: no cookies,
+  credentials, URL cache or identifiers; redirects refused, 32 KiB cap, 5 s /
+  8 s timeouts). The request carries no user or device data. Only version 1
+  files with at most 200 entries are accepted, unknown item names are ignored,
+  and the file can only open items to everyone, never lock or charge for
+  anything. The last valid copy is kept in preferences; without it the list
+  bundled with the app applies.
 - No Arras telemetry or direct updater requests exist in the Store binary.
 
 In the **final direct-download edition (2.6.0)** only:

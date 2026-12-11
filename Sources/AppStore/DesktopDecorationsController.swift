@@ -609,7 +609,7 @@ final class DesktopDecorationsController: ObservableObject {
 
     var shouldHideOverlays: Bool {
         activeDecoration == .none
-            || !hasProAccessProvider()
+            || !hasAccessToActiveDecoration
             || isPresenceHidden
             || effectiveRuntimeEnvironment.isPresenceSuppressed
     }
@@ -657,7 +657,13 @@ final class DesktopDecorationsController: ObservableObject {
 
     private let defaults: UserDefaults
     private let managesWindows: Bool
-    private let hasProAccessProvider: @MainActor () -> Bool
+    /// Test override for Pro access; production asks the store about the active decoration,
+    /// so a free-listed decoration (Snow this season) runs without Pro.
+    private let hasProAccessProvider: (@MainActor () -> Bool)?
+
+    private var hasAccessToActiveDecoration: Bool {
+        hasProAccessProvider?() ?? ArrasProStore.shared.hasAccess(to: .decoration(activeDecoration))
+    }
     private let reduceMotionProvider: (@MainActor () -> Bool)?
     private let runtimeEnvironmentProvider: (@MainActor () -> RuntimeActivityEnvironment)?
     private let panelOcclusionProvider: (@MainActor (DesktopDecorationsPanel) -> Bool)?
@@ -691,7 +697,7 @@ final class DesktopDecorationsController: ObservableObject {
         self.defaults = defaults
         let resolvedManagesWindows = managesWindows ?? !PhotoManager.isUnitTestHost
         self.managesWindows = resolvedManagesWindows
-        self.hasProAccessProvider = hasProAccessProvider ?? { ArrasProStore.shared.cachedHasProAccess }
+        self.hasProAccessProvider = hasProAccessProvider
         self.reduceMotionProvider = reduceMotionProvider
         self.runtimeEnvironmentProvider = runtimeEnvironmentProvider
         self.panelOcclusionProvider = panelOcclusionProvider
@@ -1473,6 +1479,15 @@ private enum DecorationSpriteAtlas {
         let strokePath = CGMutablePath()
         strokePath.move(to: start)
         strokePath.addLine(to: end)
+        // A faint slate halo keeps streaks readable on light wallpapers, where a pure
+        // white-blue streak disappeared and rain looked like it existed only on photos.
+        ctx.saveGState()
+        ctx.addPath(strokePath.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 2))
+        ctx.clip()
+        if let halo = linearGradient([c(0.16, 0.24, 0.34, 0.0), c(0.16, 0.24, 0.34, 0.30), c(0.16, 0.24, 0.34, 0.36)], locations: [0, 0.65, 1]) {
+            ctx.drawLinearGradient(halo, start: start, end: end, options: [])
+        }
+        ctx.restoreGState()
         let stroked = strokePath.copy(strokingWithWidth: 1.35, lineCap: .round, lineJoin: .round, miterLimit: 2)
         ctx.addPath(stroked)
         ctx.clip()
@@ -1790,6 +1805,14 @@ final class DesktopDecorationView: NSView {
         CATransaction.setDisableActions(true)
         syncSnowDriftLayers(dirtyIDs: dirtyIDs)
         CATransaction.commit()
+    }
+
+    /// The scene's own clock. Pause/resume shifts `sceneLayer.beginTime`, so after the first
+    /// resume this runs behind `CACurrentMediaTime()`. Emitters pre-warmed against the absolute
+    /// clock would get a begin time in the future and stay invisible for the length of every
+    /// earlier pause, which is why Monsoon streaks vanished while per-photo droplets kept running.
+    func sceneLocalTime() -> CFTimeInterval {
+        sceneLayer.convertTime(CACurrentMediaTime(), from: nil)
     }
 
     /// Freezes or resumes Core Animation render-server animations so occluded/sleeping displays
@@ -2866,7 +2889,7 @@ final class DesktopDecorationView: NSView {
             emitter.emitterMode = .surface
             emitter.emitterPosition = CGPoint(x: w * 0.5, y: h * 0.5)
             emitter.emitterSize = CGSize(width: w, height: h)
-            emitter.beginTime = CACurrentMediaTime() - 10.0
+            emitter.beginTime = sceneLocalTime() - 10.0
 
             let perColorRate = Float(max(0.6, Double(moteRate) / 14.0))
             emitter.emitterCells = Atlas.holiMoteSprites.compactMap { sprite in
@@ -3227,7 +3250,7 @@ final class DesktopDecorationView: NSView {
             emitter.emitterMode = .outline
             emitter.emitterPosition = CGPoint(x: w * 0.62, y: h + 28)
             emitter.emitterSize = CGSize(width: w * 1.48, height: 1)
-            emitter.beginTime = CACurrentMediaTime() - 4.0
+            emitter.beginTime = sceneLocalTime() - 4.0
 
             let widthScale = Float(AppStoreGraphics.clamp(w / 1440.0, min: 0.5, max: 2.2))
             let slantAngle = -(.pi * 0.5) - atan(CGFloat(0.23))

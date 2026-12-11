@@ -19,6 +19,25 @@ struct ProBadge: View {
     }
 }
 
+/// Marks a Pro item that the current free list opens to everyone.
+struct FreeItemBadge: View {
+    let text: String
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let capsule = Capsule(style: .continuous)
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.green)
+            .lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(capsule.fill(Color.green.opacity(contrast == .increased ? 0.2 : 0.12)))
+            .overlay(capsule.strokeBorder(Color.green.opacity(contrast == .increased ? 0.55 : 0.3), lineWidth: 0.75))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+    }
+}
+
 // MARK: - Pro Upgrade Sheet
 
 /// Native macOS sheet presenting a live preview of a Pro feature alongside a

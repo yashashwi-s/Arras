@@ -251,6 +251,40 @@ enum FilmLabEngine {
         return panelGeometries(for: stock, innerRect: innerRect)
     }
 
+    /// Each print panel that shows the primary photo, with the rectangle the whole primary
+    /// image occupies once aspect-filled (and split, for a wide half-frame diptych) into it.
+    /// Mirrors `panels(for:innerRect:pool:)` so overlays such as Googly Eyes land on the
+    /// subject in every booth frame instead of across the gutters.
+    static func primaryImageFrames(
+        for outerSize: CGSize, stock: FilmStockKind, imageSize: CGSize, extraImageCount: Int = 0
+    ) -> [(panel: CGRect, imageFrame: CGRect)] {
+        guard imageSize.width > 0, imageSize.height > 0 else { return [] }
+        let rects = panelRects(for: outerSize, stock: stock)
+        let poolCount = 1 + max(0, extraImageCount)
+        func fill(_ rect: CGRect, range: ClosedRange<CGFloat>) -> CGRect {
+            let subWidth = imageSize.width * (range.upperBound - range.lowerBound)
+            let scale = max(rect.width / subWidth, rect.height / imageSize.height)
+            let drawnSubWidth = subWidth * scale
+            let subMinX = rect.midX - drawnSubWidth / 2
+            return CGRect(x: subMinX - range.lowerBound * imageSize.width * scale,
+                          y: rect.midY - imageSize.height * scale / 2,
+                          width: imageSize.width * scale, height: imageSize.height * scale)
+        }
+        switch stock {
+        case .classicInstant, .squareInstant, .wideInstant, .expiredFilm:
+            return rects.map { ($0, fill($0, range: 0...1)) }
+        case .halfFramePair:
+            guard rects.count == 2 else { return [] }
+            if poolCount >= 2 { return [(rects[0], fill(rects[0], range: 0...1))] }
+            let split = (imageSize.width / imageSize.height) >= 1.15
+            return split
+                ? [(rects[0], fill(rects[0], range: 0.0...0.52)), (rects[1], fill(rects[1], range: 0.48...1.0))]
+                : rects.map { ($0, fill($0, range: 0...1)) }
+        case .photoBoothStrip:
+            return rects.enumerated().filter { $0.offset % poolCount == 0 }.map { ($0.element, fill($0.element, range: 0...1)) }
+        }
+    }
+
     /// Maps chemical development progress (`0...1`) to an overlay opacity so Googly Eyes fade in
     /// naturally as the face emerges from unexposed dark emulsion.
     static func googlyEyesOpacity(forDevelopmentProgress progress: Double) -> Float {

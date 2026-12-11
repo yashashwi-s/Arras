@@ -403,6 +403,17 @@ extension PhotoManager {
                           archivalQuality: archivalQuality, scope: scope, version: Constants.version)
     }
 
+    /// Packs an already validated library copy (its `photos.json` items plus managed media in
+    /// `storageDirectory`) into a whole-layout archive, so adding a previous library to a
+    /// non-empty desktop reuses the reviewed Import Backup selection and merge path.
+    nonisolated static func writeLibraryArchive(items: [PhotoItem], storageDirectory: URL, to url: URL,
+                                                version: String) throws -> ArchiveExportReport {
+        guard !items.isEmpty else { throw LayoutArchiveError.emptyLayout }
+        return try writeExport(ExportPlan(items: items, storageDirectory: storageDirectory, destination: url,
+                                          preferences: nil, relativeFrames: [:], relativeImageFrames: [:],
+                                          archivalQuality: false, scope: .wholeLayout, version: version))
+    }
+
     nonisolated private static func writeExport(_ plan: ExportPlan) throws -> ArchiveExportReport {
         var writer = SimpleZipWriter()
         var orderedNames: [String] = []

@@ -730,33 +730,31 @@ struct PhotoRowView: View {
         if inheritedLock { parts.append("locked by collage") } else if item.isLocked { parts.append("locked") }
         if item.opacity < 1.0 { parts.append("\(Int(item.opacity * 100))%") }
         #if ARRAS_APP_STORE
-        let hasPro = proStore.cachedHasProAccess
+        func record(_ label: String, _ item: ProItem) {
+            if proStore.hasAccess(to: item) { parts.append(label) } else { pausedProEffects.append(label) }
+        }
         var pausedProEffects: [String] = []
         if let googly = item.googlyEyes, googly.isEnabled {
             parts.append("googly eyes")
-            if !hasPro && googly.style.requiresPro {
+            if googly.style.requiresPro && !proStore.hasAccess(to: .googlyStyle(googly.style)) {
                 pausedProEffects.append(googly.style.displayName.lowercased())
             }
         }
         if let subject = item.subjectEffect, subject.isActive {
-            let label = subject.mode == .cutoutSticker ? "cutout sticker" : "3D depth"
-            if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+            record(subject.mode == .cutoutSticker ? "cutout sticker" : "3D depth", .subjectEffect(subject.mode))
         }
         if item.subjectEffect?.mode != .cutoutSticker {
             if let film = item.filmLab {
-                let label = film.stock.displayName.lowercased()
-                if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+                record(film.stock.displayName.lowercased(), .filmStock(film.stock))
             } else if item.resolvedFrameMaterial != .none {
-                let label = item.resolvedFrameMaterial.displayName.lowercased()
-                if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+                record(item.resolvedFrameMaterial.displayName.lowercased(), .frameMaterial(item.resolvedFrameMaterial))
             }
         }
-        if let hanging = item.hangingFrame, hanging.isActive {
-            let label = hanging.hardware.displayName.lowercased()
-            if hasPro { parts.append(label) } else { pausedProEffects.append(label) }
+        if let hanging = item.hangingFrame, hanging.isActive, item.subjectEffect?.mode != .cutoutSticker {
+            record(hanging.hardware.displayName.lowercased(), .hangingHardware(hanging.hardware))
         }
         if item.backNote?.hasContent == true {
-            if hasPro { parts.append("back note") } else { pausedProEffects.append("back note") }
+            parts.append("back note")
         }
         if !pausedProEffects.isEmpty {
             parts.append("\(pausedProEffects.joined(separator: ", ")) (paused without Pro)")

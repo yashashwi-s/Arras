@@ -264,6 +264,44 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertEqual(manager.photos.first(where: { $0.id == liveFolder.id })?.liveFolderSource?.status, .needsRelink)
     }
 
+    @MainActor
+    func testPreviousLibraryCanBeAddedToANonEmptyDesktopWithoutReplacingIt() throws {
+        var existing = PhotoItem(filename: "existing.png")
+        existing.customName = "Already Here"
+        existing.isVisible = false
+        let destination = try writeLibrary("occupied-destination", items: [existing])
+        try png.write(to: destination.appendingPathComponent("existing.png"))
+        let manager = PhotoManager(storageDirectory: destination)
+        XCTAssertEqual(manager.photos.map(\.id), [existing.id])
+        XCTAssertFalse(manager.canImportExistingLibrary, "A folder copy must never replace a desktop with widgets")
+
+        var previous = PhotoItem(filename: "previous.png")
+        previous.customName = "From Direct"
+        previous.isVisible = false
+        let source = try writeLibrary("previous-source", items: [previous])
+        try png.write(to: source.appendingPathComponent("previous.png"))
+
+        guard case .ready(let archive, let summary) = EditionMigrationImporter.packageLibraryForMerge(
+            from: source, temporaryParent: root, version: "2.6.0"
+        ) else { return XCTFail("Expected the previous library to package for merging") }
+        XCTAssertEqual(summary.totalItems, 1)
+
+        XCTAssertEqual(try manager.importLayout(from: archive, mode: .merge), 1)
+        XCTAssertEqual(manager.photos.count, 2)
+        XCTAssertTrue(manager.photos.contains { $0.id == existing.id }, "Existing widgets stay")
+        XCTAssertEqual(manager.photos.filter { $0.customName == "From Direct" }.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("previous.png").path),
+                      "The previous library is never modified")
+    }
+
+    func testInvalidPreviousLibraryIsNotPackagedForMerge() throws {
+        let source = try writeLibrary("broken-source", items: [PhotoItem(filename: "missing.png")])
+        guard case .failed(_, let failures) = EditionMigrationImporter.packageLibraryForMerge(
+            from: source, temporaryParent: root, version: "2.6.0"
+        ) else { return XCTFail("A library with missing media must not be offered for merge") }
+        XCTAssertFalse(failures.isEmpty)
+    }
+
     // MARK: - Handoff Payload, URL & Dismissal Persistence
 
     func testNotificationPayloadMigrationURLAndStartEmptyDismissal() {

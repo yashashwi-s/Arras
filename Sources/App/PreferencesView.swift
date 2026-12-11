@@ -14,7 +14,6 @@ struct PreferencesView: View {
     @ObservedObject private var decorations = DesktopDecorationsController.shared
     @ObservedObject private var setupAutomation = SetupAutomationController.shared
     @State private var savedSetupsList: [SavedDesktopSetup] = []
-    @State private var pendingDecorationPreview: DesktopDecorationKind?
     @State private var showingProSheet = false
     @State private var showingCreditsSheet = false
     @State private var showingSharedFramesSheet = false
@@ -49,7 +48,6 @@ struct PreferencesView: View {
                     }
                     general
                     #if ARRAS_APP_STORE
-                    decorationsSection.id("decorations")
                     smartSetupsSection.id("smart-setups")
                     proSection.id("arras-pro")
                     #endif
@@ -116,9 +114,6 @@ struct PreferencesView: View {
                 if isPresented { revealRequestedSection(using: proxy) }
             }
             #if ARRAS_APP_STORE
-            .onChange(of: navigation.decorationsRequest) { _, _ in
-                if isPresented { revealRequestedSection(using: proxy) }
-            }
             .onChange(of: navigation.proRequest) { _, _ in
                 if isPresented { revealRequestedSection(using: proxy) }
             }
@@ -134,28 +129,6 @@ struct PreferencesView: View {
             })
         }
         #if ARRAS_APP_STORE
-        .sheet(item: $pendingDecorationPreview) { lockedKind in
-            ProUpgradeSheet(
-                feature: .decorations,
-                store: proStore,
-                onUnlocked: {
-                    decorations.setActiveDecoration(lockedKind)
-                    decorations.reconcileProAccess()
-                    manager.syncDesktopDecorationsAndFilmScheduler()
-                    onMenuUpdate?()
-                }
-            ) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(lockedKind.displayName)
-                        .font(.subheadline.weight(.semibold))
-                    Text(lockedKind.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ProFeatureDefaultPreview(feature: .decorations)
-                }
-            }
-        }
         .sheet(isPresented: $showingProSheet) {
             ProUpgradeSheet(
                 feature: .decorations,
@@ -184,11 +157,6 @@ struct PreferencesView: View {
             return
         }
         #if ARRAS_APP_STORE
-        if navigation.decorationsRequest != nil {
-            proxy.scrollTo("decorations", anchor: .top)
-            navigation.decorationsRequest = nil
-            return
-        }
         if navigation.proRequest != nil {
             proxy.scrollTo("arras-pro", anchor: .top)
             navigation.proRequest = nil
@@ -215,18 +183,6 @@ struct PreferencesView: View {
     }
 
     #if ARRAS_APP_STORE
-    private var decorationsSection: some View {
-        section("Desktop decorations", icon: "sparkles") {
-            DesktopDecorationsView(
-                controller: decorations,
-                hasProAccess: proStore.hasProAccess,
-                onRequestProPreview: { lockedKind in
-                    pendingDecorationPreview = lockedKind
-                }
-            )
-        }
-    }
-
     private var smartSetupsSection: some View {
         section("Smart setup switching", icon: "rectangle.stack.badge.play") {
             SetupAutomationView(
@@ -426,11 +382,10 @@ struct PreferencesView: View {
                             onMenuUpdate: onMenuUpdate
                         )
                     }
-                    .disabled(!manager.canImportExistingLibrary)
                     .accessibilityIdentifier("import-existing-library")
                 }
                 if !manager.canImportExistingLibrary {
-                    caption("This desktop already has saved content. Use Import Backup to merge an exported .arras layout.")
+                    caption("Your current widgets stay. You choose which previous widgets to add.")
                 }
             }
             Divider().padding(.vertical, 2)

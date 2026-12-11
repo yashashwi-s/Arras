@@ -144,13 +144,16 @@ enum LayoutArchiveImportFlow {
         manager: PhotoManager,
         applySettings: Bool = false,
         onMenuUpdate: (() -> Void)? = nil,
-        onPreferencesApplied: (() -> Void)? = nil
+        onPreferencesApplied: (() -> Void)? = nil,
+        removeArchiveWhenDone: Bool = false
     ) {
         // Finder can open several archives at once. Retain the original sequential
         // confirmation flow while each archive's file processing runs in a worker.
         pending.append {
             await presentPrepared(url: url, manager: manager, applySettings: applySettings,
                                   onMenuUpdate: onMenuUpdate, onPreferencesApplied: onPreferencesApplied)
+            // A temporary archive built from a previous library is only an intermediate copy.
+            if removeArchiveWhenDone { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         }
         guard presenter == nil else { return }
         presenter = Task {

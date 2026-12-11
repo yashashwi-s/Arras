@@ -14,7 +14,7 @@ struct SetupAutomationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingUpgradeSheet = false
 
-    private var hasProAccess: Bool { proStore.hasProAccess }
+    private var hasProAccess: Bool { proStore.hasAccess(to: .feature(.smartSetups)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

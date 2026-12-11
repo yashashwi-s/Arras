@@ -10,8 +10,23 @@ enum WidgetClickAction: String, Codable, CaseIterable, Identifiable, Hashable {
     case quickLook
     case revealStoredMedia
     case copyPath
+    #if ARRAS_APP_STORE
+    /// Flips the frame to its back (and front again). The default for new still photos in
+    /// the App Store edition; the direct edition decodes "flip" as `.advance`.
+    case flip
+    #endif
 
     var id: String { rawValue }
+
+    /// The double-click action for a newly added widget. Videos keep the historical action
+    /// because flipping would hide playback behind paper.
+    static func newWidgetDefault(isVideo: Bool) -> WidgetClickAction {
+        #if ARRAS_APP_STORE
+        return isVideo ? .advance : .flip
+        #else
+        return .advance
+        #endif
+    }
 
     var displayName: String {
         switch self {
@@ -19,6 +34,9 @@ enum WidgetClickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case .quickLook: return "Quick Look"
         case .revealStoredMedia: return "Reveal Stored Media"
         case .copyPath: return "Copy Path"
+        #if ARRAS_APP_STORE
+        case .flip: return "Flip Over"
+        #endif
         }
     }
 
@@ -28,6 +46,9 @@ enum WidgetClickAction: String, Codable, CaseIterable, Identifiable, Hashable {
         case "quickLook", "quick-look", "preview": self = .quickLook
         case "revealStoredMedia", "reveal", "revealInFinder": self = .revealStoredMedia
         case "copyPath", "copy": self = .copyPath
+        #if ARRAS_APP_STORE
+        case "flip": self = .flip
+        #endif
         default: return nil
         }
     }

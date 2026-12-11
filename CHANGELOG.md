@@ -49,17 +49,18 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   - **Hanging Frames:** 5 hardware styles (nail and string, washi tape, pushpin,
     fridge magnet, bulldog clip) with release swing physics and a slightly
     crooked option.
-  - **Frame Materials:** 6 procedural materials (walnut, brass, gallery white,
-    film-negative strip, postage stamp, torn paper).
+  - **Frame Materials:** 6 procedural materials: walnut moulding with a linen
+    mat, polished brass with a dark liner, slim gallery white with a wide museum
+    mat, film-negative strip, postage stamp with a printed ink border, and torn
+    paper with a fibrous edge.
   - **Googly Eyes Pro styles:** Sleepy blink, cross-eyed, watch each other,
     adjustable eye scale, and custom iris colour.
   - **Cutout Stickers & 3D Depth Parallax:** On-device Apple Vision subject
     isolation for floating desktop stickers (with optional die-cut outline and
     silhouette shadow) and subtle pointer-driven 3D depth parallax (disabled
     under Reduce Motion).
-  - **Back-of-Photo Notes:** Flip any photo frame over (3D flip or Reduce Motion
-    crossfade) to read or write a date, place, and short memory on archival
-    paper, postcard, lined note, or dark slate cardstock.
+  - **Back-of-Photo Notes:** Write a date, place, and short memory on archival
+    paper, postcard, lined note, or dark slate cardstock on the back of a frame.
   - **Smart Setup Switching:** Automatic Saved Setup switching for Light/Dark
     appearance, daytime/evening schedules, and macOS Focus Filters (`AppIntents`).
   - **Starter Credits & Universal Purchase:** Arras Pro includes 4 starter
@@ -73,6 +74,25 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   Apple Vision status lines, desktop right-click and status-menu Appearance and
   Googly Eyes shortcuts, inline Smart Setup Switching inside Setups, and a
   dismissible one-time **New in 2.6** card.
+- Make some Pro items free for a limited time, marked with a green Free badge:
+  Snow through January 7, 2027, the Walnut and Gallery white frames, the
+  Classic Instant film stock and Washi tape. The list is read from the public
+  `free-items.json` file in the repository, so it can change without an update,
+  and falls back to the copy bundled with the app.
+- Add free **Flip Over**: double-click a newly added still photo, or right-click
+  any frame, to turn it over. Existing widgets keep their double-click action. A
+  flipped sticker cutout keeps its mirrored die-cut shape.
+- Give Desktop Decorations their own Settings tab with larger previews.
+- Effects that cannot combine now replace each other with an explanation in the
+  inspector (Film Lab versus Frame Material and Cutout/3D Depth; no hanging
+  hardware on die-cut stickers), and 3D Depth no longer shows a pale halo
+  around the moving subject.
+- Place Googly Eyes on the visible subject in cropped frames and in every panel
+  of half-frame and photo-booth film, and drop eyes that are cropped out.
+- Keep Googly Eyes and 3D Depth running while macOS takes a screenshot, and
+  start Monsoon rain on the desktop after a decoration was paused and resumed.
+- Let **Import Existing Arras Library…** add previous widgets to a library
+  that already has some, through the usual backup selection.
 - Add guided two-way migration from the direct-download edition with exact
   widget/collage/slideshow counts, atomic per-item validation, and sandbox
   reconnection for linked Finder folders and Photos albums.

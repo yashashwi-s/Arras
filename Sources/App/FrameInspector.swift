@@ -31,7 +31,19 @@ enum EffectCategory: String, CaseIterable, Identifiable {
         }
     }
 
-    var requiresPro: Bool { self != .googlyEyes }
+    var requiresPro: Bool { self != .googlyEyes && self != .backNote }
+
+    /// The Pro feature that unlocks this category's locked options.
+    var proFeature: ArrasProFeature {
+        switch self {
+        case .googlyEyes: .googlyEyesStyles
+        case .subjectCutout: .subjectCutoutAndParallax
+        case .filmLab: .filmLab
+        case .frameMaterial: .frameMaterials
+        case .hangingFrame: .hangingFrames
+        case .backNote: .backNotes
+        }
+    }
 
     static func firstActive(in item: PhotoItem) -> EffectCategory? {
         if item.googlyEyes?.isEnabled == true { return .googlyEyes }
@@ -598,7 +610,7 @@ struct FrameInspector: View {
     private func effectCategoryCard(_ category: EffectCategory) -> some View {
         let isSelected = selectedEffectCategory == category
         let status = effectCardStatus(for: category)
-        let showsProBadge = category.requiresPro && !proStore.hasProAccess
+        let showsProBadge = category.requiresPro && !proStore.hasProAccess && !categoryHasFreeItems(category)
         let cardShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let thumbShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
 
@@ -657,41 +669,45 @@ struct FrameInspector: View {
         .accessibilityIdentifier("frame-effect-card-\(category.rawValue)")
     }
 
+    /// Whether the free list currently opens any option in `category`, in which case the
+    /// category is not shown as wholly Pro.
+    private func categoryHasFreeItems(_ category: EffectCategory) -> Bool {
+        proStore.activeFreeItems.contains { $0.feature == category.proFeature }
+    }
+
     private func effectCardStatus(for category: EffectCategory) -> (text: String, isActive: Bool, isPaused: Bool) {
-        let hasPro = proStore.hasProAccess
         switch category {
         case .googlyEyes:
             guard let g = live.googlyEyes, g.isEnabled else { return ("Off", false, false) }
-            if !hasPro && g.style.requiresPro {
+            if g.style.requiresPro && !proStore.hasAccess(to: .googlyStyle(g.style)) {
                 return ("\(g.style.displayName) (paused without Pro)", true, true)
             }
             return (g.style == .classic ? "On" : g.style.displayName, true, false)
         case .subjectCutout:
             guard let s = live.subjectEffect, s.isActive else { return ("Off", false, false) }
-            return hasPro
+            return proStore.hasAccess(to: .subjectEffect(s.mode))
                 ? (s.mode.displayName, true, false)
                 : ("\(s.mode.displayName) (paused without Pro)", true, true)
         case .filmLab:
             guard let film = live.filmLab else { return ("Off", false, false) }
-            return hasPro
+            return proStore.hasAccess(to: .filmStock(film.stock))
                 ? (film.stock.displayName, true, false)
                 : ("\(film.stock.displayName) (paused without Pro)", true, true)
         case .frameMaterial:
             let material = live.resolvedFrameMaterial
             guard material != .none else { return ("Off", false, false) }
-            return hasPro
+            return proStore.hasAccess(to: .frameMaterial(material))
                 ? (material.displayName, true, false)
                 : ("\(material.displayName) (paused without Pro)", true, true)
         case .hangingFrame:
             guard let hanging = live.hangingFrame, hanging.isActive else { return ("Off", false, false) }
-            return hasPro
+            return proStore.hasAccess(to: .hangingHardware(hanging.hardware))
                 ? (hanging.hardware.displayName, true, false)
                 : ("\(hanging.hardware.displayName) (paused without Pro)", true, true)
         case .backNote:
-            guard live.backNote?.hasContent == true else { return ("Off", false, false) }
-            return hasPro
-                ? ("On", true, false)
-                : ("On (paused without Pro)", true, true)
+            // Flipping and showing an existing note are free; only writing needs Pro.
+            guard live.backNote?.hasContent == true else { return ("Flip anytime", false, false) }
+            return ("On", true, false)
         }
     }
 
@@ -1013,7 +1029,8 @@ struct FrameInspector: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                 ForEach(GooglyEyeStyle.allCases, id: \.self) { style in
                     let isSelected = current.isEnabled && current.style == style
-                    let isLocked = style.requiresPro && !proStore.hasProAccess
+                    let isLocked = style.requiresPro && !proStore.hasAccess(to: .googlyStyle(style))
+                    let freeText = style.requiresPro ? proStore.freeBadgeText(for: .googlyStyle(style)) : nil
                     Button {
                         if isLocked {
                             var preview = live
@@ -1045,6 +1062,8 @@ struct FrameInspector: View {
                             Spacer(minLength: 4)
                             if isLocked {
                                 ProBadge()
+                            } else if let freeText, !isSelected {
+                                FreeItemBadge(text: "Free").help(freeText)
                             } else if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .semibold))
@@ -1070,7 +1089,7 @@ struct FrameInspector: View {
 
             if current.isEnabled {
                 SettingRow("Eye Size", value: String(format: "%.1fx", current.scale)) {
-                    if proStore.hasProAccess {
+                    if proStore.hasAccess(to: .feature(.googlyEyesStyles)) {
                         Slider(value: Binding(
                             get: { current.scale },
                             set: { newValue in
@@ -1104,12 +1123,12 @@ struct FrameInspector: View {
                         }
                     }
                 } accessory: {
-                    if !proStore.hasProAccess { ProBadge() }
+                    if !proStore.hasAccess(to: .feature(.googlyEyesStyles)) { ProBadge() }
                 }
 
                 SettingRow("Iris") {
                     HStack(spacing: 8) {
-                        if proStore.hasProAccess {
+                        if proStore.hasAccess(to: .feature(.googlyEyesStyles)) {
                             ColorPicker("", selection: Binding(
                                 get: { Color(nsColor: NSColor.fromHex(current.irisColorHex) ?? .black) },
                                 set: { color in
@@ -1143,7 +1162,7 @@ struct FrameInspector: View {
                         Spacer()
                     }
                 } accessory: {
-                    if !proStore.hasProAccess { ProBadge() }
+                    if !proStore.hasAccess(to: .feature(.googlyEyesStyles)) { ProBadge() }
                 }
             }
         }
@@ -1157,7 +1176,7 @@ struct FrameInspector: View {
             HStack {
                 Text("Frame Material")
                     .font(.subheadline.weight(.semibold))
-                if !proStore.hasProAccess { ProBadge() }
+                if !proStore.hasProAccess && !categoryHasFreeItems(.frameMaterial) { ProBadge() }
                 Spacer()
             }
 
@@ -1178,7 +1197,8 @@ struct FrameInspector: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(FrameMaterialStyle.allCases, id: \.self) { material in
                     let isSelected = live.filmLab == nil && live.subjectEffect?.mode != .cutoutSticker && live.resolvedFrameMaterial == material
-                    let isLocked = material.requiresPro && !proStore.hasProAccess
+                    let isLocked = material.requiresPro && !proStore.hasAccess(to: .frameMaterial(material))
+                    let freeText = material.requiresPro ? proStore.freeBadgeText(for: .frameMaterial(material)) : nil
                     Button {
                         if isLocked {
                             var preview = live
@@ -1201,7 +1221,7 @@ struct FrameInspector: View {
                                     .font(.caption)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                if isLocked { ProBadge() }
+                                if isLocked { ProBadge() } else if let freeText { FreeItemBadge(text: "Free").help(freeText) }
                             }
                         }
                         .padding(6)
@@ -1238,14 +1258,15 @@ struct FrameInspector: View {
             HStack {
                 Text("Hanging Frame")
                     .font(.subheadline.weight(.semibold))
-                if !proStore.hasProAccess { ProBadge() }
+                if !proStore.hasProAccess && !categoryHasFreeItems(.hangingFrame) { ProBadge() }
                 Spacer()
             }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(HangingHardwareKind.allCases, id: \.self) { kind in
                     let isSelected = current.hardware == kind
-                    let isLocked = kind.requiresPro && !proStore.hasProAccess
+                    let isLocked = kind.requiresPro && !proStore.hasAccess(to: .hangingHardware(kind))
+                    let freeText = kind.requiresPro ? proStore.freeBadgeText(for: .hangingHardware(kind)) : nil
                     Button {
                         if isLocked {
                             var preview = live
@@ -1267,7 +1288,7 @@ struct FrameInspector: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Spacer(minLength: 2)
-                            if isLocked { ProBadge() }
+                            if isLocked { ProBadge() } else if let freeText { FreeItemBadge(text: "Free").help(freeText) }
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 7)
@@ -1286,7 +1307,7 @@ struct FrameInspector: View {
                 }
             }
 
-            if current.isActive && proStore.hasProAccess {
+            if current.isActive && proStore.hasAccess(to: .hangingHardware(current.hardware)) {
                 Toggle("Slightly crooked", isOn: Binding(
                     get: { current.slightlyCrooked },
                     set: { crooked in
@@ -1309,9 +1330,9 @@ struct FrameInspector: View {
             HStack {
                 Text("Film Lab")
                     .font(.subheadline.weight(.semibold))
-                if !proStore.hasProAccess { ProBadge() }
+                if !proStore.hasProAccess && !categoryHasFreeItems(.filmLab) { ProBadge() }
                 Spacer()
-                if currentFilm != nil && proStore.hasProAccess {
+                if currentFilm != nil {
                     Button("Off") {
                         manager.setFilmLab(live.id, nil)
                     }
@@ -1323,8 +1344,8 @@ struct FrameInspector: View {
                 Text("Film Lab replaces Frame Material.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if live.subjectEffect?.mode == .cutoutSticker {
-                Text("Film Lab replaces Sticker cutout.")
+            } else if let mode = live.subjectEffect?.mode, mode != .none {
+                Text(mode == .depthParallax ? "Film Lab replaces 3D depth." : "Film Lab replaces Sticker cutout.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1332,7 +1353,8 @@ struct FrameInspector: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(FilmStockKind.allCases, id: \.self) { stock in
                     let isSelected = currentFilm?.stock == stock
-                    let isLocked = !proStore.hasProAccess
+                    let isLocked = !proStore.hasAccess(to: .filmStock(stock))
+                    let freeText = proStore.freeBadgeText(for: .filmStock(stock))
                     Button {
                         let speed = currentFilm?.developSpeed ?? .oneMinute
                         let nextFilm = FilmLabSettings(
@@ -1364,7 +1386,7 @@ struct FrameInspector: View {
                                     .font(.caption)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                if isLocked { ProBadge() }
+                                if isLocked { ProBadge() } else if let freeText { FreeItemBadge(text: "Free").help(freeText) }
                             }
                         }
                         .padding(6)
@@ -1383,7 +1405,7 @@ struct FrameInspector: View {
                 }
             }
 
-            if let film = currentFilm, proStore.hasProAccess {
+            if let film = currentFilm, proStore.hasAccess(to: .filmStock(film.stock)) {
                 SettingRow("Develop") {
                     Picker("", selection: Binding(
                         get: { film.developSpeed },
@@ -1454,7 +1476,7 @@ struct FrameInspector: View {
 
     private var subjectCutoutControls: some View {
         let current = live.subjectEffect ?? SubjectEffectSettings()
-        let isLocked = !proStore.hasProAccess
+        let isLocked = !proStore.hasProAccess && !categoryHasFreeItems(.subjectCutout)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Cutout & 3D Depth")
@@ -1469,7 +1491,7 @@ struct FrameInspector: View {
                     set: { newMode in
                         var next = current
                         next.mode = newMode
-                        if newMode.requiresPro && isLocked {
+                        if newMode.requiresPro && !proStore.hasAccess(to: .subjectEffect(newMode)) {
                             var preview = live
                             preview.subjectEffect = next
                             proPreviewRequest = ProPreviewRequest(
@@ -1493,7 +1515,7 @@ struct FrameInspector: View {
                 .accessibilityLabel("Subject cutout and depth mode")
             }
 
-            if current.mode == .cutoutSticker && !isLocked {
+            if current.mode == .cutoutSticker && proStore.hasAccess(to: .subjectEffect(.cutoutSticker)) {
                 Toggle("Die-cut sticker edge", isOn: Binding(
                     get: { current.stickerOutlineEnabled },
                     set: { enabled in
@@ -1521,7 +1543,7 @@ struct FrameInspector: View {
                         .accessibilityLabel("Sticker edge width")
                     }
                 }
-            } else if current.mode == .depthParallax && !isLocked {
+            } else if current.mode == .depthParallax && proStore.hasAccess(to: .subjectEffect(.depthParallax)) {
                 SettingRow("Depth") {
                     Slider(
                         value: Binding(
@@ -1544,8 +1566,17 @@ struct FrameInspector: View {
 
             subjectCutoutDetectionStatusLine
 
-            if live.resolvedFrameMaterial != .none || live.filmLab != nil {
-                Text("Sticker cutout replaces Frame Material and Film Lab.")
+            if live.filmLab != nil {
+                Text("Sticker cutout and 3D depth replace Film Lab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if live.resolvedFrameMaterial != .none {
+                Text("Sticker cutout replaces Frame Material.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if live.hangingFrame != nil, live.subjectEffect?.mode == .cutoutSticker {
+                Text("Hanging hardware is hidden on stickers, which have no corners to hold.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1557,7 +1588,8 @@ struct FrameInspector: View {
 
     private var backNoteControls: some View {
         let current = live.backNote ?? PhotoBackNote()
-        let isLocked = !proStore.hasProAccess
+        // Flipping is free for everyone; writing on the back is the Pro note feature.
+        let isLocked = !proStore.hasAccess(to: .feature(.backNotes))
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Back-of-Photo Note")
@@ -1565,27 +1597,28 @@ struct FrameInspector: View {
                 if isLocked { ProBadge() }
                 Spacer()
                 Button("Flip Frame") {
-                    if isLocked {
-                        var preview = live
-                        preview.backNote = current
-                        proPreviewRequest = ProPreviewRequest(
-                            feature: .backNotes,
-                            previewPhoto: preview
-                        ) {
-                            manager.toggleBackNoteFlip(live.id)
-                        }
-                    } else {
-                        manager.toggleBackNoteFlip(live.id)
-                    }
+                    manager.toggleBackNoteFlip(live.id)
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Flip photo frame between front and back note")
             }
 
             if isLocked {
-                Text("Flip any desktop frame over to read or write a date, place and short memory note on archival paper.")
+                Text("Anyone can flip a frame over. Arras Pro lets you write a date, place and short memory on the back.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Write on the Back…") {
+                    var preview = live
+                    var sample = current
+                    if !sample.hasContent {
+                        sample.dateLabel = Date().formatted(date: .long, time: .omitted)
+                        sample.text = "A day worth keeping."
+                    }
+                    preview.backNote = sample
+                    proPreviewRequest = ProPreviewRequest(feature: .backNotes, previewPhoto: preview) {}
+                }
+                .controlSize(.small)
             } else {
                 SettingRow("Paper") {
                     Picker("", selection: Binding(
@@ -1699,7 +1732,7 @@ enum PhotoAppearancePreview {
             "\(photo.focalPoint?.x ?? -1),\(photo.focalPoint?.y ?? -1)|\(photo.folderSizeMode)"
         ]
         #if ARRAS_APP_STORE
-        parts.append(ArrasProStore.shared.cachedHasProAccess ? "pro1" : "pro0")
+        parts.append("pro\(ArrasProStore.shared.entitlementRevision)")
         if let g = photo.googlyEyes, g.isEnabled {
             parts.append("g:\(g.style.rawValue),\(g.scale),\(g.irisColorHex)")
         }

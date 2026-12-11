@@ -908,6 +908,34 @@ final class PhotoImageLayer {
         releaseVideoResources()
     }
 
+    /// Where the whole source image lies in this layer's bounds after the crop
+    /// (`contentsRect`) and gravity in effect. Overlays positioned in normalized image
+    /// coordinates use it to stay on the subject inside cropped collage cells and Spaces.
+    var displayedImageFrame: CGRect? {
+        guard let size = image?.size, size.width > 0, size.height > 0 else { return nil }
+        let bounds = layer.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let crop = layer.contentsRect
+        guard crop.width > 0, crop.height > 0 else { return bounds }
+        let sub = CGSize(width: size.width * crop.width, height: size.height * crop.height)
+        let visible: CGRect
+        switch layer.contentsGravity {
+        case .resizeAspectFill, .resizeAspect:
+            let scale = layer.contentsGravity == .resizeAspectFill
+                ? max(bounds.width / sub.width, bounds.height / sub.height)
+                : min(bounds.width / sub.width, bounds.height / sub.height)
+            let fitted = CGSize(width: sub.width * scale, height: sub.height * scale)
+            visible = CGRect(x: bounds.midX - fitted.width / 2, y: bounds.midY - fitted.height / 2,
+                             width: fitted.width, height: fitted.height)
+        default:
+            visible = bounds
+        }
+        // Non-flipped layers measure contentsRect from the bottom, matching image coordinates.
+        let full = CGSize(width: visible.width / crop.width, height: visible.height / crop.height)
+        return CGRect(x: visible.minX - crop.minX * full.width, y: visible.minY - crop.minY * full.height,
+                      width: full.width, height: full.height)
+    }
+
     func setCropFocalPoint(_ point: NormalizedFocalPoint?, cropEnabled: Bool) {
         focalPoint = point
         isCropEnabled = cropEnabled
@@ -1404,10 +1432,16 @@ class DraggablePhotoView: NSView {
         settings: PhotoItem?,
         allowProPreview: Bool = false
     ) -> CGFloat {
-        let hasPro = allowProPreview || ArrasProStore.shared.cachedHasProAccess
-        let film = hasPro ? settings?.filmLab : nil
-        let material: FrameMaterialStyle = (film == nil && hasPro) ? (settings?.resolvedFrameMaterial ?? .none) : .none
-        let hanging: HangingFrameSettings? = (hasPro && settings?.hangingFrame?.isActive == true) ? settings?.hangingFrame : nil
+        // Mirrors the instance `effective*` rules so the canvas is sized for what actually renders.
+        let store = ArrasProStore.shared
+        func access(_ item: ProItem) -> Bool { allowProPreview || store.hasAccess(to: item) }
+        let subject = settings?.subjectEffect.flatMap { $0.isActive && access(.subjectEffect($0.mode)) ? $0 : nil }
+        let film = settings?.filmLab.flatMap { subject == nil && access(.filmStock($0.stock)) ? $0 : nil }
+        let rawMaterial = settings?.resolvedFrameMaterial ?? .none
+        let material: FrameMaterialStyle = (film == nil && subject?.mode != .cutoutSticker && rawMaterial != .none && access(.frameMaterial(rawMaterial))) ? rawMaterial : .none
+        let hanging: HangingFrameSettings? = settings?.hangingFrame.flatMap {
+            $0.isActive && subject?.mode != .cutoutSticker && access(.hangingHardware($0.hardware)) ? $0 : nil
+        }
         let mat = settings?.matWidth ?? 0
         let surround: NSEdgeInsets
         if let film {
@@ -1426,7 +1460,7 @@ class DraggablePhotoView: NSView {
             settings: hanging,
             widgetID: settings?.id ?? UUID()
         ))) + (hanging != nil ? 12 : 0)
-        let sticker = stickerClearance(for: hasPro ? settings?.subjectEffect : nil, photoSize: photoSize)
+        let sticker = stickerClearance(for: subject, photoSize: photoSize)
         return PhotoCanvas.inset(
             photoSize: photoSize,
             shadowEnabled: settings?.shadowEnabled ?? true,
@@ -1454,8 +1488,9 @@ class DraggablePhotoView: NSView {
         relayout()
     }
 
-    private var hasProAccess: Bool {
-        allowProPreview || ArrasProStore.shared.cachedHasProAccess
+    /// Pro, a Pro preview, or the item being on the current free list.
+    private func hasAccess(to item: ProItem) -> Bool {
+        allowProPreview || ArrasProStore.shared.hasAccess(to: item)
     }
 
     var hasGooglyEyesEnabled: Bool {
@@ -1489,7 +1524,7 @@ class DraggablePhotoView: NSView {
     }
 
     private var effectiveSubjectEffect: SubjectEffectSettings? {
-        guard hasProAccess, let effect = subjectEffectSettings, effect.isActive else { return nil }
+        guard let effect = subjectEffectSettings, effect.isActive, hasAccess(to: .subjectEffect(effect.mode)) else { return nil }
         return effect
     }
 
@@ -1497,22 +1532,34 @@ class DraggablePhotoView: NSView {
         effectiveSubjectEffect?.mode == .cutoutSticker && !isShowingBackNote
     }
 
+    /// A flipped die-cut sticker shows a paper back in its own mirrored silhouette.
+    private var isShowingStickerBack: Bool {
+        isShowingBackNote
+            && effectiveSubjectEffect?.mode == .cutoutSticker
+            && subjectCutoutResult?.hasDetectedSubject == true
+    }
+
     private var isDepthParallaxActive: Bool {
         effectiveSubjectEffect?.mode == .depthParallax && !isShowingBackNote
     }
 
+    /// A Film Lab print is flat paper with its own panels, so it never combines with a subject
+    /// cutout or 3D depth, which treat the photo as an object (older saved combinations too).
     private var effectiveFilmLab: FilmLabSettings? {
-        guard hasProAccess, effectiveSubjectEffect?.mode != .cutoutSticker else { return nil }
-        return filmLabSettings
+        guard let film = filmLabSettings, effectiveSubjectEffect == nil, hasAccess(to: .filmStock(film.stock)) else { return nil }
+        return film
     }
 
     private var effectiveFrameMaterial: FrameMaterialStyle {
-        guard effectiveFilmLab == nil, hasProAccess, effectiveSubjectEffect?.mode != .cutoutSticker else { return .none }
+        guard effectiveFilmLab == nil, frameMaterialStyle != .none, hasAccess(to: .frameMaterial(frameMaterialStyle)),
+              effectiveSubjectEffect?.mode != .cutoutSticker else { return .none }
         return frameMaterialStyle
     }
 
+    /// A die-cut sticker has no rectangular corners for tape, pins or clips to hold.
     private var effectiveHangingFrame: HangingFrameSettings? {
-        guard hasProAccess, let hanging = hangingFrameSettings, hanging.isActive else { return nil }
+        guard let hanging = hangingFrameSettings, hanging.isActive, hasAccess(to: .hangingHardware(hanging.hardware)),
+              !isCutoutStickerActive else { return nil }
         return hanging
     }
 
@@ -1619,7 +1666,7 @@ class DraggablePhotoView: NSView {
         applyVignetteLayer(inner: inner, cornerRadius: innerRadius)
         applyBorderLayers(outer: local, cornerRadius: outerRadius)
         #if ARRAS_APP_STORE
-        applyBackNoteLayer(outer: local, cornerRadius: outerRadius)
+        applyBackNoteLayer(outer: local, inner: inner, cornerRadius: outerRadius)
         applyGooglyEyesLayer(inner: inner)
         applyHangingOverlayLayer(outer: local, inner: inner)
         #endif
@@ -1683,7 +1730,7 @@ class DraggablePhotoView: NSView {
             return
         }
         #if ARRAS_APP_STORE
-        if isCutoutStickerActive && subjectCutoutResult?.hasDetectedSubject == true {
+        if (isCutoutStickerActive && subjectCutoutResult?.hasDetectedSubject == true) || isShowingStickerBack {
             ambientShadowLayer = nil
             contactShadowLayer = nil
             return
@@ -2014,14 +2061,12 @@ class DraggablePhotoView: NSView {
 
     func setBackNote(_ note: PhotoBackNote?) {
         backNoteSettings = note
-        if !hasProAccess {
-            isShowingBackNote = false
-        }
         relayout()
     }
 
+    /// Flipping is free for everyone, and double-click flips new photos by default. Writing
+    /// on the back is the Pro (or free-listed) Back-of-Photo Notes feature.
     func toggleBackNoteFlip() {
-        guard hasProAccess else { return }
         // Pre-render the back card before starting the 3D flip so the midpoint swap hits cache without hitching.
         if !isShowingBackNote {
             let outer = visualRect
@@ -2073,6 +2118,9 @@ class DraggablePhotoView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         applyFilmPrintLayer(outer: CGRect(origin: .zero, size: outer.size))
+        if let film = effectiveFilmLab {
+            googlyController?.containerLayer.opacity = FilmLabEngine.googlyEyesOpacity(forDevelopmentProgress: film.developmentProgress())
+        }
         CATransaction.commit()
     }
 
@@ -2205,11 +2253,20 @@ class DraggablePhotoView: NSView {
         }
     }
 
-    private func applyBackNoteLayer(outer: NSRect, cornerRadius: CGFloat) {
-        guard isShowingBackNote, hasProAccess, outer.width > 8, outer.height > 8 else {
+    private func applyBackNoteLayer(outer: NSRect, inner: NSRect, cornerRadius: CGFloat) {
+        guard isShowingBackNote, outer.width > 8, outer.height > 8 else {
             backNoteLayer?.removeFromSuperlayer()
             backNoteLayer = nil
             return
+        }
+        if isShowingStickerBack, let result = subjectCutoutResult {
+            applyStickerBackLayer(result: result, inner: inner)
+            return
+        }
+        if backNoteLayer?.sublayers?.isEmpty == false {
+            // Leaving the sticker back: its container layout does not fit a flat card.
+            backNoteLayer?.removeFromSuperlayer()
+            backNoteLayer = nil
         }
         if isLiveResizing, let existing = backNoteLayer {
             existing.frame = outer
@@ -2237,6 +2294,68 @@ class DraggablePhotoView: NSView {
         cardLayer.contentsScale = scale
         cardLayer.contents = cardImage
         backNoteLayer = cardLayer
+    }
+
+    /// The back of a die-cut sticker: the paper card clipped to the sticker's silhouette,
+    /// mirrored because the sticker is now seen from behind. The text stays readable.
+    private func applyStickerBackLayer(result: SubjectCutoutResult, inner: NSRect) {
+        let frame = result.expandedStickerFrame(around: inner)
+        if isLiveResizing, let existing = backNoteLayer, existing.sublayers?.isEmpty == false {
+            existing.frame = frame
+            existing.sublayers?.forEach { layer in
+                layer.frame = existing.bounds
+                layer.mask?.bounds = existing.bounds
+                layer.mask?.position = CGPoint(x: existing.bounds.midX, y: existing.bounds.midY)
+            }
+            return
+        }
+        backNoteLayer?.removeFromSuperlayer()
+        backNoteLayer = nil
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        guard frame.width > 8, frame.height > 8,
+              let silhouette = stickerSilhouette(for: result.stickerImage),
+              let cardImage = PhotoBackNoteRenderer.renderBackCard(
+                  note: backNoteSettings,
+                  outerSize: frame.size,
+                  cornerRadius: 0,
+                  seed: widgetID,
+                  scale: scale
+              ) else { return }
+
+        let container = CALayer()
+        container.frame = frame
+        container.shadowColor = NSColor.black.cgColor
+        container.shadowOpacity = Float(min(shadowEnabledFlag ? shadowOpacityBase * 0.9 : 0, 1))
+        container.shadowRadius = max(1.5, shadowBlurBase * 0.4)
+        container.shadowOffset = CGSize(width: 0, height: -min(4, shadowBlurBase * 0.2))
+
+        let local = CGRect(origin: .zero, size: frame.size)
+        let card = CALayer()
+        card.frame = local
+        card.contentsGravity = .resize
+        card.contentsScale = scale
+        card.contents = cardImage
+        let mask = CALayer()
+        mask.bounds = local
+        mask.position = CGPoint(x: local.midX, y: local.midY)
+        mask.contentsGravity = .resize
+        mask.contents = silhouette
+        mask.transform = CATransform3DMakeScale(-1, 1, 1)
+        card.mask = mask
+        container.addSublayer(card)
+        contentLayer.addSublayer(container)
+        backNoteLayer = container
+    }
+
+    private var stickerSilhouetteCache: (source: ObjectIdentifier, image: CGImage)?
+
+    private func stickerSilhouette(for sticker: NSImage) -> CGImage? {
+        let key = ObjectIdentifier(sticker)
+        if let cached = stickerSilhouetteCache, cached.source == key { return cached.image }
+        guard let cg = sticker.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let image = SubjectCutoutEngine.stickerSilhouetteMask(from: cg) else { return nil }
+        stickerSilhouetteCache = (key, image)
+        return image
     }
 
     private func scheduleGooglyEyesDetectionIfNeeded() {
@@ -2330,6 +2449,27 @@ class DraggablePhotoView: NSView {
         materialFrameLayer = frameLayer
     }
 
+    /// Where the eye overlay sits and the pairs normalized to it. A Film Lab print repeats or
+    /// splits the photo across panels, so the overlay spans the whole print with one pair per
+    /// panel that shows the subject's face.
+    private func eyePlacement(inner: NSRect) -> (rect: CGRect, pairs: [DetectedEyePair]) {
+        guard let film = effectiveFilmLab, let size = photoLayer.image?.size else {
+            return (inner, visibleEyePairs(inner: inner))
+        }
+        let print = contentLayer.bounds
+        let pairs = FilmLabEngine.primaryImageFrames(for: print.size, stock: film.stock, imageSize: size,
+                                                     extraImageCount: filmExtraImages.count)
+            .flatMap { DetectedEyePair.remapped(detectedEyePairs, imageFrame: $0.imageFrame, visibleRect: $0.panel, container: print) }
+        return (print, pairs)
+    }
+
+    /// Detected pairs in the visible slot's coordinates (see `DetectedEyePair.remapped`).
+    private func visibleEyePairs(inner: NSRect) -> [DetectedEyePair] {
+        guard let local = photoLayer.displayedImageFrame else { return detectedEyePairs }
+        let frame = local.offsetBy(dx: inner.minX, dy: inner.minY)
+        return DetectedEyePair.remapped(detectedEyePairs, imageFrame: frame, visibleRect: inner)
+    }
+
     private func applyGooglyEyesLayer(inner: NSRect) {
         googlyPreviewLayer?.removeFromSuperlayer()
         googlyPreviewLayer = nil
@@ -2343,10 +2483,10 @@ class DraggablePhotoView: NSView {
         if isPreviewMode {
             let resolved = GooglyEyesOverlayController.resolvedSettings(
                 settings,
-                isPro: hasProAccess,
+                isPro: hasAccess(to: .googlyStyle(settings.style)),
                 allowProPreview: allowProPreview
             ) ?? settings
-            let pairs = previewUsesFallbackEyes ? [DetectedEyePair.fallbackPreviewPair] : detectedEyePairs
+            let pairs = previewUsesFallbackEyes ? [DetectedEyePair.fallbackPreviewPair] : visibleEyePairs(inner: inner)
             let scale: CGFloat = 2.0
             if let ctx = AppStoreGraphics.makeBitmapContext(size: inner.size, scale: scale) {
                 GooglyEyesOverlayController.renderPreviewEyes(
@@ -2370,13 +2510,18 @@ class DraggablePhotoView: NSView {
         let controller = googlyController ?? GooglyEyesOverlayController()
         googlyController = controller
         controller.attach(to: contentLayer)
+        let placement = eyePlacement(inner: inner)
         controller.configure(
             settings: settings,
-            pairs: detectedEyePairs,
-            imageRect: inner,
-            isPro: hasProAccess,
+            pairs: placement.pairs,
+            imageRect: placement.rect,
+            isPro: hasAccess(to: .googlyStyle(settings.style)),
             allowProPreview: allowProPreview
         )
+        // Eyes emerge with the print instead of floating over unexposed emulsion.
+        controller.containerLayer.opacity = effectiveFilmLab.map {
+            FilmLabEngine.googlyEyesOpacity(forDevelopmentProgress: isPreviewMode ? 1.0 : $0.developmentProgress())
+        } ?? 1
         controller.setActive(runtimeEffectsActive)
     }
 
@@ -2807,7 +2952,7 @@ class DraggablePhotoView: NSView {
         googlyItem.state = (isGooglyEyesEnabled?() ?? (googlyEyesSettings?.isEnabled == true)) ? .on : .off
         menu.addItem(googlyItem)
 
-        if hasProAccess {
+        do {
             let quickItems = proQuickEffectMenuItems?() ?? []
             if !quickItems.isEmpty || onOpenEffects != nil {
                 let effectsMenu = NSMenu(title: "Effects")
@@ -2832,7 +2977,7 @@ class DraggablePhotoView: NSView {
             }
 
             let flipItem = NSMenuItem(
-                title: isShowingBackNote ? "Flip to Front" : "Flip to Back Note",
+                title: isShowingBackNote ? "Flip to Front" : "Flip Over",
                 action: #selector(handleFlipBackNote),
                 keyEquivalent: ""
             )

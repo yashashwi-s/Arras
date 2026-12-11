@@ -37,12 +37,39 @@ subscription:
 - **Googly Eyes (classic style):** Detects human faces and pets (cats and dogs)
   on-device with Apple Vision, places googly eyes that track the pointer, and
   adds subtle drag/drop wobble. Respects Reduce Motion.
+- **Flip Over:** Double-click a newly added still photo (or right-click → Flip
+  Over) to turn it over with a 3D card flip and see its paper back. Existing
+  widgets keep their double-click action; change it per photo under
+  Double-click. A flipped sticker cutout keeps its die-cut shape, mirrored as
+  seen from behind. Writing on the back is part of Arras Pro.
+
+### Free this season
+
+Some Pro items are free for everyone for a limited time. They carry a green
+**Free** badge (with the end date where there is one) in Settings → Decorations
+and in the photo inspector, and Pro owners see no badge. For winter 2026:
+
+- **Snow** decoration, through January 7, 2027.
+- **Walnut** and **Gallery white** frame materials.
+- **Classic Instant** film stock.
+- **Washi tape** hanging hardware.
+
+The list can change without an app update. The App Store edition reads a small
+public file (`free-items.json` in the Arras repository) at launch, every six
+hours and on wake, and keeps the last good copy for offline launches. If the
+file cannot be read, the list bundled with the app applies. When an item stops
+being free, widgets using it return to their plain look until Pro is unlocked;
+their settings are kept.
 
 ### Arras Pro (optional one-time unlock)
 
 **Arras Pro** is an optional US$9.99 one-time purchase (local prices may vary).
 There is no free trial. Selecting any Pro feature opens a live preview sheet so
 you can see it on your own photo before unlocking Pro.
+
+In local validation builds made with `./build.sh --app-store`, Pro is unlocked
+on the developer's own Mac and Settings says so. App Store and TestFlight builds
+always use StoreKit.
 
 If you bought Arras on the Mac App Store before it became free, Arras Pro is
 already yours for life at no extra cost (quietly acknowledged in the app) along
@@ -62,6 +89,8 @@ with 4 credits reserved for a later release.
   - **Autumn leaves:** Falling leaves that collect along the top edges of frames.
   - **Monsoon rain:** Angled rain streaks across the desktop and droplets running
     down each photo’s glass surface.
+  - Decorations have their own **Decorations** tab in Settings with large
+    previews; the status menu's Desktop Decorations item opens it.
   - New festival decorations ship free to Pro owners. Turning Decorations Off
     removes all overlay panels and timers; Reduce Motion renders calm static
     overlays, and presence hiding suppresses them alongside widgets.
@@ -75,8 +104,11 @@ with 4 credits reserved for a later release.
   Fridge magnet, and Bulldog clip. Hanging frames swing gently when dragged and
   released (disabled under Reduce Motion) and offer a **Slightly crooked**
   toggle for a deterministic natural angle.
-- **Frame Materials (6 procedural materials):** Walnut, Brass, Gallery white,
-  Film-negative strip, Postage stamp, and Torn paper.
+- **Frame Materials (6 procedural materials):** Walnut (a rounded moulding
+  around a linen mat with a white-core bevel), Brass (a polished moulding with a
+  dark inner liner), Gallery white (a slim white frame around a wide museum
+  mat), Film-negative strip, Postage stamp (perforated, with a printed ink
+  border), and Torn paper (with a pale fibrous torn edge).
 - **Googly Eyes Pro styles:** Sleepy blink, Cross-eyed, Watch each other,
   adjustable eye scale (0.6×–1.8×), and custom iris colour.
 - **Cutout Stickers & 3D Depth Parallax (on-device Apple Vision):** Lift pets,
@@ -84,10 +116,10 @@ with 4 credits reserved for a later release.
   optional die-cut outline and silhouette drop shadow, or separate foreground
   and background into subtle pointer-driven 3D depth parallax (disabled under
   Reduce Motion).
-- **Back-of-Photo Notes:** Right-click any frame (or use Appearance) to flip it
-  over with a smooth 3D card turn (crossfade under Reduce Motion) and read or
-  write a date, place, and memory note across four paper styles (Archival paper,
-  Postcard, Lined note, Dark slate).
+- **Back-of-Photo Notes:** Write a date, place, and memory note on the back of
+  any frame across four paper styles (Archival paper, Postcard, Lined note, Dark
+  slate). Flipping itself is free (crossfade under Reduce Motion), and a note
+  stays readable on the back after Pro ends.
 - **Smart Setup Switching:** Automatically switch Saved Setups for macOS Light
   and Dark appearance, daytime and evening schedules, or macOS Focus Filters
   configured in System Settings → Focus → Focus Filters → Arras.
@@ -129,6 +161,11 @@ When you move to the Mac App Store edition:
    duplicates and shows a confirmation sheet asking whether to move the old app
    (and optionally the old library folder) to the Trash. Your backup in
    Documents stays untouched.
+
+If the App Store edition already has widgets, **Preferences → Import Existing
+Arras Library…** still works: choose the previous library folder, and Arras
+packages it as a backup and opens the usual backup import, where you pick which
+previous widgets to add. Your current widgets stay as they are.
 
 ## Planned for later releases (not yet shipped)
 
@@ -177,7 +214,7 @@ then use the controls below to make the desktop yours.
 | --- | --- | --- |
 | Try a finished look | Settings → Add → Try an Example | Ten editable scenes in the Mac App Store edition (six core scenes plus free Googly Eyes and Pro Instant Film with a Note, Hanging Frame, and Sticker Cutout previews; six core scenes in the final direct edition) with bundled original artwork. Photo Tools → Replace Image swaps in your own picture while keeping its styling. |
 | Add Googly Eyes | Photo row → Effects, desktop right-click menu, or status-menu widget submenu (App Store) | Turn on Classic Googly Eyes for free on people and pets with live Vision detection status; Pro adds Sleepy blink, Cross-eyed, Watch each other, eye scale, and iris colour. |
-| Decorate your desktop | Status menu → Decorations, or Preferences → Desktop Decorations (Pro, App Store) | Choose Snow, String lights, Diwali diyas, Holi colour dust, Halloween cobwebs, Spring petals, Autumn leaves, or Monsoon rain. |
+| Decorate your desktop | Status menu → Desktop Decorations, or Settings → Decorations (App Store; mostly Pro, some free this season) | Choose Snow, String lights, Diwali diyas, Holi colour dust, Halloween cobwebs, Spring petals, Autumn leaves, or Monsoon rain. |
 | Develop instant film | Photo row → Effects → Film Lab (Pro, App Store) | Pick from 6 film stocks and 3 develop speeds with visual cards; drag-shake a developing 1-minute print to speed it up, or right-click to flip to a Back Note. |
 | Hang or frame a photo | Photo row → Effects → Hanging / Materials (Pro, App Store) | Add 5 hanging hardware styles with release swing and slightly crooked tilt, 6 procedural frame materials, or on-device Sticker Cutout and 3D Depth Parallax. |
 | Build a photo collage | Add → Create Collage | Group independently editable photos; drag the background to move the group, hover for corner grips to resize, or drag a photo to rearrange or detach it. Adjust background, spacing, border, captions, and freely placed labels with font controls. |
@@ -339,6 +376,15 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   Stickers & 3D Depth Parallax, Back-of-Photo Notes, and Googly Eyes styles. A
   dismissible one-time **New in 2.6** card highlights these additions on first
   launch.
+- Effects that cannot sensibly combine replace each other instead of stacking,
+  and the inspector says which one wins: Film Lab replaces Frame Material and
+  Cutout/3D Depth (and choosing either of those replaces Film Lab); a sticker
+  cutout replaces Frame Material and hides hanging hardware, which has no
+  corners to hold on a die-cut shape. 3D Depth fills the space behind the
+  subject with the surrounding background, so no pale halo shows as it moves.
+- Googly Eyes follow the visible subject: in a cropped frame or a multi-panel
+  film stock (half-frame, photo booth), eyes sit on each visible face inside its
+  panel, and eyes cropped out of view are not drawn.
 
 ### Media and import
 

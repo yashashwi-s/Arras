@@ -2,27 +2,34 @@ import SwiftUI
 
 // MARK: - Desktop Decorations View
 
-/// Native macOS selector for Arras Pro Desktop Decorations, embeddable in Preferences
-/// or a menu-bar popover while remaining decoupled from Pro entitlement storage.
+/// Native macOS selector for Desktop Decorations. Access is decided per decoration by the
+/// caller, so a free-this-season item can sit beside Pro ones without this view knowing why.
 struct DesktopDecorationsView: View {
     @ObservedObject var controller: DesktopDecorationsController
-    let hasProAccess: Bool
+    var hasAccess: (DesktopDecorationKind) -> Bool
+    var freeBadge: (DesktopDecorationKind) -> String?
     var onRequestProPreview: (DesktopDecorationKind) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+    private let columns = [GridItem(.adaptive(minimum: 168, maximum: 260), spacing: 10)]
 
     @MainActor
-    init(controller: DesktopDecorationsController? = nil, hasProAccess: Bool, onRequestProPreview: @escaping (DesktopDecorationKind) -> Void = { _ in }) {
+    init(
+        controller: DesktopDecorationsController? = nil,
+        hasAccess: @escaping (DesktopDecorationKind) -> Bool,
+        freeBadge: @escaping (DesktopDecorationKind) -> String? = { _ in nil },
+        onRequestProPreview: @escaping (DesktopDecorationKind) -> Void = { _ in }
+    ) {
         self.controller = controller ?? DesktopDecorationsController.shared
-        self.hasProAccess = hasProAccess
+        self.hasAccess = hasAccess
+        self.freeBadge = freeBadge
         self.onRequestProPreview = onRequestProPreview
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: columns, spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(DesktopDecorationKind.allCases) { decorationCard(for: $0) }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: controller.activeDecoration)
@@ -60,8 +67,6 @@ struct DesktopDecorationsView: View {
                 Text("Low power mode is active. Motion steps down to save battery.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("A new decoration ships free to Pro owners for each festival.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-decorations-view")
@@ -69,35 +74,38 @@ struct DesktopDecorationsView: View {
 
     private func decorationCard(for kind: DesktopDecorationKind) -> some View {
         let selected = controller.activeDecoration == kind
-        let showsPro = kind.requiresPro && !hasProAccess
-        let card = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let swatch = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        let unlocked = kind == .none || hasAccess(kind)
+        let free = kind == .none ? nil : freeBadge(kind)
+        let showsPro = !unlocked
+        let card = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let swatch = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
         return Button {
-            if kind == .none || hasProAccess { controller.activeDecoration = kind } else { onRequestProPreview(kind) }
+            if unlocked { controller.activeDecoration = kind } else { onRequestProPreview(kind) }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 DecorationPreviewSwatch(kind: kind, stringLightsMode: controller.stringLightsMode)
-                    .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50).clipShape(swatch)
+                    .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84).clipShape(swatch)
                     .overlay(swatch.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
                     .accessibilityHidden(true)
                 HStack(spacing: 4) {
-                    Text(kind.displayName).font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    Text(kind.displayName).font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                     Spacer(minLength: 0)
-                    if showsPro { ProBadge().accessibilityHidden(true) }
+                    if let free { FreeItemBadge(text: free).accessibilityHidden(true) }
+                    else if showsPro { ProBadge().accessibilityHidden(true) }
                 }
                 Text(kind.detail)
-                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .topLeading)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(3).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
             }
-            .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(selected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(0.6), in: card)
             .overlay(card.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.34 : 0.16), lineWidth: selected ? 1.5 : 1.0))
             .contentShape(card)
         }
         .buttonStyle(.plain)
         .help(kind.detail)
-        .accessibilityLabel(showsPro ? "\(kind.displayName), Arras Pro" : kind.displayName)
+        .accessibilityLabel(showsPro ? "\(kind.displayName), Arras Pro" : (free.map { "\(kind.displayName), \($0)" } ?? kind.displayName))
         .accessibilityValue(selected ? "Selected" : "Not selected")
         .accessibilityHint(showsPro ? "\(kind.detail) Previews this Arras Pro decoration." : kind.detail)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -115,7 +123,12 @@ private struct DecorationPreviewSwatch: View {
     private static func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
     var body: some View {
-        Canvas { ctx, s in
+        Canvas { ctx, full in
+            // The vector art is drawn on a 50 pt tall stage; scale it to the card so
+            // larger cards stay crisp and in proportion instead of floating in empty space.
+            let k = max(1, full.height / 50)
+            ctx.scaleBy(x: k, y: k)
+            let s = CGSize(width: full.width / k, height: full.height / k)
             ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .linearGradient(Gradient(colors: backdrop), startPoint: .zero, endPoint: Self.pt(0, s.height)))
             switch kind {
             case .none:
