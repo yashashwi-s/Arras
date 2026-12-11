@@ -1218,6 +1218,13 @@ Eyes remapping for cropped frames and photo-booth panels, the screenshot
 overlay coverage rule, Monsoon rain after a pause, and adding a previous
 library to a non-empty one.
 
+A follow-up pass the same day brought the bundle to 183 of 183 tests. New
+checks cover Monsoon rain streak animations that cross the whole overlay (no
+`CAEmitterLayer` in the rain scene) and back-of-sticker text staying inside
+the mirrored silhouette. On a real Debug build, window captures showed rain
+across the desktop overlay, the enlarged decorations on a contact sheet, and
+all four Settings tabs with the wordmark at the new 720-point default width.
+
 Frame materials were reviewed from rendered contact sheets on light and dark
 backdrops. The built app's AppIntents metadata exports `ArrasFocusFilter` with
 the system Focus configuration protocol and both parameters.

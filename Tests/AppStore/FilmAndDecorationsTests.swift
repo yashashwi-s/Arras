@@ -393,25 +393,28 @@ final class FilmAndDecorationsTests: XCTestCase {
     }
 
     @MainActor
-    func testMonsoonRainEmitterStartsOnTheSceneClockAfterAPauseResume() throws {
-        let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
+    func testMonsoonRainStreaksFallAcrossTheWholeDesktop() throws {
+        let size = CGSize(width: 1280, height: 800)
+        let view = DesktopDecorationView(frame: CGRect(origin: .zero, size: size), screenOrigin: .zero)
         view.configure(kind: .monsoonRain, stringLightsMode: .warm, intensity: 0.6, reduceMotion: false, globalTargets: [])
-        view.setRenderServerAnimationsPaused(true)
-        Thread.sleep(forTimeInterval: 0.6)
-        view.setRenderServerAnimationsPaused(false)
-        // The scene clock now trails the absolute clock by the pause. A rebuilt emitter must be
-        // pre-warmed against the scene clock or its streaks start in the future.
-        XCTAssertLessThan(view.sceneLocalTime(), CACurrentMediaTime() - 0.4)
-        view.configure(kind: .monsoonRain, stringLightsMode: .warm, intensity: 0.9, reduceMotion: false, globalTargets: [])
 
-        func emitters(in layer: CALayer?) -> [CAEmitterLayer] {
+        func falls(in layer: CALayer?) -> [CABasicAnimation] {
             guard let layer else { return [] }
-            let own: [CAEmitterLayer] = (layer as? CAEmitterLayer).map { [$0] } ?? []
-            return own + (layer.sublayers ?? []).flatMap { emitters(in: $0) }
+            let own = (layer.animation(forKey: "monsoonFall") as? CABasicAnimation).map { [$0] } ?? []
+            return own + (layer.sublayers ?? []).flatMap { falls(in: $0) }
         }
-        let emitter = try XCTUnwrap(emitters(in: view.layer).first, "Monsoon rain must build its streak emitter")
-        XCTAssertEqual(emitter.beginTime, view.sceneLocalTime() - 4.0, accuracy: 0.2)
-        XCTAssertGreaterThan(emitter.emitterCells?.first?.birthRate ?? 0, 0)
+        let animations = falls(in: view.layer)
+        XCTAssertGreaterThanOrEqual(animations.count, 40, "Monsoon rain must draw streaks on the desktop, not only on photos")
+        for fall in animations {
+            let from = try XCTUnwrap((fall.fromValue as? NSValue)?.pointValue)
+            let to = try XCTUnwrap((fall.toValue as? NSValue)?.pointValue)
+            // Unflipped layer space: streaks start above the top edge and finish below the bottom.
+            XCTAssertGreaterThan(from.y, size.height)
+            XCTAssertLessThan(to.y, 0)
+            XCTAssertLessThan(to.x, from.x, "Streaks drift left with the sprite's lean")
+            XCTAssertEqual(fall.repeatCount, .infinity)
+        }
+        XCTAssertFalse(view.layer?.sublayers?.contains { $0 is CAEmitterLayer } ?? false)
     }
 
     @MainActor

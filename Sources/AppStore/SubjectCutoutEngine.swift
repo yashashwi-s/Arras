@@ -276,6 +276,63 @@ actor SubjectCutoutEngine {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
+    /// The roomiest text-friendly rectangle that lies fully inside a silhouette, in
+    /// bottom-left normalized (`0...1`) image coordinates. The back of a die-cut sticker
+    /// lays its note out here; laying it out across the bounding box clips words at
+    /// the silhouette edge. Pass `mirrored` when the silhouette is shown flipped
+    /// horizontally. Returns nil when no usable rectangle exists.
+    nonisolated static func largestInscribedTextRect(in mask: CGImage, mirrored: Bool) -> CGRect? {
+        // A coarse grid keeps this cheap (n³ with n ≤ 72) and ignores anti-aliased edges.
+        let longSide = max(mask.width, mask.height)
+        guard longSide > 0 else { return nil }
+        let factor = min(1, 72.0 / CGFloat(longSide))
+        let cols = max(1, Int((CGFloat(mask.width) * factor).rounded()))
+        let rows = max(1, Int((CGFloat(mask.height) * factor).rounded()))
+        // RGBA rather than alpha-only: alpha-only bitmap contexts are unreliable here.
+        var rgba = [UInt8](repeating: 0, count: cols * rows * 4)
+        let drew: Bool = rgba.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: cols, height: rows, bitsPerComponent: 8,
+                                      bytesPerRow: cols * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            if mirrored {
+                ctx.translateBy(x: CGFloat(cols), y: 0)
+                ctx.scaleBy(x: -1, y: 1)
+            }
+            ctx.draw(mask, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+            return true
+        }
+        guard drew else { return nil }
+
+        // Bitmap rows run top-down; heights[c] counts solid cells upward from row r.
+        var heights = [Int](repeating: 0, count: cols)
+        var best: (score: CGFloat, x: Int, w: Int, top: Int, h: Int)?
+        for r in 0..<rows {
+            for c in 0..<cols {
+                heights[c] = rgba[(r * cols + c) * 4 + 3] >= 230 ? heights[c] + 1 : 0
+            }
+            for left in 0..<cols where heights[left] > 0 {
+                var minHeight = Int.max
+                for right in left..<cols {
+                    minHeight = min(minHeight, heights[right])
+                    if minHeight == 0 { break }
+                    let w = CGFloat(right - left + 1), h = CGFloat(minHeight)
+                    // Text wants a block, not a sliver: cap each side relative to the other.
+                    let score = min(w, h * 2.4) * min(h, w * 1.4)
+                    if score > (best?.score ?? 0) {
+                        best = (score, left, right - left + 1, r - minHeight + 1, minHeight)
+                    }
+                }
+            }
+        }
+        guard let best, best.w >= 3, best.h >= 2 else { return nil }
+        let x = CGFloat(best.x) / CGFloat(cols)
+        let width = CGFloat(best.w) / CGFloat(cols)
+        let height = CGFloat(best.h) / CGFloat(rows)
+        let y = 1 - CGFloat(best.top + best.h) / CGFloat(rows)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     /// Symmetric outward expansion in points required so sticker outlines and drop shadows
     /// never clip when a subject touches any edge of the source photo.
     nonisolated static func stickerContentExpansionPoints(outlineWidth: CGFloat, shadowBlur: CGFloat) -> CGFloat {

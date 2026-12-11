@@ -2313,13 +2313,18 @@ class DraggablePhotoView: NSView {
         backNoteLayer = nil
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         guard frame.width > 8, frame.height > 8,
-              let silhouette = stickerSilhouette(for: result.stickerImage),
+              let (silhouette, textUnitRect) = stickerSilhouette(for: result.stickerImage),
               let cardImage = PhotoBackNoteRenderer.renderBackCard(
                   note: backNoteSettings,
                   outerSize: frame.size,
                   cornerRadius: 0,
                   seed: widgetID,
-                  scale: scale
+                  scale: scale,
+                  // Keep the note inside the (mirrored) silhouette instead of clipping it at the edge.
+                  textBounds: textUnitRect.map {
+                      CGRect(x: $0.minX * frame.width, y: $0.minY * frame.height,
+                             width: $0.width * frame.width, height: $0.height * frame.height)
+                  } ?? .zero
               ) else { return }
 
         let container = CALayer()
@@ -2347,15 +2352,18 @@ class DraggablePhotoView: NSView {
         backNoteLayer = container
     }
 
-    private var stickerSilhouetteCache: (source: ObjectIdentifier, image: CGImage)?
+    private var stickerSilhouetteCache: (source: ObjectIdentifier, image: CGImage, textRect: CGRect?)?
 
-    private func stickerSilhouette(for sticker: NSImage) -> CGImage? {
+    /// The silhouette mask and the unit rect (in mirrored, bottom-left coordinates)
+    /// where the back's note fits without crossing the silhouette edge.
+    private func stickerSilhouette(for sticker: NSImage) -> (CGImage, CGRect?)? {
         let key = ObjectIdentifier(sticker)
-        if let cached = stickerSilhouetteCache, cached.source == key { return cached.image }
+        if let cached = stickerSilhouetteCache, cached.source == key { return (cached.image, cached.textRect) }
         guard let cg = sticker.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let image = SubjectCutoutEngine.stickerSilhouetteMask(from: cg) else { return nil }
-        stickerSilhouetteCache = (key, image)
-        return image
+        let textRect = SubjectCutoutEngine.largestInscribedTextRect(in: image, mirrored: true)
+        stickerSilhouetteCache = (key, image, textRect)
+        return (image, textRect)
     }
 
     private func scheduleGooglyEyesDetectionIfNeeded() {

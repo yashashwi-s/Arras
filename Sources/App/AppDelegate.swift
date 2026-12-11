@@ -1042,8 +1042,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
             self?.syncStatusItemVisibility()
         })
 
+        // Clamp the first-open size to the screen so a small display still gets a usable window.
+        let visible = NSScreen.main?.visibleFrame.size ?? Constants.settingsDefaultSize
+        let initialSize = CGSize(
+            width: max(Constants.settingsMinimumWidth, min(Constants.settingsDefaultSize.width, visible.width - 40)),
+            height: max(Constants.settingsMinimumHeight, min(Constants.settingsDefaultSize.height, visible.height - 40))
+        )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 600),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false

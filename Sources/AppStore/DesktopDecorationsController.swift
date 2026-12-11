@@ -1228,7 +1228,7 @@ private enum DecorationSpriteAtlas {
 
     // MARK: String Light Sprites
 
-    static let bulbSocketAndBaseSprite: CGImage? = bake(size: CGSize(width: 14, height: 18), scale: 2.0) { ctx in
+    static let bulbSocketAndBaseSprite: CGImage? = bake(size: CGSize(width: 14, height: 18), scale: 3.0) { ctx in
         ctx.setFillColor(c(0.15, 0.15, 0.14, 0.96))
         ctx.fill(CGRect(x: 4.8, y: 12.6, width: 4.4, height: 3.6))
         ctx.setFillColor(c(0.08, 0.08, 0.10, 0.92))
@@ -1256,7 +1256,7 @@ private enum DecorationSpriteAtlas {
                 ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0.5, endCenter: center, endRadius: 27, options: [])
             }
         }
-        let litBulb = bake(size: CGSize(width: 14, height: 18), scale: 2.0) { ctx in
+        let litBulb = bake(size: CGSize(width: 14, height: 18), scale: 3.0) { ctx in
             let glass = CGRect(x: 3.4, y: 4.2, width: 7.2, height: 8.8)
             ctx.setFillColor(c(r, g, b, 0.96))
             ctx.fillEllipse(in: glass)
@@ -1270,7 +1270,7 @@ private enum DecorationSpriteAtlas {
 
     // MARK: Diwali Diya Sprites
 
-    static let diyaBowlSprite: CGImage? = bake(size: CGSize(width: 32, height: 18), scale: 2.0) { ctx in
+    static let diyaBowlSprite: CGImage? = bake(size: CGSize(width: 32, height: 18), scale: 3.0) { ctx in
         let cx: CGFloat = 16
         let by: CGFloat = 3.0
         ctx.setFillColor(c(0, 0, 0, 0.34))
@@ -1297,7 +1297,7 @@ private enum DecorationSpriteAtlas {
         ctx.fillEllipse(in: CGRect(x: cx - 7.4, y: by + 6.0, width: 14.8, height: 2.5))
     }
 
-    static let diyaFlameSprite: CGImage? = bake(size: CGSize(width: 16, height: 24), scale: 2.0) { ctx in
+    static let diyaFlameSprite: CGImage? = bake(size: CGSize(width: 16, height: 24), scale: 3.0) { ctx in
         let base = CGPoint(x: 8, y: 2.5)
         func drawTeardrop(baseY: CGFloat, halfW: CGFloat, height: CGFloat, midRatio: CGFloat, color: CGColor) {
             let b = CGPoint(x: 8, y: baseY)
@@ -1403,7 +1403,7 @@ private enum DecorationSpriteAtlas {
     ]
 
     private static func bakePetal(fill: CGColor, stroke: CGColor) -> CGImage? {
-        bake(size: CGSize(width: 20, height: 20), scale: 2.0) { ctx in
+        bake(size: CGSize(width: 20, height: 20), scale: 3.0) { ctx in
             ctx.translateBy(x: 10, y: 10)
             ctx.scaleBy(x: 12.5, y: 12.5)
             let p = CGMutablePath()
@@ -1433,7 +1433,7 @@ private enum DecorationSpriteAtlas {
     ]
 
     private static func bakeAutumnLeaf(fill: CGColor) -> CGImage? {
-        bake(size: CGSize(width: 26, height: 26), scale: 2.0) { ctx in
+        bake(size: CGSize(width: 26, height: 26), scale: 3.0) { ctx in
             let leafPath = CGMutablePath()
             leafPath.move(to: CGPoint(x: 0, y: -0.62))
             leafPath.addQuadCurve(to: CGPoint(x: -0.56, y: -0.05), control: CGPoint(x: -0.42, y: -0.42))
@@ -1531,7 +1531,7 @@ private enum DecorationSpriteAtlas {
 
 /// Pure layer-hosted Core Animation desktop overlay view with ZERO `NSView.draw(_:)` full-screen
 /// Retina software rasterization. All visual elements are GPU-composited `CALayer`, `CAShapeLayer`,
-/// and `CAEmitterLayer` nodes driven either by zero-CPU render-server animations or by pooled
+/// and (for Holi motes) `CAEmitterLayer` nodes driven either by zero-CPU render-server animations or by pooled
 /// sprite updates inside `CATransaction.setDisableActions(true)`.
 final class DesktopDecorationView: NSView {
     private typealias Atlas = DecorationSpriteAtlas
@@ -1700,7 +1700,7 @@ final class DesktopDecorationView: NSView {
     private var settledLeafHostLayer: CALayer?
     private var settledLeafNodes: [UUID: SettledLeafTargetNode] = [:]
 
-    private var rainEmitterLayer: CAEmitterLayer?
+    private var rainStreakHostLayer: CALayer?
     private var dropletHostLayer: CALayer?
     private var dropletNodes: [UUID: DropletTargetNode] = [:]
 
@@ -2144,7 +2144,7 @@ final class DesktopDecorationView: NSView {
         settledLeafHostLayer = nil
         settledLeafNodes.removeAll()
 
-        rainEmitterLayer = nil
+        rainStreakHostLayer = nil
         dropletHostLayer = nil
         dropletNodes.removeAll()
     }
@@ -2300,7 +2300,7 @@ final class DesktopDecorationView: NSView {
         return Snowflake(
             x: rand(0...w),
             y: randomY ? rand(0...h) : h + rand(6...48),
-            radius: 1.8 + depth * 3.8,
+            radius: 1.9 + depth * 4.6,
             speedY: 26 + depth * 50,
             driftAmp: 10 + depth * 18,
             driftFreq: rand(0.65...1.65),
@@ -2567,7 +2567,7 @@ final class DesktopDecorationView: NSView {
             cordShadow.path = cordPath
             cordShadow.fillColor = nil
             cordShadow.strokeColor = Atlas.cordShadow
-            cordShadow.lineWidth = 2.2
+            cordShadow.lineWidth = 2.8
             cordShadow.position = CGPoint(x: 0, y: -1.2)
             group.addSublayer(cordShadow)
 
@@ -2576,24 +2576,25 @@ final class DesktopDecorationView: NSView {
             cordLayer.path = cordPath
             cordLayer.fillColor = nil
             cordLayer.strokeColor = Atlas.cordStroke
-            cordLayer.lineWidth = 1.6
+            cordLayer.lineWidth = 2.0
             group.addSublayer(cordLayer)
 
             for center in bulbs {
                 let palette = lightPalette(forIndex: globalBulbIndex)
-                let glowSize = 36.0 + 18.0 * glowScale
+                // Bulbs and glow were 14 pt and read as specks on a Retina desktop.
+                let glowSize = 50.0 + 26.0 * glowScale
 
                 let glowLayer = makeSpriteLayer(contents: palette.glow)
                 glowLayer.bounds = CGRect(x: 0, y: 0, width: glowSize, height: glowSize)
                 glowLayer.position = center
 
                 let socketLayer = makeSpriteLayer(contents: Atlas.bulbSocketAndBaseSprite)
-                socketLayer.bounds = CGRect(x: 0, y: 0, width: 14, height: 18)
-                socketLayer.position = CGPoint(x: center.x, y: center.y + 0.6)
+                socketLayer.bounds = CGRect(x: 0, y: 0, width: 19, height: 24.5)
+                socketLayer.position = CGPoint(x: center.x, y: center.y - 1.0)
 
                 let litLayer = makeSpriteLayer(contents: palette.litBulb)
-                litLayer.bounds = CGRect(x: 0, y: 0, width: 14, height: 18)
-                litLayer.position = CGPoint(x: center.x, y: center.y + 0.6)
+                litLayer.bounds = CGRect(x: 0, y: 0, width: 19, height: 24.5)
+                litLayer.position = CGPoint(x: center.x, y: center.y - 1.0)
 
                 applyStringLightMode(
                     glowLayer: glowLayer,
@@ -2734,7 +2735,9 @@ final class DesktopDecorationView: NSView {
             }
         }
 
-        let auraSize = 48.0 + 38.0 * CGFloat(intensity)
+        // Lamps drawn at 1.4x: at 32 pt the bowl and flame were hard to make out.
+        let lamp: CGFloat = 1.4
+        let auraSize = (48.0 + 38.0 * CGFloat(intensity)) * lamp
         let baseAlpha = Float(min(1.0, 0.58 + 0.42 * intensity))
 
         for (index, item) in placements.enumerated() {
@@ -2752,17 +2755,17 @@ final class DesktopDecorationView: NSView {
 
             let auraLayer = makeSpriteLayer(contents: Atlas.diyaAuraSprite)
             auraLayer.bounds = CGRect(x: 0, y: 0, width: auraSize, height: auraSize)
-            auraLayer.position = CGPoint(x: item.base.x, y: item.base.y + 15.0)
+            auraLayer.position = CGPoint(x: item.base.x, y: item.base.y + 15.0 * lamp)
             auraLayer.opacity = baseAlpha
 
             let bowlLayer = makeSpriteLayer(contents: Atlas.diyaBowlSprite)
-            bowlLayer.bounds = CGRect(x: 0, y: 0, width: 32, height: 18)
-            bowlLayer.position = CGPoint(x: item.base.x, y: item.base.y + 6.0)
+            bowlLayer.bounds = CGRect(x: 0, y: 0, width: 32 * lamp, height: 18 * lamp)
+            bowlLayer.position = CGPoint(x: item.base.x, y: item.base.y + 6.0 * lamp)
 
             let flameLayer = makeSpriteLayer(contents: Atlas.diyaFlameSprite)
-            flameLayer.bounds = CGRect(x: 0, y: 0, width: 16, height: 24)
+            flameLayer.bounds = CGRect(x: 0, y: 0, width: 16 * lamp, height: 24 * lamp)
             flameLayer.anchorPoint = CGPoint(x: 0.5, y: 0.105)
-            flameLayer.position = CGPoint(x: item.base.x, y: item.base.y + 9.0)
+            flameLayer.position = CGPoint(x: item.base.x, y: item.base.y + 9.0 * lamp)
 
             if !reduceMotion {
                 let offset = Double(index) * 0.41
@@ -3078,7 +3081,7 @@ final class DesktopDecorationView: NSView {
             y: randomY ? rand(0...h) : h + rand(8...56),
             vx: rand(18...44),
             vy: rand(24...52),
-            size: rand(7.5...13.5),
+            size: rand(11.0...19.0),
             angle: rand(0...(2 * .pi)),
             angVel: rand(-1.5...1.5),
             tumble: rand(0...(2 * .pi)),
@@ -3125,7 +3128,7 @@ final class DesktopDecorationView: NSView {
             y: randomY ? rand(0...h) : h + rand(12...64),
             vx: rand(-10...22),
             vy: rand(26...56),
-            size: rand(10.0...16.5),
+            size: rand(16.0...26.0),
             angle: rand(0...(2 * .pi)),
             swayPhase: rand(0...(2 * .pi)),
             swayFreq: rand(1.0...2.2),
@@ -3228,7 +3231,7 @@ final class DesktopDecorationView: NSView {
         }
     }
 
-    // MARK: 8. Monsoon Rain GPU Scene (CAEmitterLayer Streaks + Per-UUID Clipped Glass Droplets)
+    // MARK: 8. Monsoon Rain GPU Scene (Animated Streak Sprites + Per-UUID Clipped Glass Droplets)
 
     private func buildMonsoonRainScene(w: CGFloat, h: CGFloat, staticStreakCount: Int) {
         let alphaScale = CGFloat(0.55 + 0.45 * intensity)
@@ -3243,48 +3246,42 @@ final class DesktopDecorationView: NSView {
                 sceneLayer.addSublayer(streak)
             }
         } else {
-            let emitter = CAEmitterLayer()
-            emitter.actions = Self.disabledLayerActions
-            emitter.frame = sceneLayer.bounds
-            emitter.emitterShape = .line
-            emitter.emitterMode = .outline
-            emitter.emitterPosition = CGPoint(x: w * 0.62, y: h + 28)
-            emitter.emitterSize = CGSize(width: w * 1.48, height: 1)
-            emitter.beginTime = sceneLocalTime() - 4.0
-
-            let widthScale = Float(AppStoreGraphics.clamp(w / 1440.0, min: 0.5, max: 2.2))
-            let slantAngle = -(.pi * 0.5) - atan(CGFloat(0.23))
-            let travelH = Float(h + 140)
-
-            let farCell = CAEmitterCell()
-            farCell.contents = Atlas.rainStreakSprite
-            farCell.contentsScale = 2.0
-            farCell.birthRate = Float(28.0 + 48.0 * intensity) * widthScale
-            farCell.lifetime = travelH / 540.0
-            farCell.velocity = 580
-            farCell.velocityRange = 110
-            farCell.emissionLongitude = slantAngle
-            farCell.emissionRange = 0.02
-            farCell.scale = 0.68
-            farCell.scaleRange = 0.16
-            farCell.color = AppStoreGraphics.sRGBColor(1, 1, 1, 0.24 * alphaScale)
-
-            let nearCell = CAEmitterCell()
-            nearCell.contents = Atlas.rainStreakSprite
-            nearCell.contentsScale = 2.0
-            nearCell.birthRate = Float(18.0 + 36.0 * intensity) * widthScale
-            nearCell.lifetime = travelH / 760.0
-            nearCell.velocity = 820
-            nearCell.velocityRange = 140
-            nearCell.emissionLongitude = slantAngle
-            nearCell.emissionRange = 0.02
-            nearCell.scale = 0.96
-            nearCell.scaleRange = 0.22
-            nearCell.color = AppStoreGraphics.sRGBColor(1, 1, 1, 0.40 * alphaScale)
-
-            emitter.emitterCells = [farCell, nearCell]
-            sceneLayer.addSublayer(emitter)
-            rainEmitterLayer = emitter
+            // Each streak is a sprite with its own repeating render-server fall. A
+            // CAEmitterLayer was tried first; on a real build its particles stayed in a
+            // thin band beside the emitter line whatever the emission angle, so no rain
+            // ever crossed the desktop. Explicit position animations fall exactly where
+            // the code says, still cost no app CPU per frame, and pause with sceneLayer.
+            let host = CALayer()
+            host.frame = sceneLayer.bounds
+            host.actions = Self.disabledLayerActions
+            let widthScale = AppStoreGraphics.clamp(w / 1440.0, min: 0.5, max: 2.2)
+            let streakCount = AppStoreGraphics.clamp(Int((70.0 + 80.0 * intensity) * Double(widthScale)), min: 40, max: 240)
+            let slant: CGFloat = 0.23 // matches the sprite's "/" lean
+            let travel = h + 140
+            for index in 0..<streakCount {
+                let isNear = index % 3 == 0
+                let size = isNear ? rand(0.85...1.18) : rand(0.55...0.82)
+                let streak = makeSpriteLayer(contents: Atlas.rainStreakSprite)
+                streak.bounds = CGRect(x: 0, y: 0, width: 14 * size, height: 44 * size)
+                streak.opacity = Float((isNear ? rand(0.46...0.64) : rand(0.26...0.40)) * alphaScale)
+                // Start across a widened span so the leftward drift still covers the right edge.
+                let startX = rand(-0.04 * w...(w + travel * slant))
+                let start = CGPoint(x: startX, y: h + 70)
+                let end = CGPoint(x: startX - travel * slant, y: start.y - travel)
+                streak.position = start
+                let fall = CABasicAnimation(keyPath: "position")
+                fall.fromValue = NSValue(point: start)
+                fall.toValue = NSValue(point: end)
+                fall.duration = CFTimeInterval(travel / (isNear ? rand(780...920) : rand(520...640)))
+                fall.repeatCount = .infinity
+                // A random phase fills the screen immediately instead of starting as one row.
+                fall.timeOffset = CFTimeInterval(rand(0...1)) * fall.duration
+                fall.isRemovedOnCompletion = false
+                streak.add(fall, forKey: "monsoonFall")
+                host.addSublayer(streak)
+            }
+            sceneLayer.addSublayer(host)
+            rainStreakHostLayer = host
         }
 
         let host = CALayer()

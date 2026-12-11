@@ -91,6 +91,14 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   of half-frame and photo-booth film, and drop eyes that are cropped out.
 - Keep Googly Eyes and 3D Depth running while macOS takes a screenshot, and
   start Monsoon rain on the desktop after a decoration was paused and resumed.
+- Make Monsoon rain fall across the whole desktop instead of only showing its
+  droplets on widgets.
+- Draw Desktop Decorations larger and sharper: bigger petals, leaves, string
+  light bulbs, diyas and snowflakes.
+- Keep the note on the back of a flipped sticker cutout inside the subject's
+  shape, shortening or shrinking the text instead of clipping it.
+- Open the App Store edition's Settings window large enough to show every tab
+  and the Arras wordmark.
 - Let **Import Existing Arras Library…** add previous widgets to a library
   that already has some, through the usual backup selection.
 - Add guided two-way migration from the direct-download edition with exact

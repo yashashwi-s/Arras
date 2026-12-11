@@ -204,4 +204,62 @@ final class FreeItemsTests: XCTestCase {
         XCTAssertEqual(alpha(20, 20), 255, "The sticker body is opaque")
         XCTAssertEqual(alpha(2, 2), 0, "The 32% drop shadow is not part of the die-cut shape")
     }
+
+    /// A seated-puppy silhouette like the one in the bug report: head, body, and a tail
+    /// that makes the bounding box much wider than the body.
+    private func makePuppySticker(width: Int = 240, height: Int = 320) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: 95, y: 175, width: 110, height: 120))   // head
+        ctx.fillEllipse(in: CGRect(x: 80, y: 30, width: 140, height: 190))    // body
+        ctx.fillEllipse(in: CGRect(x: 0, y: 40, width: 110, height: 34))      // tail
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    func testStickerBackTextStaysInsideTheSilhouette() throws {
+        let sticker = try makePuppySticker()
+        let mask = try XCTUnwrap(SubjectCutoutEngine.stickerSilhouetteMask(from: sticker))
+        let unit = try XCTUnwrap(SubjectCutoutEngine.largestInscribedTextRect(in: mask, mirrored: true))
+        let w = CGFloat(sticker.width), h = CGFloat(sticker.height)
+        let rect = CGRect(x: unit.minX * w, y: unit.minY * h, width: unit.width * w, height: unit.height * h)
+        XCTAssertGreaterThan(rect.width, w * 0.3, "Room for a line of text")
+        XCTAssertGreaterThan(rect.height, h * 0.2)
+
+        // Every corner of the text rect lies on the (mirrored) silhouette.
+        let bytes = try XCTUnwrap(mask.dataProvider?.data as Data?)
+        func solid(_ p: CGPoint) -> Bool {
+            let mirroredX = Int(w) - 1 - Int(p.x.rounded(.down))
+            let row = Int(h) - 1 - Int(p.y.rounded(.down))
+            return bytes[row * mask.bytesPerRow + mirroredX * 4 + 3] > 200
+        }
+        let inset = rect.insetBy(dx: 1, dy: 1)
+        for corner in [CGPoint(x: inset.minX, y: inset.minY), CGPoint(x: inset.maxX, y: inset.minY),
+                       CGPoint(x: inset.minX, y: inset.maxY), CGPoint(x: inset.maxX, y: inset.maxY)] {
+            XCTAssertTrue(solid(corner), "\(corner) is outside the sticker")
+        }
+
+        // Render the empty and written backs, masked like the desktop layer, for review.
+        for (name, note) in [("empty", nil as PhotoBackNote?),
+                             ("written", PhotoBackNote(text: "Biscuit's first snow day. He refused to come inside.", dateLabel: "Dec 2026", locationLabel: "Lyon"))] {
+            let card = try XCTUnwrap(PhotoBackNoteRenderer.renderBackCard(
+                note: note, outerSize: CGSize(width: w, height: h), cornerRadius: 0, seed: UUID(), scale: 2, textBounds: rect))
+            let cardCG = try XCTUnwrap(card.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let out = try XCTUnwrap(CGContext(data: nil, width: Int(w) * 2, height: Int(h) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            out.setFillColor(CGColor(red: 0.2, green: 0.25, blue: 0.28, alpha: 1))
+            out.fill(CGRect(x: 0, y: 0, width: w * 2, height: h * 2))
+            out.saveGState()
+            out.translateBy(x: w * 2, y: 0); out.scaleBy(x: -1, y: 1)
+            out.clip(to: CGRect(x: 0, y: 0, width: w * 2, height: h * 2), mask: mask)
+            out.scaleBy(x: -1, y: 1); out.translateBy(x: -w * 2, y: 0)
+            out.draw(cardCG, in: CGRect(x: 0, y: 0, width: w * 2, height: h * 2))
+            out.restoreGState()
+            let attachment = XCTAttachment(image: NSImage(cgImage: try XCTUnwrap(out.makeImage()), size: NSSize(width: w * 2, height: h * 2)))
+            attachment.name = "sticker-back-\(name)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
 }

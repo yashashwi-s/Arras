@@ -136,7 +136,8 @@ enum PhotoBackNoteRenderer {
         seed: UUID,
         scale: CGFloat? = nil,
         clipPath: CGPath? = nil,
-        clipPathKey: String? = nil
+        clipPathKey: String? = nil,
+        textBounds: CGRect? = nil
     ) -> NSImage? {
         guard outerSize.width >= 2, outerSize.height >= 2,
               outerSize.width.isFinite, outerSize.height.isFinite else {
@@ -161,7 +162,9 @@ enum PhotoBackNoteRenderer {
                 heightBucket: Int(outerSize.height.rounded()),
                 cornerRadiusTenths: Int((radius * 10).rounded()),
                 scaleTenths: Int((resolvedScale * 10).rounded()),
-                clipPathKey: clipPathKey ?? "",
+                clipPathKey: (clipPathKey ?? "") + (textBounds.map {
+                    "|text:\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))"
+                } ?? ""),
                 seed: seed
             )
             : nil
@@ -177,7 +180,12 @@ enum PhotoBackNoteRenderer {
             let style = note?.paperStyle ?? .archivalCream
             let palette = PaperPalette.palette(for: style)
             let hasContent = note?.hasContent ?? false
-            let layout = CardLayout.make(for: style, in: outer, hasContent: hasContent)
+            // A shaped back (die-cut sticker) supplies the region its text can safely occupy.
+            let textRegion = textBounds.map { $0.intersection(outer) }.flatMap { $0.isNull || $0.width < 8 || $0.height < 8 ? nil : $0 }
+            var layout = CardLayout.make(for: style, in: textRegion ?? outer, hasContent: hasContent)
+            if let textRegion, style == .archivalCream || style == .darkSlate {
+                layout.contentRect = textRegion.insetBy(dx: min(8, textRegion.width * 0.06), dy: min(6, textRegion.height * 0.06))
+            }
 
             ctx.saveGState()
             if let clipPath {
@@ -198,12 +206,14 @@ enum PhotoBackNoteRenderer {
                 palette: palette,
                 layout: layout,
                 hasContent: hasContent,
-                hasCustomSilhouette: clipPath != nil
+                hasCustomSilhouette: clipPath != nil || textRegion != nil
             )
-            if let note, hasContent {
+            if textBounds != nil && textRegion == nil {
+                // The shape has no room for legible text; show plain paper rather than clipped words.
+            } else if let note, hasContent {
                 drawPopulatedNote(note, in: ctx, outer: outer, style: style, palette: palette, layout: layout)
             } else {
-                drawEmptyState(in: ctx, outer: outer, palette: palette)
+                drawEmptyState(in: ctx, outer: outer, textRegion: textRegion, palette: palette)
             }
             if let clipPath {
                 // Keep silhouette hairline cleanly inside custom Circle/Arch/Stamp/TornPaper paths.
@@ -311,7 +321,7 @@ enum PhotoBackNoteRenderer {
     // MARK: - Layout Metrics
 
     private struct CardLayout {
-        let contentRect: CGRect
+        var contentRect: CGRect
         let innerRuleInset, notebookPitch: CGFloat
         var notebookMarginX, notebookFirstRuleY, postcardDividerX: CGFloat?
         var postcardStampRect, postcardAddressZone: CGRect?
@@ -526,11 +536,18 @@ enum PhotoBackNoteRenderer {
         return lastFramesetter
     }
 
-    private static func drawEmptyState(in ctx: CGContext, outer: CGRect, palette: PaperPalette) {
+    private static func drawEmptyState(in ctx: CGContext, outer: CGRect, textRegion: CGRect? = nil, palette: PaperPalette) {
         let short = min(outer.width, outer.height)
-        let bounds = outer.insetBy(dx: min(AppStoreGraphics.clamp(outer.width * 0.12, min: 12, max: 36), outer.width * 0.25),
+        let bounds: CGRect
+        if let textRegion {
+            bounds = textRegion.insetBy(dx: min(6, textRegion.width * 0.05), dy: min(4, textRegion.height * 0.05))
+        } else {
+            bounds = outer.insetBy(dx: min(AppStoreGraphics.clamp(outer.width * 0.12, min: 12, max: 36), outer.width * 0.25),
                                    dy: min(AppStoreGraphics.clamp(outer.height * 0.12, min: 12, max: 32), outer.height * 0.25))
+        }
         guard bounds.width >= 20, bounds.height >= 16 else { return }
+        // Size type to the region that can actually hold it, not the whole card.
+        let typeShort = textRegion.map { min(short, max($0.width * 0.8, $0.height)) } ?? short
 
         let titlePara = NSMutableParagraphStyle()
         titlePara.alignment = .center; titlePara.lineBreakMode = .byWordWrapping
@@ -538,18 +555,48 @@ enum PhotoBackNoteRenderer {
         let captionPara = NSMutableParagraphStyle()
         captionPara.alignment = .center; captionPara.lineBreakMode = .byWordWrapping; captionPara.lineSpacing = 2.0
 
-        let combined = NSMutableAttributedString(string: "No note on the back yet.", attributes: [
-            .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(short * 0.056, min: 10, max: 14), weight: .medium),
-            .foregroundColor: palette.emptyTitleInk, .paragraphStyle: titlePara,
-        ])
-        combined.append(NSAttributedString(string: "\nOpen Frame Inspector to add a date, place or memory.", attributes: [
-            .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(short * 0.045, min: 8.5, max: 11.5), weight: .regular),
-            .foregroundColor: palette.emptyCaptionInk, .paragraphStyle: captionPara,
-        ]))
+        func message(includeCaption: Bool, shrink: CGFloat) -> NSAttributedString {
+            let combined = NSMutableAttributedString(string: "No note on the back yet.", attributes: [
+                .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(typeShort * 0.056, min: 10, max: 14) * shrink, weight: .medium),
+                .foregroundColor: palette.emptyTitleInk, .paragraphStyle: titlePara,
+            ])
+            if includeCaption {
+                combined.append(NSAttributedString(string: "\nOpen Frame Inspector to add a date, place or memory.", attributes: [
+                    .font: NSFont.systemFont(ofSize: AppStoreGraphics.clamp(typeShort * 0.045, min: 8.5, max: 11.5) * shrink, weight: .regular),
+                    .foregroundColor: palette.emptyCaptionInk, .paragraphStyle: captionPara,
+                ]))
+            }
+            return combined
+        }
 
-        let fs = CTFramesetterCreateWithAttributedString(combined)
-        let drawH = min(bounds.height, ceil(CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: 0), nil, bounds.size, nil).height) + 4)
-        drawTextFrame(fs, in: CGRect(x: bounds.minX, y: bounds.midY - drawH * 0.5, width: bounds.width, height: drawH), clipRect: bounds, ctx: ctx)
+        // Drop the caption, then shrink, rather than clipping words mid-line.
+        for (caption, shrink) in [(true, CGFloat(1)), (true, 0.86), (false, 1), (false, 0.86)] {
+            let text = message(includeCaption: caption, shrink: shrink)
+            let fs = CTFramesetterCreateWithAttributedString(text)
+            let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), CGPath(rect: CGRect(origin: .zero, size: bounds.size), transform: nil), nil)
+            guard CTFrameGetVisibleStringRange(frame).length >= text.length,
+                  !breaksMidWord(frame, string: text.string as NSString) else { continue }
+            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRange(location: 0, length: 0), nil, bounds.size, nil)
+            let drawH = min(bounds.height, ceil(suggested.height) + 4)
+            drawTextFrame(fs, in: CGRect(x: bounds.minX, y: bounds.midY - drawH * 0.5, width: bounds.width, height: drawH), clipRect: bounds, ctx: ctx)
+            return
+        }
+    }
+
+    /// Core Text falls back to character wrapping when a word is wider than the line.
+    private static func breaksMidWord(_ frame: CTFrame, string: NSString) -> Bool {
+        guard let lines = CTFrameGetLines(frame) as? [CTLine] else { return false }
+        let letters = CharacterSet.alphanumerics
+        for line in lines.dropLast() {
+            let range = CTLineGetStringRange(line)
+            let end = range.location + range.length
+            guard range.length > 0, end < string.length else { continue }
+            let before = string.character(at: end - 1), after = string.character(at: end)
+            if let b = Unicode.Scalar(before), let a = Unicode.Scalar(after), letters.contains(b), letters.contains(a) {
+                return true
+            }
+        }
+        return false
     }
 
     private static func drawTextFrame(_ fs: CTFramesetter, in rect: CGRect, clipRect: CGRect, ctx: CGContext) {
