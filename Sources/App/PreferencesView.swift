@@ -254,37 +254,12 @@ struct PreferencesView: View {
                 if proStore.creditsBalance > 0 {
                     caption("Includes \(proStore.creditsBalance) starter credits for upcoming AI tools.")
                 }
-            } else if proStore.isTrialActive {
-                Text("Free trial active — \(proStore.trialDaysRemaining) \(proStore.trialDaysRemaining == 1 ? "day" : "days") remaining.")
+            } else if proStore.isLocalBuildUnlocked {
+                Text("Arras Pro is unlocked in this local build.")
                     .font(.subheadline.weight(.medium))
-                HStack(spacing: 8) {
-                    Button("Unlock Pro, \(proStore.proDisplayPrice)") {
-                        showingProSheet = true
-                    }
-                    .controlSize(.small)
-                    if proStore.isTwentyPercentDiscountActive {
-                        Button("Redeem Offer Code…") {
-                            _ = proStore.presentOfferCodeRedeemSheet()
-                        }
-                        .controlSize(.small)
-                    }
-                }
             } else {
-                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)) with a 14-day free trial and 4 starter credits.")
+                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)) with 4 starter credits.")
                 HStack(spacing: 8) {
-                    if proStore.canStartFreeTrial {
-                        Button("Try Pro free for 14 days") {
-                            Task { @MainActor in
-                                if await proStore.startFreeTrialWithStoreKit() {
-                                    decorations.reconcileProAccess()
-                                    setupAutomation.reconcileProAccess()
-                                    manager.refreshAllLiveAppearancesForProAccessChange()
-                                    onMenuUpdate?()
-                                }
-                            }
-                        }
-                        .controlSize(.small)
-                    }
                     Button("Unlock Pro, \(proStore.proDisplayPrice)") {
                         showingProSheet = true
                     }

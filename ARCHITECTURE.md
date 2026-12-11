@@ -34,7 +34,7 @@ Compiled only in the primary `ArrasAppStore` target (`ARRAS_APP_STORE`):
 
 | Area | Owners and responsibility |
 | --- | --- |
-| Entitlements and StoreKit | `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` purchases, the 14-day local free trial, early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro + 4 credits) and live-preview unlock sheets. |
+| Entitlements and StoreKit | `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` purchases (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro + 4 credits) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
 | Googly Eyes | `GooglyEyesEngine.swift` owns on-device Apple Vision face and pet detection (`GooglyEyesFaceDetector`), `CALayer` eye overlays (`GooglyEyesOverlayController`) and an active-only cursor tracker. |
 | Pro frames and hanging | `FrameMaterialRenderer.swift` owns bounded-cache procedural rendering and silhouette masks for all 6 frame materials. `HangingFrameOverlay.swift` owns all 5 hanging hardware styles, top clearance, deterministic crooked tilt and damped `CAKeyframeAnimation` release swing. |
 | Film Lab | `FilmLabEngine.swift` owns Core Image stock grading, chemical development progression across all 6 stocks and 3 speeds, drag-shake boost detection and an active-only development scheduler. |

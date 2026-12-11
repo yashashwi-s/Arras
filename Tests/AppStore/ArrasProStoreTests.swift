@@ -29,9 +29,10 @@ final class ArrasProStoreTests: XCTestCase {
 
     private func makeStore(
         now: @escaping () -> Date = Date.init,
-        openURL: @escaping @MainActor (URL) -> Bool = { _ in true }
+        openURL: @escaping @MainActor (URL) -> Bool = { _ in true },
+        localBuildUnlock: Bool = false
     ) -> ArrasProStore {
-        ArrasProStore(defaults: defaults, now: now, calendar: utcCalendar, openURL: openURL)
+        ArrasProStore(defaults: defaults, now: now, calendar: utcCalendar, openURL: openURL, localBuildUnlock: localBuildUnlock)
     }
 
     private func assertCreditsError(
@@ -61,9 +62,7 @@ final class ArrasProStoreTests: XCTestCase {
         XCTAssertFalse(store.hasProAccess)
         XCTAssertEqual(store.creditsBalance, 0)
         XCTAssertNil(store.earlyBuyerMessage)
-        XCTAssertTrue(store.canStartFreeTrial)
-        XCTAssertFalse(store.isTrialActive)
-        XCTAssertEqual(store.trialDaysRemaining, 0)
+        XCTAssertFalse(store.cachedHasProAccess)
 
         let qualified = store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 10), originalAppVersion: "2.6.0")
         XCTAssertFalse(qualified)
@@ -78,7 +77,6 @@ final class ArrasProStoreTests: XCTestCase {
         XCTAssertTrue(store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 15), originalAppVersion: "2.5.3"))
         XCTAssertTrue(store.isEarlyBuyer)
         XCTAssertTrue(store.hasProAccess)
-        XCTAssertFalse(store.canStartFreeTrial)
         XCTAssertEqual(store.creditsBalance, 4)
         XCTAssertEqual(store.earlyBuyerMessage, "Thanks for buying Arras early. Pro is yours.")
 
@@ -129,60 +127,32 @@ final class ArrasProStoreTests: XCTestCase {
         XCTAssertEqual(store.creditsBalance, 0)
     }
 
-    // MARK: - 14-Day Free Trial & Offer Deadline
+    // MARK: - No Trial, Local Build Unlock & Offer Deadline
 
-    func testFourteenDayFreeTrialLifecycleAndNonRepeatability() {
-        var currentDate = utcDate(2026, 12, 10, hour: 9)
-        let store = makeStore(now: { currentDate })
-
-        XCTAssertTrue(store.canStartFreeTrial)
-        XCTAssertFalse(store.isTrialActive)
-        XCTAssertEqual(store.trialDaysRemaining, 0)
-        XCTAssertFalse(store.hasProAccess)
-
-        XCTAssertTrue(store.startFreeTrial())
-        XCTAssertFalse(store.canStartFreeTrial)
-        XCTAssertTrue(store.isTrialActive)
-        XCTAssertTrue(store.hasProAccess)
-        XCTAssertEqual(store.trialDaysRemaining, 14)
-        XCTAssertFalse(store.startFreeTrial())
-
-        currentDate = utcDate(2026, 12, 13, hour: 9)
-        XCTAssertTrue(store.isTrialActive)
-        XCTAssertEqual(store.trialDaysRemaining, 11)
-
-        currentDate = utcDate(2026, 12, 23, hour: 21)
-        XCTAssertTrue(store.isTrialActive)
-        XCTAssertEqual(store.trialDaysRemaining, 1)
-
-        currentDate = utcDate(2026, 12, 24, hour: 9)
-        XCTAssertFalse(store.isTrialActive)
-        XCTAssertFalse(store.hasProAccess)
-        XCTAssertEqual(store.trialDaysRemaining, 0)
-        XCTAssertFalse(store.canStartFreeTrial)
-        XCTAssertFalse(store.startFreeTrial())
-
-        let reloaded = makeStore(now: { currentDate })
-        XCTAssertFalse(reloaded.canStartFreeTrial)
-        XCTAssertFalse(reloaded.isTrialActive)
-        XCTAssertFalse(reloaded.hasProAccess)
-        XCTAssertFalse(reloaded.startFreeTrial())
-    }
-
-    func testTrialExpirationUpdatesPublishedHasProAccess() {
+    func testProHasNoTrialAndStaysLockedWithoutAPurchaseOverTime() {
         var current = utcDate(2026, 12, 10)
         let store = makeStore(now: { current })
         XCTAssertFalse(store.hasProAccess)
-        XCTAssertFalse(store.cachedHasProAccess)
-        XCTAssertTrue(store.startFreeTrial())
-        XCTAssertTrue(store.hasProAccess)
-        XCTAssertTrue(store.cachedHasProAccess)
-
-        current = utcDate(2026, 12, 25)
-        store.refreshTrialExpirationState()
-        XCTAssertFalse(store.isTrialActive)
+        current = utcDate(2027, 6, 1)
         XCTAssertFalse(store.hasProAccess)
         XCTAssertFalse(store.cachedHasProAccess)
+        XCTAssertFalse(ArrasProStore.allProductIDs.contains("com.yashashwi.arras.pro.trial14"))
+    }
+
+    func testLocalBuildUnlockGrantsProWithoutPersistingAPurchase() {
+        let store = makeStore(localBuildUnlock: true)
+        XCTAssertTrue(store.isLocalBuildUnlocked)
+        XCTAssertTrue(store.hasProAccess)
+        XCTAssertTrue(store.cachedHasProAccess)
+        XCTAssertFalse(store.hasPurchasedPro)
+        XCTAssertEqual(store.creditsBalance, 0, "A local unlock never grants purchase starter credits")
+
+        // Nothing is written that would unlock a later App Store build sharing these defaults.
+        XCTAssertFalse(makeStore().hasProAccess)
+    }
+
+    func testTestHostIsNeverCompiledWithTheLocalProUnlock() {
+        XCTAssertFalse(ArrasProStore.localBuildProUnlock)
     }
 
     func testTwentyPercentDiscountDeadlineCutoff() {
@@ -217,8 +187,6 @@ final class ArrasProStoreTests: XCTestCase {
 
     func testStoreKitProductIdentifiersMatchContract() {
         XCTAssertEqual(ArrasProStore.proLifetimeProductID, "com.yashashwi.arras.pro.lifetime")
-        XCTAssertEqual(ArrasProStore.proTrialProductID, "com.yashashwi.arras.pro.trial14")
-        XCTAssertTrue(ArrasProStore.allProductIDs.contains(ArrasProStore.proTrialProductID))
         XCTAssertEqual(ArrasProStore.credits10ProductID, "com.yashashwi.arras.credits.10")
         XCTAssertEqual(ArrasProStore.credits25ProductID, "com.yashashwi.arras.credits.25")
         XCTAssertEqual(ArrasProStore.sharedMonthlyProductID, "com.yashashwi.arras.shared.monthly")

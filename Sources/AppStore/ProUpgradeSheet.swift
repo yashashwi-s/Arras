@@ -22,7 +22,7 @@ struct ProBadge: View {
 // MARK: - Pro Upgrade Sheet
 
 /// Native macOS sheet presenting a live preview of a Pro feature alongside a
-/// 14-day free trial and one-time Pro unlock.
+/// one-time Pro unlock. There is no free trial; the preview is the try-before-buy.
 struct ProUpgradeSheet<Preview: View>: View {
     let feature: ArrasProFeature
     @ObservedObject var store: ArrasProStore
@@ -46,7 +46,7 @@ struct ProUpgradeSheet<Preview: View>: View {
     }
 
     private var isBusy: Bool { isBusyAction || store.isPurchasing || store.isRestoring }
-    private var ownsProPermanently: Bool { store.hasPurchasedPro || store.isEarlyBuyer }
+    private var ownsProPermanently: Bool { store.hasPurchasedPro || store.isEarlyBuyer || store.isLocalBuildUnlocked }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,7 +55,7 @@ struct ProUpgradeSheet<Preview: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     previewSection
-                    earlyBuyerOrTrialBanner
+                    proStatusBanner
                     includedFeaturesSection
                     actionsSection
                     feedbackSection
@@ -106,19 +106,14 @@ struct ProUpgradeSheet<Preview: View>: View {
     }
 
     @ViewBuilder
-    private var earlyBuyerOrTrialBanner: some View {
+    private var proStatusBanner: some View {
         if let message = store.earlyBuyerMessage {
             statusBanner(icon: "checkmark.seal.fill", text: message)
                 .accessibilityIdentifier("pro-early-buyer-message")
         } else if store.hasPurchasedPro {
             statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro is unlocked on this Mac.")
-        } else if store.isTrialActive {
-            let days = store.trialDaysRemaining
-            statusBanner(
-                icon: "clock",
-                text: "Free trial active: \(days) \(days == 1 ? "day" : "days") remaining. Unlock once to keep Pro permanently."
-            )
-            .accessibilityIdentifier("pro-trial-status")
+        } else if store.isLocalBuildUnlocked {
+            statusBanner(icon: "hammer.fill", text: "Arras Pro is unlocked in this local build.")
         }
     }
 
@@ -171,21 +166,7 @@ struct ProUpgradeSheet<Preview: View>: View {
     private var actionsSection: some View {
         if !ownsProPermanently {
             VStack(alignment: .leading, spacing: 10) {
-                if store.canStartFreeTrial {
-                    Button {
-                        runAction(dismissOnSuccess: true) { await store.startFreeTrialWithStoreKit() }
-                    } label: {
-                        Text("Try Pro free for 14 days").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .keyboardShortcut(.defaultAction).disabled(isBusy)
-                    .accessibilityIdentifier("pro-try-free")
-                    .accessibilityHint("Starts a 14-day free trial of all Pro features with no automatic charge")
-
-                    unlockButton(isPrimary: false)
-                } else {
-                    unlockButton(isPrimary: true).keyboardShortcut(.defaultAction)
-                }
+                unlockButton(isPrimary: true).keyboardShortcut(.defaultAction)
 
                 if store.isTwentyPercentDiscountActive, let code = MigrationOfferPolicy.activeOfferCode() {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {

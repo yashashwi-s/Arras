@@ -35,7 +35,7 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   three-tile logo in both editions.
 - Add free **Googly Eyes** (classic style) using on-device Apple Vision human
   face and pet detection, smooth pointer tracking, and drag/drop wobble.
-- Add optional **Arras Pro** (US$9.99 one-time purchase, 14-day free trial) with
+- Add optional **Arras Pro** (US$9.99 one-time purchase, no trial) with
   a live-preview unlock sheet:
   - **Desktop Decorations:** 8 seasonal and festival sets — Snow (settles on
     frame tops, brushes off with the pointer, and melts), String lights (Warm,

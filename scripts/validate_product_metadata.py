@@ -230,8 +230,8 @@ def validate_app_store(app_store: dict[str, Any], scalars: dict[tuple[str, ...],
         fail('appStore.inAppPurchases.pro.name must be "Arras Pro"')
     if pro.get("priceUSD") != "9.99":
         fail('appStore.inAppPurchases.pro.priceUSD must be "9.99"')
-    if require_integer(pro.get("trialDays"), "appStore.inAppPurchases.pro.trialDays") != 14:
-        fail("appStore.inAppPurchases.pro.trialDays must be 14")
+    if "trialDays" in pro:
+        fail("appStore.inAppPurchases.pro must not advertise a free trial")
     if pro.get("type") != "one-time":
         fail('appStore.inAppPurchases.pro.type must be "one-time"')
 

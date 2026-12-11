@@ -548,7 +548,7 @@ struct StarterExamplesView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityLabel("Preview \(selected.title) with Arras Pro")
-                .accessibilityHint("Opens a live preview of \(selected.title) with Arras Pro trial and unlock options")
+                .accessibilityHint("Opens a live preview of \(selected.title) and the Arras Pro unlock option")
                 .accessibilityIdentifier("preview-starter-example")
             } else {
                 addExampleButton

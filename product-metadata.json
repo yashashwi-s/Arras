@@ -64,7 +64,6 @@
       "pro": {
         "name": "Arras Pro",
         "priceUSD": "9.99",
-        "trialDays": 14,
         "type": "one-time"
       }
     },

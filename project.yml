@@ -130,7 +130,10 @@ targets:
         MARKETING_VERSION: 2.6.0
         CURRENT_PROJECT_VERSION: 2215
         CONFIGURATION_BUILD_DIR: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)"
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE"
+        # Empty unless `./build.sh --app-store` passes ARRAS_LOCAL_PRO_UNLOCK for the
+        # developer's own validation build. Archives never set it.
+        ARRAS_LOCAL_PRO_UNLOCK_CONDITION: ""
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE $(ARRAS_LOCAL_PRO_UNLOCK_CONDITION)"
         ENABLE_APP_SANDBOX: YES
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: K28DKAV937

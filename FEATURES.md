@@ -40,9 +40,9 @@ subscription:
 
 ### Arras Pro (optional one-time unlock)
 
-**Arras Pro** is an optional US$9.99 one-time purchase with a **14-day free
-trial** (local prices may vary). Selecting any Pro feature opens a live preview
-sheet so you can see it before starting a trial or unlocking Pro.
+**Arras Pro** is an optional US$9.99 one-time purchase (local prices may vary).
+There is no free trial. Selecting any Pro feature opens a live preview sheet so
+you can see it on your own photo before unlocking Pro.
 
 If you bought Arras on the Mac App Store before it became free, Arras Pro is
 already yours for life at no extra cost (quietly acknowledged in the app) along

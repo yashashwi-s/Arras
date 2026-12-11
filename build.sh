@@ -59,10 +59,11 @@ if [ "$MODE" = --app-store ] || [ "$MODE" = --app-store-archive ]; then
     xcodebuild -project Arras.xcodeproj -scheme ArrasAppStore -configuration Release \
       -derivedDataPath "$STORE_ROOT/DerivedData" CONFIGURATION_BUILD_DIR="$STORE_ROOT/Release" \
       ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
+      ARRAS_LOCAL_PRO_UNLOCK_CONDITION=ARRAS_LOCAL_PRO_UNLOCK \
       build > "$STORE_ROOT/build.log" 2>&1 || { tail -45 "$STORE_ROOT/build.log" >&2; exit 1; }
     python3 scripts/validate_app_bundle.py "$STORE_ROOT/Release/Arras.app" --distribution app-store
     codesign --verify --deep --strict "$STORE_ROOT/Release/Arras.app"
-    echo "Verified local sandbox build: $STORE_ROOT/Release/Arras.app. This ad-hoc build cannot be submitted to the App Store."
+    echo "Verified local sandbox build: $STORE_ROOT/Release/Arras.app. Pro is unlocked in this ad-hoc build only; it cannot be submitted to the App Store."
   fi
   exit 0
 fi
