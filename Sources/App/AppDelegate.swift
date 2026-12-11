@@ -76,7 +76,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
 
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             // Restore only panels on the newly active Space after its transition.
-            DispatchQueue.main.async { [weak self] in self?.manager.restoreCollageOrdering() }
+            DispatchQueue.main.async { [weak self] in
+                self?.manager.restoreCollageOrdering()
+                #if ARRAS_APP_STORE
+                // Space-bound widgets leave or join the scene; snow must not settle on them.
+                self?.manager.syncDesktopDecorationTargets()
+                #endif
+            }
         }
 
         #if ARRAS_APP_STORE
@@ -97,9 +103,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         if !isUITesting {
             let store = ArrasProStore.shared
             SetupAutomationController.shared.reconcileProAccess()
+            // No `dropFirst`: StoreKit can resolve entitlement after widgets were built but
+            // before this subscription exists, and that first value must still reach them.
             proAccessCancellable = store.$cachedHasProAccess
                 .removeDuplicates()
-                .dropFirst()
                 .sink { [weak self] _ in
                     Task { @MainActor [weak self] in
                         DesktopDecorationsController.shared.reconcileProAccess()

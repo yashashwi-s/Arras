@@ -151,6 +151,9 @@ func effectivePhotoAlpha(
 class DesktopPhotoWindow: NSPanel {
     var photoId: UUID?
     var onVisualGeometryChanged: (() -> Void)?
+    /// Fires on every photo-frame change, including each live drag step. Separate from
+    /// `onVisualGeometryChanged`, which collage management owns for committed refits.
+    var onPhotoFrameChanged: (() -> Void)?
     var onCollageDragBegan: ((Bool) -> Void)?
     var onCollageDragProposed: ((CGRect, Bool) -> CGRect?)?
     var onCollageDragEnded: (() -> Bool)?
@@ -175,7 +178,11 @@ class DesktopPhotoWindow: NSPanel {
     var proQuickEffectMenuItems: (() -> [NSMenuItem])?
     #endif
 
+    /// Any app-window overlap pauses decorative playback (GIFs, videos, Space rotation).
     private var isCoveredByApp = false
+    /// Interactive effects pause only once the widget is mostly hidden: on a partly visible
+    /// widget the pointer can still reach the visible part, and a frozen effect reads as broken.
+    private var isMostlyHiddenByApps = false
     private var hasPlaylistContent = false
     var hasDynamicContent: Bool {
         guard let view = contentView as? DraggablePhotoView else { return false }
@@ -186,9 +193,10 @@ class DesktopPhotoWindow: NSPanel {
             || view.photoLayer.animatedFrames != nil || view.photoLayer.videoPlaybackStatus != .notVideo
     }
 
-    func setCoveredByApp(_ covered: Bool) {
-        guard covered != isCoveredByApp else { return }
-        isCoveredByApp = covered
+    func setCoverage(overlapped: Bool, mostlyHidden: Bool) {
+        guard overlapped != isCoveredByApp || mostlyHidden != isMostlyHiddenByApps else { return }
+        isCoveredByApp = overlapped
+        isMostlyHiddenByApps = mostlyHidden
         refreshRuntimeActivity()
     }
 
@@ -197,6 +205,8 @@ class DesktopPhotoWindow: NSPanel {
     private var isRuntimeActivityMonitoring = false
     private var didPublishRuntimeActivity = false
     private(set) var runtimeActivityDecision = RuntimeActivityDecision.active
+    /// Policy for interactive effects and film development; see `isMostlyHiddenByApps`.
+    private(set) var effectsActivityDecision = RuntimeActivityDecision.active
     var onWindowInteraction: (() -> Void)?
     var isCollageMember: (() -> Bool)?
     /// Read the screen pointer independently of a window that moves during a gesture.
@@ -282,6 +292,7 @@ class DesktopPhotoWindow: NSPanel {
         isRuntimeActivityMonitoring = false
         WindowCoverageMonitor.shared.remove(self)
         isCoveredByApp = false
+        isMostlyHiddenByApps = false
         didPublishRuntimeActivity = false
         if let occlusionObserver {
             NotificationCenter.default.removeObserver(occlusionObserver)
@@ -299,18 +310,22 @@ class DesktopPhotoWindow: NSPanel {
 
     private func refreshRuntimeActivity() {
         guard isRuntimeActivityMonitoring else { return }
+        let fullyOccluded = RuntimeActivityPolicy.isFullyOccluded(occlusionState)
         var input = RuntimeActivityInput()
-        input.isOccluded = RuntimeActivityPolicy.isFullyOccluded(occlusionState) || isCoveredByApp
+        input.isOccluded = fullyOccluded || isCoveredByApp
         input.environment = RuntimeActivityCenter.shared.environment
 
         let decision = RuntimeActivityPolicy.decision(for: input)
-        let didChange = decision != runtimeActivityDecision
+        input.isOccluded = fullyOccluded || isMostlyHiddenByApps
+        let effectsDecision = RuntimeActivityPolicy.decision(for: input)
+        let didChange = decision != runtimeActivityDecision || effectsDecision != effectsActivityDecision
         runtimeActivityDecision = decision
+        effectsActivityDecision = effectsDecision
 
         if let container = contentView as? DraggablePhotoView {
             container.photoLayer.setPlaybackEnabled(decision.allowsExpensiveAnimation)
             #if ARRAS_APP_STORE
-            container.setRuntimeEffectsActive(decision.allowsExpensiveAnimation)
+            container.setRuntimeEffectsActive(effectsDecision.allowsExpensiveAnimation)
             #endif
             if !decision.allowsExpensiveAnimation {
                 // A Space swap may have started its crossfade just before WindowServer reported
@@ -473,6 +488,7 @@ class DesktopPhotoWindow: NSPanel {
         let target = windowFrame(forPhoto: rect)
         setFrame(target, display: display)
         (contentView as? DraggablePhotoView)?.updateLayout(target.size)
+        onPhotoFrameChanged?()
     }
 
     /// Moves the photo without touching its size — the drag path, where re-deriving the size
@@ -485,14 +501,18 @@ class DesktopPhotoWindow: NSPanel {
 
     /// A transitioning collage can retain a larger host than its logical bounds.
     func setPhotoOrigin(_ origin: NSPoint, nativeOrigin: NSPoint) {
+        let moved = photoFrame.origin != origin
         photoFrame.origin = origin
         if frame.origin != nativeOrigin { setFrameOrigin(nativeOrigin) }
+        if moved { onPhotoFrameChanged?() }
     }
 
     /// AppKit translates attached panels with their parent. Update scene geometry
     /// without issuing the same native placement a second time.
     func setPhotoOriginFollowingParent(_ origin: NSPoint) {
+        guard photoFrame.origin != origin else { return }
         photoFrame.origin = origin
+        onPhotoFrameChanged?()
     }
 
     /// Re-derives the padding after an appearance change, holding the photo rect fixed so the
@@ -798,6 +818,7 @@ class DesktopPhotoWindow: NSPanel {
             setFrame(newFrame, display: true)
             container.updateLayout(newFrame.size)
         }
+        onPhotoFrameChanged?()
         if notifyGeometryChange { onVisualGeometryChanged?() }
     }
 
@@ -1204,6 +1225,7 @@ class DraggablePhotoView: NSView {
     private var mediaFilename: String = ""
     private var googlyEyesSettings: GooglyEyesSettings?
     private var detectedEyePairs: [DetectedEyePair] = []
+    private var previewUsesFallbackEyes = true
     private var googlyController: GooglyEyesOverlayController?
     private var googlyPreviewLayer: CALayer?
     private var googlyDetectTask: Task<Void, Never>?
@@ -1357,11 +1379,12 @@ class DraggablePhotoView: NSView {
         let hangingClearance = HangingFrameOverlayController.topClearance(for: effectiveHangingFrame)
         let hangingPad = hangingClearance > 0 ? hangingClearance + 22 : 0
         let effectiveTilt = abs(effectiveTiltDegrees) + (effectiveHangingFrame != nil ? 12 : 0)
+        let sticker = Self.stickerClearance(for: effectiveSubjectEffect, photoSize: photoSize)
         return PhotoCanvas.inset(
             photoSize: photoSize,
             shadowEnabled: shadowEnabledFlag,
             shadowBlur: shadowBlurBase,
-            matWidth: maxSide + hangingPad,
+            matWidth: max(maxSide, sticker) + hangingPad,
             tiltDegrees: effectiveTilt
         )
         #else
@@ -1403,13 +1426,32 @@ class DraggablePhotoView: NSView {
             settings: hanging,
             widgetID: settings?.id ?? UUID()
         ))) + (hanging != nil ? 12 : 0)
+        let sticker = stickerClearance(for: hasPro ? settings?.subjectEffect : nil, photoSize: photoSize)
         return PhotoCanvas.inset(
             photoSize: photoSize,
             shadowEnabled: settings?.shadowEnabled ?? true,
             shadowBlur: settings?.shadowBlur ?? 10,
-            matWidth: maxSide + hangingPad,
+            matWidth: max(maxSide, sticker) + hangingPad,
             tiltDegrees: effectiveTilt
         )
+    }
+
+    /// Room for a die-cut sticker's outline and shadow, which extend past the photo rect.
+    private static func stickerClearance(for effect: SubjectEffectSettings?, photoSize: CGSize) -> CGFloat {
+        guard let effect, effect.isActive, effect.mode == .cutoutSticker else { return 0 }
+        return SubjectCutoutEngine.stickerPaddingPixels(
+            imageExtent: CGRect(origin: .zero, size: photoSize), settings: effect, scale: 1
+        ).padPx
+    }
+
+    /// Supplies detection results to an offscreen preview, which never runs Vision itself.
+    /// `eyePairs == nil` means detection has not finished, so placeholder eyes are drawn.
+    func applyPreviewDetections(eyePairs: [DetectedEyePair]?, cutout: SubjectCutoutResult?) {
+        guard isPreviewMode else { return }
+        previewUsesFallbackEyes = eyePairs == nil
+        detectedEyePairs = eyePairs ?? []
+        subjectCutoutResult = cutout
+        relayout()
     }
 
     private var hasProAccess: Bool {
@@ -1424,7 +1466,6 @@ class DraggablePhotoView: NSView {
         if googlyEyesSettings?.isEnabled == true { return true }
         if effectiveSubjectEffect?.mode == .depthParallax { return true }
         if let film = effectiveFilmLab, film.developmentProgress() < 1.0 { return true }
-        if DesktopDecorationsController.shared.requiresAnimationTimer { return true }
         return false
     }
 
@@ -1436,6 +1477,15 @@ class DraggablePhotoView: NSView {
         if active && !wasActive, let film = effectiveFilmLab, film.developmentProgress() > 0 {
             refreshFilmDevelopmentFrame()
         }
+    }
+
+    /// What desktop decorations collide with: the rendered tilt and outer corner radius, and
+    /// whether the photo is a die-cut sticker, which has no flat top edge to hold snow.
+    var decorationGeometry: (tiltDegrees: CGFloat, cornerRadius: CGFloat, isCutoutSticker: Bool) {
+        let outer = visualRect
+        return (effectiveTiltDegrees,
+                min(baseCornerRadius, min(outer.width, outer.height) * 0.5),
+                isCutoutStickerActive)
     }
 
     private var effectiveSubjectEffect: SubjectEffectSettings? {
@@ -2103,9 +2153,11 @@ class DraggablePhotoView: NSView {
             parallaxContainerLayer?.removeFromSuperlayer()
             parallaxContainerLayer = nil
 
+            // The sticker bitmap carries outline and shadow padding around the photo. Drawing it
+            // aspect-fit into `inner` would shrink the subject off its own Googly Eyes.
             let stickerLayer = CALayer()
-            stickerLayer.frame = inner
-            stickerLayer.contentsGravity = .resizeAspect
+            stickerLayer.frame = result.expandedStickerFrame(around: inner)
+            stickerLayer.contentsGravity = .resize
             stickerLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
             stickerLayer.contents = result.stickerImage
             contentLayer.insertSublayer(stickerLayer, above: photoLayer.layer)
@@ -2149,7 +2201,7 @@ class DraggablePhotoView: NSView {
                 frame: localBounds,
                 strength: effect.parallaxStrength
             )
-            controller.setActive(runtimeEffectsActive)
+            controller.setActive(runtimeEffectsActive && !isPreviewMode)
         }
     }
 
@@ -2294,7 +2346,7 @@ class DraggablePhotoView: NSView {
                 isPro: hasProAccess,
                 allowProPreview: allowProPreview
             ) ?? settings
-            let pairs = detectedEyePairs.isEmpty ? [DetectedEyePair.fallbackPreviewPair] : detectedEyePairs
+            let pairs = previewUsesFallbackEyes ? [DetectedEyePair.fallbackPreviewPair] : detectedEyePairs
             let scale: CGFloat = 2.0
             if let ctx = AppStoreGraphics.makeBitmapContext(size: inner.size, scale: scale) {
                 GooglyEyesOverlayController.renderPreviewEyes(

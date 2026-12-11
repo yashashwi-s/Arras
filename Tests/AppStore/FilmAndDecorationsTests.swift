@@ -198,7 +198,7 @@ final class FilmAndDecorationsTests: XCTestCase {
 
     func testSnowAccumulationBuildsDriftAlongFrameTopEdgeAndClampsMaxDepth() throws {
         var field = SnowDriftField()
-        field.updateFrames([CGRect(x: 100, y: 200, width: 200, height: 150)])
+        field.updateTargets([DecorationTarget(id: UUID(), frame: CGRect(x: 100, y: 200, width: 200, height: 150))])
 
         XCTAssertFalse(field.collideFlake(x: 50, previousY: 360, nextY: 348, amount: 3.0))
         XCTAssertEqual(field.totalSnow, 0, accuracy: 0.0001)
@@ -218,7 +218,8 @@ final class FilmAndDecorationsTests: XCTestCase {
     func testSnowCursorBrushOffAndMeltDecay() {
         let frame = CGRect(x: 100, y: 200, width: 200, height: 150)
         var field = SnowDriftField()
-        field.updateFrames([frame])
+        let id = UUID()
+        field.updateTargets([DecorationTarget(id: id, frame: frame)])
 
         for x in stride(from: CGFloat(105), through: CGFloat(295), by: 6) {
             _ = field.collideFlake(x: x, previousY: 356, nextY: 349, amount: 4.0)
@@ -236,7 +237,7 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertGreaterThan(field.drifts[0].depth(atX: 110), 2.0)
 
         // Nearby layout shift preserves settled snow, then gentle melt decays monotonically to zero.
-        field.updateFrames([frame.offsetBy(dx: 20, dy: 10)])
+        field.updateTargets([DecorationTarget(id: id, frame: frame.offsetBy(dx: 20, dy: 10))])
         let afterMove = field.totalSnow
         XCTAssertGreaterThan(afterMove, 10.0)
         field.applyMelt(dt: 1.0)
@@ -317,6 +318,81 @@ final class FilmAndDecorationsTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveDragShedsFromMotionAccumulatedPerFrameNotPerMouseEvent() throws {
+        let id = UUID()
+        let rect = CGRect(x: 200, y: 200, width: 240, height: 160)
+        let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
+        view.configure(kind: .snow, stringLightsMode: .warm, intensity: 0.8, reduceMotion: false,
+                       globalTargets: [DecorationTarget(id: id, frame: rect)])
+        view.renderStaticSnapshot()
+        let seeded = try XCTUnwrap(view.snowDrifts.drift(for: id)).totalSnow
+        view.step(dt: 1.0 / 60.0, elapsed: 1)
+
+        // A high-rate mouse delivers many 3 pt steps inside one frame. Each moves the drift at
+        // once, but none sheds on its own.
+        var frame = rect
+        for _ in 0..<8 {
+            frame = frame.offsetBy(dx: 3, dy: 0)
+            view.updateGlobalTargets([DecorationTarget(id: id, frame: frame)])
+            XCTAssertEqual(try XCTUnwrap(view.snowDrifts.drift(for: id)).frame, frame)
+        }
+        XCTAssertEqual(view.activeSnowPuffCount, 0)
+
+        // At the frame boundary the 24 pt moved in 1/60 s (1440 pt/s) is a brisk drag.
+        view.step(dt: 1.0 / 60.0, elapsed: 1 + 1.0 / 60.0)
+        XCTAssertGreaterThan(view.activeSnowPuffCount, 0)
+        XCTAssertLessThan(try XCTUnwrap(view.snowDrifts.drift(for: id)).totalSnow, seeded)
+    }
+
+    @MainActor
+    func testWindowReportsEveryLivePhotoFrameChangeForDecorations() {
+        let window = DesktopPhotoWindow()
+        var reports = 0
+        window.onPhotoFrameChanged = { reports += 1 }
+        // Collage management owns the committed-refit callback; the live hook is separate.
+        window.onVisualGeometryChanged = {}
+
+        window.setPhotoFrame(NSRect(x: 100, y: 100, width: 300, height: 200))
+        XCTAssertEqual(reports, 1)
+        window.setPhotoOrigin(NSPoint(x: 140, y: 90))
+        XCTAssertEqual(reports, 2)
+        window.setPhotoOrigin(NSPoint(x: 140, y: 90))
+        XCTAssertEqual(reports, 2, "An unchanged origin is not a move")
+        window.setPhotoOriginFollowingParent(NSPoint(x: 160, y: 90))
+        XCTAssertEqual(reports, 3)
+        XCTAssertEqual(window.photoFrame.origin, NSPoint(x: 160, y: 90))
+    }
+
+    @MainActor
+    func testAnchoredDecorationsTranslateWithTheirPhotoInsteadOfRebuilding() throws {
+        let idA = UUID()
+        let idB = UUID()
+        let rectA = CGRect(x: 100, y: 200, width: 240, height: 160)
+        let rectB = CGRect(x: 500, y: 200, width: 200, height: 150)
+        for kind in [DesktopDecorationKind.stringLights, .diwaliDiyas, .halloweenCobwebs] {
+            let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
+            view.configure(kind: kind, stringLightsMode: .twinkle, intensity: 0.8, reduceMotion: false,
+                           globalTargets: [DecorationTarget(id: idA, frame: rectA), DecorationTarget(id: idB, frame: rectB)])
+            let scene = try XCTUnwrap(view.layer?.sublayers?.first { ($0.sublayers?.count ?? 0) > 0 })
+            let before = try XCTUnwrap(scene.sublayers)
+
+            view.updateGlobalTargets([DecorationTarget(id: idA, frame: rectA.offsetBy(dx: 40, dy: -25)),
+                                      DecorationTarget(id: idB, frame: rectB)])
+            let after = try XCTUnwrap(scene.sublayers)
+            XCTAssertEqual(after.count, before.count, "\(kind)")
+            XCTAssertTrue(zip(before, after).allSatisfy { $0 === $1 }, "\(kind) rebuilt instead of translating")
+            let moved = after.filter { $0.position != CGPoint(x: scene.bounds.midX, y: scene.bounds.midY) }
+            XCTAssertFalse(moved.isEmpty, "\(kind)")
+            XCTAssertTrue(moved.allSatisfy { $0.position == CGPoint(x: scene.bounds.midX + 40, y: scene.bounds.midY - 25) })
+
+            // A resize changes the decoration's shape, so it is rebuilt.
+            view.updateGlobalTargets([DecorationTarget(id: idA, frame: CGRect(x: 100, y: 200, width: 300, height: 200)),
+                                      DecorationTarget(id: idB, frame: rectB)])
+            XCTAssertFalse(scene.sublayers?.first === before.first, "\(kind)")
+        }
+    }
+
+    @MainActor
     func testSweptCursorBrushOffClearsFastSwipeSegmentsAndSpawnsVelocityPuffs() throws {
         let targetID = UUID()
         let frame = CGRect(x: 100, y: 200, width: 240, height: 150)
@@ -366,7 +442,7 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertEqual(controller.intensity, DesktopDecorationsController.defaultIntensity, accuracy: 0.001)
         XCTAssertTrue(controller.shouldHideOverlays)
         XCTAssertFalse(controller.requiresDisplayLink)
-        XCTAssertFalse(controller.requiresAnimationTimer)
+        XCTAssertFalse(controller.requiresDisplayLink)
         XCTAssertFalse(controller.hasActiveOverlays || controller.isAnimating || controller.isDisplayLinkRunning || controller.hasMouseMonitor)
 
         // Render-server GPU decorations require ZERO displayLink across all modes.
@@ -443,12 +519,6 @@ final class FilmAndDecorationsTests: XCTestCase {
         env.isSleeping = true
         XCTAssertTrue(controller.shouldPauseMotion)
         env = RuntimeActivityEnvironment()
-
-        // Partial photo overlap (`setCoveredByApps(true)`) NEVER freezes desktop-wide decorations.
-        controller.setCoveredByApps(true)
-        XCTAssertTrue(controller.isCoveredByApps)
-        XCTAssertFalse(controller.shouldPauseMotion)
-        controller.setCoveredByApps(false)
 
         // Pro expiration immediately hides overlays and keeps runtime idle.
         hasPro = false
@@ -615,11 +685,6 @@ final class FilmAndDecorationsTests: XCTestCase {
         env = RuntimeActivityEnvironment()
         controller.reconcileRuntimeActivity()
         assertRunning("Nominal resumed", expectedRange: DesktopDecorationsController.standardFrameRateRange)
-
-        // 3. Partial app overlap (`setCoveredByApps(true)`) does NOT freeze snow.
-        controller.setCoveredByApps(true)
-        assertRunning("Partial photo overlap ignored", expectedRange: DesktopDecorationsController.standardFrameRateRange)
-        controller.setCoveredByApps(false)
 
         // 4. Full display occlusion pauses motion, AND `updateDecorationTargets` is NEVER dropped while occluded!
         let primaryView = controller.activeOverlayPanels[0].decorationView

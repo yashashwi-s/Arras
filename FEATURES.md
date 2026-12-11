@@ -51,7 +51,8 @@ with 4 credits reserved for a later release.
 - **Desktop Decorations (8 seasonal and festival sets):**
   - **Snow:** Falls across the desktop, settles along the top edge of visible
     Arras frames, brushes off when the pointer passes over them, and melts
-    gradually.
+    gradually. Settled snow travels with a photo you drag and shakes loose when
+    you move it quickly.
   - **String lights:** Draped across frame tops with Warm, Multicolour, Twinkle,
     and Chase modes.
   - **Diwali diyas:** Warm flickering clay lamps along frame ledges.

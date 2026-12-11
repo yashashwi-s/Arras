@@ -320,18 +320,33 @@ conferencing/fullscreen detection remains a separate heuristic.
   a perpetual app-side frame timer or display link when no interactive effect is
   active.
 - Googly Eyes pointer tracking, 3D Depth Parallax, and Film Lab development all
-  enroll in `RuntimeActivityPolicy` and `WindowCoverageMonitor`: when a widget is
-  occluded, covered by an app window, or paused by Low Power Mode, unplugged
-  battery at 20% or below, `.serious`/`.critical` thermal pressure, sleep, or
-  Reduce Motion, its pointer observer, blink scheduler, and film ticks pause
-  immediately. Sleepy blink uses a single shared tolerant timer firing one-shot
-  blinks (no infinite Core Animation loops). Film Lab ticks only for visible,
-  unpaused prints (`0 < progress < 1`) and renders one catch-up frame on resume.
-  Desktop Decorations subscribe to `RuntimeActivityCenter`, pause completely
-  (rendering a static snapshot with zero timer ticks and zero pointer taps)
-  whenever occluded, covered, or blocked by energy/accessibility policy, use
-  zero timer ticks for static String Lights (`warm` / `multicolour`), invalidate
-  only dirty rects, and tear down all panels when Off.
+  enroll in `RuntimeActivityPolicy` and `WindowCoverageMonitor`. They use the
+  window's `effectsActivityDecision`: fully occluded, at least 85% hidden by app
+  windows (`WindowCoveragePolicy.mostlyHiddenFraction`), Low Power Mode,
+  unplugged battery at 20% or below, `.serious`/`.critical` thermal pressure,
+  sleep, or Reduce Motion pause the pointer observer, blink scheduler, and film
+  ticks immediately. A partly visible widget keeps its interactive effects,
+  because the pointer can still reach the visible part. Sleepy blink uses a
+  single shared tolerant timer firing one-shot blinks (no infinite Core
+  Animation loops). Film Lab ticks only for visible, unpaused prints
+  (`0 < progress < 1`) and renders one catch-up frame on resume.
+- Desktop Decorations use one click-through panel per display. String lights,
+  diyas, Holi dust, cobwebs and rain streaks animate on the render server with
+  no app-side frame loop; snow, petals, leaves and rain droplets step pooled
+  layers from one `CADisplayLink` (20–30 fps under Low Power Mode, low battery or
+  `.serious` thermal pressure). Motion pauses only when every panel is fully
+  occluded, the screen sleeps or locks, Reduce Motion is on, thermal pressure is
+  `.critical`, or presence hiding applies; partial photo coverage never pauses
+  them. Off or non-Pro tears down all panels, links and pointer taps.
+- `PhotoManager.syncDesktopDecorationTargets` sends `DecorationTarget`s keyed by
+  photo ID, with the rendered tilt, corner radius and cutout-sticker state, on
+  every `onPhotoFrameChanged`, including each live drag step. Settled snow is
+  never keyed by position. Drifts move with their photo at once; shedding is
+  judged once per rendered frame from the motion accumulated in that frame, so
+  mouse event rate does not change how much falls. Anchored decorations
+  translate their per-photo layer groups and rebuild only when the photo set,
+  a size, tilt or corner radius changes. `onVisualGeometryChanged` belongs to
+  collage management.
 - Procedural visual caches (`SubjectCutoutEngine` 96 MB + 24 MB masks,
   `FrameMaterialRenderer` 64 MB, `FilmLabEngine` 32 MB, `PhotoBackNoteRenderer`
   24 MB, `HangingFrameOverlay` 16 MB) are byte-bounded `NSCache`s evicted on
@@ -348,7 +363,9 @@ conferencing/fullscreen detection remains a separate heuristic.
   matches the running `com.apple.dock` application and their bounds span a Quartz
   display rectangle. Ordinary app panels, unknown owners and the actual Dock strip
   remain covering candidates; AppKit's full-occlusion signal remains independent.
-  Other overlapping windows continue to pause decorative playback.
+  Other overlapping windows continue to pause decorative playback (GIFs, videos,
+  Space rotation). The same sample also measures the hidden share on an 8×8 grid
+  for interactive effects.
 - Hidden/presence-suppressed widgets release windows and rotation timers. Fullscreen
   exit restoration waits for a stable observation; its transition guard is separate
   from the optional fullscreen-hiding preference, which defaults off.

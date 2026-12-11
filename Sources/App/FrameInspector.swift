@@ -86,7 +86,7 @@ struct FrameInspector: View {
     @State private var faceDetectionKey: String?
     @State private var subjectDetectionState: SubjectDetectionState = .idle
     @State private var subjectDetectionKey: String?
-    @State private var detectedCutoutPreviewImage: NSImage?
+    @State private var detectedCutout: SubjectCutoutResult?
     @ObservedObject private var proStore = ArrasProStore.shared
 
     init(item: PhotoItem, manager: PhotoManager, initialTab: FrameInspectorTab? = nil) {
@@ -229,6 +229,14 @@ struct FrameInspector: View {
                 UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
             }
         }
+        // The top preview needs detections on every tab, not only while Effects is open.
+        // Both runs return early once their key is already resolved.
+        .task(id: live.googlyEyes?.isEnabled == true ? effectDetectionKey : "") {
+            if live.googlyEyes?.isEnabled == true { await runGooglyEyesDetection() }
+        }
+        .task(id: live.subjectEffect?.isActive == true ? subjectDetectionTaskKey : "") {
+            if live.subjectEffect?.isActive == true { await runSubjectCutoutDetection() }
+        }
         #endif
         .alert(
             "Reset Appearance?",
@@ -282,19 +290,28 @@ struct FrameInspector: View {
         .onExitCommand { dismiss() }
     }
 
+    /// Every inspector preview shows the inspected photo, so all of them use its detections.
+    /// Effect cards demonstrate the effect: with no face found they keep placeholder eyes.
     @ViewBuilder
     private func appearancePreview(_ photo: PhotoItem, size: NSSize, allowProPreview: Bool = false) -> some View {
         if let thumbnail = manager.thumbnail(for: photo, size: 600),
-           let rendered = PhotoAppearancePreview.image(
-               photo: photo,
-               thumbnail: thumbnail,
-               size: size,
-               allowProPreview: allowProPreview
-           ) {
+           let rendered = renderedPreview(photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview) {
             Image(nsImage: rendered).resizable().frame(width: size.width, height: size.height)
         } else {
             Image(systemName: "photo").frame(width: size.width, height: size.height).foregroundStyle(.secondary)
         }
+    }
+
+    private func renderedPreview(_ photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool) -> NSImage? {
+        #if ARRAS_APP_STORE
+        let eyePairs = allowProPreview && previewEyePairs?.isEmpty == true ? nil : previewEyePairs
+        return PhotoAppearancePreview.image(photo: photo, thumbnail: thumbnail, size: size,
+                                            allowProPreview: allowProPreview,
+                                            eyePairs: eyePairs, cutout: previewCutout)
+        #else
+        return PhotoAppearancePreview.image(photo: photo, thumbnail: thumbnail, size: size,
+                                            allowProPreview: allowProPreview)
+        #endif
     }
 
     private func presetPreview(_ preset: StylePreset) -> some View {
@@ -739,7 +756,7 @@ struct FrameInspector: View {
         let thumbSize = NSSize(width: 112, height: 68)
         switch category {
         case .subjectCutout:
-            if let cutoutImage = detectedCutoutPreviewImage {
+            if let cutoutImage = detectedCutout?.stickerImage {
                 Image(nsImage: cutoutImage)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -835,8 +852,24 @@ struct FrameInspector: View {
         faceDetectionState = .found(pairs)
     }
 
+    /// Outline colour and width are baked into the sticker bitmap, so they are part of the key.
+    private var subjectDetectionTaskKey: String {
+        guard let effect = live.subjectEffect, effect.isActive else { return effectDetectionKey }
+        return "\(effectDetectionKey)|\(effect.mode.rawValue)|\(effect.stickerOutlineEnabled)|\(effect.stickerOutlineColorHex)|\(effect.stickerOutlineWidth)"
+    }
+
+    /// Finished detections for the photo currently shown; nil while Vision is still working.
+    private var previewEyePairs: [DetectedEyePair]? {
+        guard faceDetectionKey == effectDetectionKey, case .found(let pairs) = faceDetectionState else { return nil }
+        return pairs
+    }
+
+    private var previewCutout: SubjectCutoutResult? {
+        subjectDetectionKey == subjectDetectionTaskKey ? detectedCutout : nil
+    }
+
     private func runSubjectCutoutDetection() async {
-        let key = effectDetectionKey
+        let key = subjectDetectionTaskKey
         if subjectDetectionKey == key,
            subjectDetectionState == .isolated || subjectDetectionState == .noneFound {
             return
@@ -844,14 +877,14 @@ struct FrameInspector: View {
         guard live.desktopCollage == nil else {
             subjectDetectionKey = key
             subjectDetectionState = .noneFound
-            detectedCutoutPreviewImage = nil
+            detectedCutout = nil
             return
         }
         let filename = activeMediaFilename(for: live)
         guard PhotoManager.isManagedMediaFilename(filename) else {
             subjectDetectionKey = key
             subjectDetectionState = .noneFound
-            detectedCutoutPreviewImage = nil
+            detectedCutout = nil
             return
         }
         subjectDetectionState = .checking
@@ -884,10 +917,10 @@ struct FrameInspector: View {
         subjectDetectionKey = key
         if let result, result.hasDetectedSubject {
             subjectDetectionState = .isolated
-            detectedCutoutPreviewImage = result.stickerImage
+            detectedCutout = result
         } else {
             subjectDetectionState = .noneFound
-            detectedCutoutPreviewImage = nil
+            detectedCutout = nil
         }
     }
 
@@ -1517,7 +1550,7 @@ struct FrameInspector: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: effectDetectionKey) {
+        .task(id: subjectDetectionTaskKey) {
             await runSubjectCutoutDetection()
         }
     }
@@ -1687,10 +1720,32 @@ enum PhotoAppearancePreview {
     }
 
     static func image(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool = false) -> NSImage? {
+        render(photo: photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview,
+               keySuffix: "", configure: { _ in })
+    }
+
+    #if ARRAS_APP_STORE
+    /// Renders with finished Vision results; see `DraggablePhotoView.applyPreviewDetections`.
+    static func image(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool,
+                      eyePairs: [DetectedEyePair]?, cutout: SubjectCutoutResult?) -> NSImage? {
+        let eyes = eyePairs.map { pairs in
+            pairs.map { "\($0.leftEyeCenter),\($0.rightEyeCenter),\($0.baseDiameter)" }.joined(separator: "/")
+        } ?? "pending"
+        let cutoutKey = cutout.map { "\(ObjectIdentifier($0.stickerImage))" } ?? "none"
+        return render(photo: photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview,
+                      keySuffix: ";e:\(eyes);c:\(cutoutKey)") { view in
+            view.applyPreviewDetections(eyePairs: eyePairs, cutout: cutout)
+        }
+    }
+    #endif
+
+    private static func render(photo: PhotoItem, thumbnail: NSImage, size: NSSize, allowProPreview: Bool,
+                               keySuffix: String, configure: (DraggablePhotoView) -> Void) -> NSImage? {
         let saved = NSRectFromString(photo.frameString).size
         let photoSize = saved.width > 0 && saved.height > 0 ? saved : thumbnail.size
         guard photoSize.width > 0, photoSize.height > 0, size.width > 0, size.height > 0 else { return nil }
-        let key = cacheKey(photo: photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview)
+        let key = ((cacheKey(photo: photo, thumbnail: thumbnail, size: size, allowProPreview: allowProPreview) as String)
+            + keySuffix) as NSString
         if let cached = renderCache.object(forKey: key) {
             return cached
         }
@@ -1717,6 +1772,7 @@ enum PhotoAppearancePreview {
             isPreviewMode: true,
             allowProPreview: allowProPreview
         )
+        configure(view)
         guard let layer = view.layer,
               let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
                                             pixelsHigh: Int(size.height * 2), bitsPerSample: 8,

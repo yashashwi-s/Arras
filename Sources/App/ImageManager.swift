@@ -288,19 +288,13 @@ class PhotoManager: ObservableObject {
     }
 
     #if ARRAS_APP_STORE
-    /// Synchronizes desktop decoration frame geometry, presence visibility, and the Film Lab
+    /// Synchronizes desktop decoration targets, presence visibility, and the Film Lab
     /// development scheduler with the currently visible desktop photo windows.
     func syncDesktopDecorationsAndFilmScheduler() {
         guard !Self.isUnitTestHost else { return }
-        let visibleWindows = windows.values.filter { $0.isVisible }
-        let frames = visibleWindows.map(\.visualFrame)
-        let allVisibleCovered = !visibleWindows.isEmpty && visibleWindows.allSatisfy {
-            $0.runtimeActivityDecision.blockers.contains(.occluded)
-        }
         DesktopDecorationsController.shared.setPresenceHidden(presence.shouldSuppressForPresence)
-        DesktopDecorationsController.shared.setCoveredByApps(allVisibleCovered)
-        DesktopDecorationsController.shared.updateWidgetFrames(frames)
-        for win in visibleWindows {
+        syncDesktopDecorationTargets()
+        for win in windows.values where win.isVisible {
             WindowCoverageMonitor.shared.add(win)
         }
 
@@ -309,13 +303,33 @@ class PhotoManager: ObservableObject {
         let developingItems: [(id: UUID, settings: FilmLabSettings)] = hasPro
             ? photos.compactMap { item in
                 guard let win = windows[item.id], win.isVisible, let film = item.filmLab else { return nil }
-                if win.runtimeActivityDecision.isPaused {
+                if win.effectsActivityDecision.isPaused {
                     pausedIDs.insert(item.id)
                 }
                 return (item.id, film)
             }
             : []
         FilmDevelopmentScheduler.shared.sync(items: developingItems, pausedIDs: pausedIDs)
+    }
+
+    /// Geometry-only half of the sync, cheap enough to run on every drag step so settled snow
+    /// travels with its own photo. Targets are keyed by photo ID: a positional key would hand
+    /// one photo's drift to another whenever the window dictionary reorders.
+    func syncDesktopDecorationTargets() {
+        guard !Self.isUnitTestHost else { return }
+        let targets: [DecorationTarget] = windows.compactMap { id, window in
+            guard window.isVisible, window.isOnActiveSpace,
+                  let view = window.contentView as? DraggablePhotoView else { return nil }
+            let geometry = view.decorationGeometry
+            return DecorationTarget(
+                id: id,
+                frame: window.visualFrame,
+                cornerRadius: geometry.cornerRadius,
+                tiltDegrees: geometry.tiltDegrees,
+                isCutoutSticker: geometry.isCutoutSticker
+            )
+        }
+        DesktopDecorationsController.shared.updateDecorationTargets(targets)
     }
 
     // MARK: - App Store Inspector Routing & Quick Effects
@@ -1331,8 +1345,9 @@ class PhotoManager: ObservableObject {
                 await self.dropPhotoIntoFilmWidget(item.id, url: url)
             }
         }
-        window.onVisualGeometryChanged = { [weak self] in
-            self?.syncDesktopDecorationsAndFilmScheduler()
+        // `onVisualGeometryChanged` belongs to collage management (`wireCollageDrag`).
+        window.onPhotoFrameChanged = { [weak self] in
+            self?.syncDesktopDecorationTargets()
         }
         window.onOpenAppearance = { [weak self] in
             self?.requestFrameInspector(for: item.id)

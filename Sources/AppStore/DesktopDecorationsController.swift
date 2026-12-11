@@ -27,19 +27,6 @@ struct DecorationTarget: Equatable {
         self.tiltDegrees = tiltDegrees
         self.isCutoutSticker = isCutoutSticker
     }
-
-    /// Deterministic namespace UUID for backwards-compatible `updateWidgetFrames(_:)` callers.
-    static func legacyUUID(forIndex index: Int) -> UUID {
-        let idx = UInt32(truncatingIfNeeded: max(0, index))
-        return UUID(uuid: (
-            0x41, 0x52, 0x52, 0x41, 0x53, 0x44, 0x45, 0x43,
-            0x00, 0x00, 0x00, 0x00,
-            UInt8((idx >> 24) & 0xFF),
-            UInt8((idx >> 16) & 0xFF),
-            UInt8((idx >> 8) & 0xFF),
-            UInt8(idx & 0xFF)
-        ))
-    }
 }
 
 /// Velocity-scaled snow burst emitted when a snowy photo moves briskly across the desktop.
@@ -263,42 +250,13 @@ struct FrameSnowDrift: Equatable {
     }
 
     /// Translates or resamples this drift onto `target`, shedding snow puffs if moved briskly.
-    func updated(for target: DecorationTarget, shedThreshold: CGFloat = 6.0) -> (drift: FrameSnowDrift, bursts: [ShedSnowBurst], shapeChanged: Bool) {
-        let dx = target.frame.midX - frame.midX
-        let dy = target.frame.midY - frame.midY
-        let delta = hypot(dx, dy)
+    /// Moves or resamples the drift onto `target` without losing snow. Shedding is separate
+    /// (`shed(displacement:threshold:)`) so it can be judged per rendered frame, independent of
+    /// how many mouse events a drag delivers.
+    func updated(for target: DecorationTarget) -> (drift: FrameSnowDrift, shapeChanged: Bool) {
         let sizeChanged = abs(target.frame.width - frame.width) > 0.5 || abs(target.cornerRadius - cornerRadius) > 0.5
-
-        var workingDepths = depths
-        var workingGrace = graceRemaining
-        var bursts: [ShedSnowBurst] = []
-        var shedOccurred = false
-
-        if delta > shedThreshold && totalSnow > 0.25 {
-            let shedFraction = AppStoreGraphics.clamp((delta - shedThreshold) * 0.0085, min: 0.07, max: 0.48)
-            let vxBase = AppStoreGraphics.clamp(dx * 4.2, min: -220, max: 220)
-            let vyBase = AppStoreGraphics.clamp(dy * 3.2 + 48, min: 18, max: 180)
-            let snowBins = workingDepths.indices.filter { workingDepths[$0] > 0.35 }
-            let strideStep = max(1, snowBins.count / 16)
-            for (order, idx) in snowBins.enumerated() {
-                let removed = workingDepths[idx] * shedFraction
-                guard removed > 0.05 else { continue }
-                shedOccurred = true
-                let remaining = workingDepths[idx] - removed
-                workingDepths[idx] = remaining >= 0.08 ? remaining : 0
-                if remaining < 0.08 { workingGrace[idx] = 0 }
-                if order.isMultiple(of: strideStep) {
-                    let oldX = frame.minX + (CGFloat(idx) + 0.5) * binWidth
-                    let midX = oldX + dx * 0.35
-                    let midY = frame.maxY + dy * 0.35 + workingDepths[idx] * 0.35
-                    bursts.append(ShedSnowBurst(
-                        point: CGPoint(x: midX, y: midY),
-                        velocity: CGVector(dx: vxBase, dy: vyBase),
-                        amount: removed
-                    ))
-                }
-            }
-        }
+        let workingDepths = depths
+        let workingGrace = graceRemaining
 
         var next = FrameSnowDrift(
             id: target.id,
@@ -320,16 +278,37 @@ struct FrameSnowDrift: Equatable {
                 next.graceRemaining[idx] = workingGrace[src]
             }
         }
-        return (next, bursts, sizeChanged || shedOccurred)
+        return (next, sizeChanged)
     }
 
-    func remapped(to newFrame: CGRect) -> FrameSnowDrift {
-        updated(for: DecorationTarget(
-            id: id,
-            frame: newFrame,
-            cornerRadius: cornerRadius,
-            tiltDegrees: tiltDegrees
-        ), shedThreshold: .greatestFiniteMagnitude).drift
+    /// Sheds part of the drift after the photo moved by `displacement` within one frame.
+    /// Bursts start partway along the path the snow travelled, flung in the drag direction.
+    mutating func shed(displacement: CGVector, threshold: CGFloat) -> [ShedSnowBurst] {
+        let delta = hypot(displacement.dx, displacement.dy)
+        guard delta > threshold, totalSnow > 0.25 else { return [] }
+        let shedFraction = AppStoreGraphics.clamp((delta - threshold) * 0.0085, min: 0.07, max: 0.48)
+        let vxBase = AppStoreGraphics.clamp(displacement.dx * 4.2, min: -220, max: 220)
+        let vyBase = AppStoreGraphics.clamp(displacement.dy * 3.2 + 48, min: 18, max: 180)
+        let snowBins = depths.indices.filter { depths[$0] > 0.35 }
+        let strideStep = max(1, snowBins.count / 16)
+        var bursts: [ShedSnowBurst] = []
+        for (order, idx) in snowBins.enumerated() {
+            let removed = depths[idx] * shedFraction
+            guard removed > 0.05 else { continue }
+            let remaining = depths[idx] - removed
+            depths[idx] = remaining >= 0.08 ? remaining : 0
+            if remaining < 0.08 { graceRemaining[idx] = 0 }
+            if order.isMultiple(of: strideStep) {
+                let x = frame.minX + (CGFloat(idx) + 0.5) * binWidth - displacement.dx * 0.65
+                let y = frame.maxY - displacement.dy * 0.65 + depths[idx] * 0.35
+                bursts.append(ShedSnowBurst(
+                    point: CGPoint(x: x, y: y),
+                    velocity: CGVector(dx: vxBase, dy: vyBase),
+                    amount: removed
+                ))
+            }
+        }
+        return bursts
     }
 
     private func binIndex(for localX: CGFloat) -> Int {
@@ -346,17 +325,16 @@ struct SnowDriftField: Equatable {
         drifts.first { $0.id == id }
     }
 
-    /// Updates drifts keyed strictly by `target.id`: translates moved targets (shedding snow puffs
-    /// on brisk drags), resamples resized targets, and immediately removes hidden/deleted/sticker UUIDs.
+    /// Updates drifts keyed strictly by `target.id`: translates moved targets, resamples resized
+    /// targets, and immediately removes hidden/deleted/sticker UUIDs.
     @discardableResult
     mutating func updateTargets(
         _ targets: [DecorationTarget],
         staticIntensity: CGFloat? = nil
-    ) -> (shedBursts: [ShedSnowBurst], dirtyIDs: Set<UUID>) {
+    ) -> Set<UUID> {
         let previousByID = Dictionary(uniqueKeysWithValues: drifts.map { ($0.id, $0) })
         var next: [FrameSnowDrift] = []
         next.reserveCapacity(targets.count)
-        var allBursts: [ShedSnowBurst] = []
         var dirtyIDs = Set<UUID>()
 
         for target in targets where !target.isCutoutSticker && target.frame.width >= 20 && target.frame.height >= 20 {
@@ -375,7 +353,6 @@ struct SnowDriftField: Equatable {
             if let existing = previousByID[target.id] {
                 let result = existing.updated(for: target)
                 next.append(result.drift)
-                if !result.bursts.isEmpty { allBursts.append(contentsOf: result.bursts) }
                 if result.shapeChanged { dirtyIDs.insert(target.id) }
             } else {
                 next.append(FrameSnowDrift(
@@ -388,15 +365,12 @@ struct SnowDriftField: Equatable {
             }
         }
         drifts = next
-        return (allBursts, dirtyIDs)
+        return dirtyIDs
     }
 
-    /// Backwards-compatible wrapper assigning deterministic UUIDs to unkeyed frame arrays.
-    mutating func updateFrames(_ frames: [CGRect], staticIntensity: CGFloat? = nil) {
-        let targets = frames.enumerated().map { idx, frame in
-            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
-        }
-        _ = updateTargets(targets, staticIntensity: staticIntensity)
+    mutating func shed(id: UUID, displacement: CGVector, threshold: CGFloat) -> [ShedSnowBurst] {
+        guard let index = drifts.firstIndex(where: { $0.id == id }) else { return [] }
+        return drifts[index].shed(displacement: displacement, threshold: threshold)
     }
 
     @discardableResult
@@ -579,16 +553,11 @@ final class DesktopDecorationsController: ObservableObject {
     var prefersLowPowerMotion: Bool { computedPrefersLowPowerMotion }
     var isReduceMotionEnabled: Bool { effectiveRuntimeEnvironment.shouldReduceMotion }
 
-    /// Informational compatibility mirror; partial app overlap on individual photos never freezes
-    /// desktop-wide decorations (true full-display occlusion comes from each panel's `occlusionState`).
-    private(set) var isCoveredByApps = false
     private(set) var isExcludedFromScreenCapture = false
     private(set) var visibleDecorationTargets: [DecorationTarget] = []
-    var visibleWidgetFrames: [CGRect] { visibleDecorationTargets.map(\.frame) }
 
     var hasActiveOverlays: Bool { !overlayPanels.isEmpty }
     var isDisplayLinkRunning: Bool { displayLink != nil }
-    var isTimerRunning: Bool { isDisplayLinkRunning }
     var hasMouseMonitor: Bool { pointerObserverID != nil }
     var activePreferredFrameRateRange: CAFrameRateRange? { displayLink?.preferredFrameRateRange }
 
@@ -603,9 +572,6 @@ final class DesktopDecorationsController: ObservableObject {
             return true
         }
     }
-
-    /// Backwards-compatible alias indicating whether an app-side frame loop is required.
-    var requiresAnimationTimer: Bool { requiresDisplayLink }
 
     /// Whether the active decoration drives continuous animations directly on the CA render server.
     var usesRenderServerAnimation: Bool {
@@ -775,14 +741,6 @@ final class DesktopDecorationsController: ObservableObject {
         )
     }
 
-    /// Backwards-compatible wrapper assigning deterministic UUIDs to unkeyed widget frames.
-    func updateWidgetFrames(_ frames: [CGRect]) {
-        let targets = frames.enumerated().map { idx, frame in
-            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
-        }
-        updateDecorationTargets(targets)
-    }
-
     /// Applies macOS screen-capture exclusion (`NSWindow.SharingType`) to all current and future
     /// decoration overlay panels. If WindowServer refuses to relax `.none` back to `.readOnly`
     /// in place on an existing panel, rebuilds the overlay panels cleanly with the requested state.
@@ -807,13 +765,6 @@ final class DesktopDecorationsController: ObservableObject {
         guard hidden != isPresenceHidden else { return }
         isPresenceHidden = hidden
         reconcileRuntime()
-    }
-
-    /// Kept for backwards compatibility with callers computing per-photo coverage. Partial app
-    /// overlap on photos never freezes desktop-wide decorations; true display occlusion is handled
-    /// directly via each panel's `occlusionState`.
-    func setCoveredByApps(_ covered: Bool) {
-        isCoveredByApps = covered
     }
 
     func setActiveDecoration(_ kind: DesktopDecorationKind) { activeDecoration = kind }
@@ -1570,6 +1521,9 @@ private enum DecorationSpriteAtlas {
 final class DesktopDecorationView: NSView {
     private typealias Atlas = DecorationSpriteAtlas
 
+    /// Cobwebs fall back to the screen corners when no photo is visible.
+    private static let screenCornerTargetID = UUID(uuidString: "41525241-5344-4543-0000-000000000000")!
+
     private static let disabledLayerActions: [String: CAAction] = [
         "position": NSNull(),
         "bounds": NSNull(),
@@ -1711,6 +1665,12 @@ final class DesktopDecorationView: NSView {
     // Pooled GPU layers & active physics state (non-empty ONLY for the active decoration kind).
     private var driftsHostLayer: CALayer?
     private var driftNodes: [UUID: SnowDriftLayerNode] = [:]
+    /// Per-photo layer groups of anchored decorations (lights, diyas, webs). A moved photo
+    /// translates its own groups; rebuilding would restart every twinkle on each drag step.
+    private var anchoredHosts: [UUID: [CALayer]] = [:]
+    private var anchoredBuiltTargets: [UUID: DecorationTarget] = [:]
+    private var pendingShedDisplacement: [UUID: CGVector] = [:]
+    private var lastStepTimestamp: CFTimeInterval = 0
     private var snowflakes: [Snowflake] = []
     private var snowflakeLayers: [CALayer] = []
     private var snowPuffs: [SnowPuff] = []
@@ -1818,40 +1778,14 @@ final class DesktopDecorationView: NSView {
         }
     }
 
-    func configure(
-        kind: DesktopDecorationKind,
-        stringLightsMode: StringLightsMode,
-        intensity: Double,
-        reduceMotion: Bool,
-        globalFrames: [CGRect]
-    ) {
-        let targets = globalFrames.enumerated().map { idx, frame in
-            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
-        }
-        configure(
-            kind: kind,
-            stringLightsMode: stringLightsMode,
-            intensity: intensity,
-            reduceMotion: reduceMotion,
-            globalTargets: targets
-        )
-    }
-
     func updateGlobalTargets(_ globalTargets: [DecorationTarget]) {
         guard updateLocalTargets(from: globalTargets) else { return }
         applyTargetDeltaToCurrentScene()
     }
 
-    func updateGlobalWidgetFrames(_ globalFrames: [CGRect]) {
-        let targets = globalFrames.enumerated().map { idx, frame in
-            DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: idx), frame: frame)
-        }
-        updateGlobalTargets(targets)
-    }
-
     func renderStaticSnapshot() {
         guard kind == .snow else { return }
-        let (_, dirtyIDs) = snowDrifts.updateTargets(localSurfaceTargets, staticIntensity: CGFloat(intensity))
+        let dirtyIDs = snowDrifts.updateTargets(localSurfaceTargets, staticIntensity: CGFloat(intensity))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         syncSnowDriftLayers(dirtyIDs: dirtyIDs)
@@ -1948,7 +1882,30 @@ final class DesktopDecorationView: NSView {
         }
     }
 
+    /// Judges shedding from motion accumulated over one frame, so a 1000 Hz mouse and a 60 Hz
+    /// one shed the same snow for the same drag speed (about 360 pt/s before any falls).
+    private func flushPendingShedding(frameDT: TimeInterval) {
+        guard !pendingShedDisplacement.isEmpty else { return }
+        let threshold = CGFloat(360 * AppStoreGraphics.clamp(frameDT, min: 1.0 / 120.0, max: 0.05))
+        var bursts: [ShedSnowBurst] = []
+        var dirtyIDs = Set<UUID>()
+        for (id, displacement) in pendingShedDisplacement {
+            let shed = snowDrifts.shed(id: id, displacement: displacement, threshold: threshold)
+            if !shed.isEmpty {
+                bursts.append(contentsOf: shed)
+                dirtyIDs.insert(id)
+            }
+        }
+        pendingShedDisplacement.removeAll(keepingCapacity: true)
+        guard !bursts.isEmpty else { return }
+        syncSnowDriftLayers(dirtyIDs: dirtyIDs)
+        spawnShedSnowPuffs(bursts)
+        syncSnowPuffLayers()
+    }
+
     private func stepSnow(dt: TimeInterval, stepDT: CGFloat, time: CGFloat, w: CGFloat, h: CGFloat) {
+        lastStepTimestamp = CACurrentMediaTime()
+        flushPendingShedding(frameDT: dt)
         let depositScale = CGFloat(0.36 * (0.65 + 0.55 * intensity))
         var dirtyIDs = Set<UUID>()
 
@@ -2147,6 +2104,9 @@ final class DesktopDecorationView: NSView {
 
         driftsHostLayer = nil
         driftNodes.removeAll()
+        anchoredHosts.removeAll()
+        anchoredBuiltTargets.removeAll()
+        pendingShedDisplacement.removeAll()
         snowflakes.removeAll()
         snowflakeLayers.removeAll()
         snowPuffs.removeAll()
@@ -2216,20 +2176,28 @@ final class DesktopDecorationView: NSView {
 
         switch kind {
         case .snow:
-            let (bursts, dirtyIDs) = snowDrifts.updateTargets(
+            let previousFrames = Dictionary(uniqueKeysWithValues: snowDrifts.drifts.map { ($0.id, $0.frame) })
+            let dirtyIDs = snowDrifts.updateTargets(
                 localSurfaceTargets,
                 staticIntensity: reduceMotion ? CGFloat(intensity) : nil
             )
             syncSnowDriftLayers(dirtyIDs: dirtyIDs)
-            if !reduceMotion && !bursts.isEmpty {
-                spawnShedSnowPuffs(bursts)
-                syncSnowPuffLayers()
+            guard !reduceMotion else { pendingShedDisplacement.removeAll(); break }
+            // Drifts follow their photo immediately; shedding waits for the frame boundary.
+            for drift in snowDrifts.drifts {
+                guard let old = previousFrames[drift.id], old.size == drift.frame.size else { continue }
+                let moved = CGVector(dx: drift.frame.midX - old.midX, dy: drift.frame.midY - old.midY)
+                guard moved.dx != 0 || moved.dy != 0 else { continue }
+                let pending = pendingShedDisplacement[drift.id] ?? .zero
+                pendingShedDisplacement[drift.id] = CGVector(dx: pending.dx + moved.dx, dy: pending.dy + moved.dy)
             }
+            if CACurrentMediaTime() - lastStepTimestamp > 0.1 { flushPendingShedding(frameDT: 1.0 / 60.0) }
         case .autumnLeaves:
             syncAutumnSettledTargets()
         case .monsoonRain:
             syncMonsoonDropletTargets()
         case .stringLights, .diwaliDiyas, .halloweenCobwebs:
+            if translateAnchoredScene() { return }
             let wasPaused = areLayerAnimationsPaused
             clearSceneLayers()
             switch kind {
@@ -2244,6 +2212,33 @@ final class DesktopDecorationView: NSView {
         }
     }
 
+    private func registerAnchoredHost(_ host: CALayer, for target: DecorationTarget?) {
+        guard let target else { return }
+        anchoredHosts[target.id, default: []].append(host)
+        anchoredBuiltTargets[target.id] = target
+    }
+
+    /// Moves anchored groups with their photos. Returns false when the photo set, a size, a
+    /// tilt or a corner radius changed, which needs a rebuild of the scene.
+    private func translateAnchoredScene() -> Bool {
+        let targets = localSurfaceTargets
+        guard !targets.isEmpty, targets.count == anchoredBuiltTargets.count else { return false }
+        for target in targets {
+            guard let built = anchoredBuiltTargets[target.id],
+                  built.frame.size == target.frame.size,
+                  built.tiltDegrees == target.tiltDegrees,
+                  built.cornerRadius == target.cornerRadius else { return false }
+        }
+        let center = CGPoint(x: sceneLayer.bounds.midX, y: sceneLayer.bounds.midY)
+        for target in targets {
+            guard let built = anchoredBuiltTargets[target.id] else { continue }
+            let position = CGPoint(x: center.x + target.frame.minX - built.frame.minX,
+                                   y: center.y + target.frame.minY - built.frame.minY)
+            for host in anchoredHosts[target.id] ?? [] { host.position = position }
+        }
+        return true
+    }
+
     // MARK: 1. Snow GPU Scene
 
     private func buildSnowScene(w: CGFloat, h: CGFloat, flakeCount: Int) {
@@ -2253,7 +2248,7 @@ final class DesktopDecorationView: NSView {
         sceneLayer.addSublayer(host)
         driftsHostLayer = host
 
-        let (_, dirtyIDs) = snowDrifts.updateTargets(
+        let dirtyIDs = snowDrifts.updateTargets(
             localSurfaceTargets,
             staticIntensity: reduceMotion ? CGFloat(intensity) : nil
         )
@@ -2478,7 +2473,7 @@ final class DesktopDecorationView: NSView {
     private func buildStringLightsScene() {
         let surfaces = localSurfaceTargets
         let safeTopY = max(48, localVisibleFrame.maxY - 6)
-        let spans: [(start: CGPoint, end: CGPoint, tilt: CGFloat, center: CGPoint)]
+        let spans: [(start: CGPoint, end: CGPoint, tilt: CGFloat, center: CGPoint, target: DecorationTarget?)]
         if surfaces.isEmpty {
             let leftX = localVisibleFrame.minX + 16
             let rightX = max(leftX + 80, localVisibleFrame.maxX - 16)
@@ -2486,14 +2481,15 @@ final class DesktopDecorationView: NSView {
                 CGPoint(x: leftX, y: safeTopY),
                 CGPoint(x: rightX, y: safeTopY),
                 0,
-                CGPoint(x: (leftX + rightX) * 0.5, y: safeTopY)
+                CGPoint(x: (leftX + rightX) * 0.5, y: safeTopY),
+                nil
             )]
         } else {
             spans = surfaces.map { target in
                 let f = target.frame
                 let start = CGPoint(x: f.minX - 4, y: f.maxY + 2)
                 let end = CGPoint(x: f.maxX + 4, y: f.maxY + 2)
-                return (start, end, target.tiltDegrees, CGPoint(x: f.midX, y: f.midY))
+                return (start, end, target.tiltDegrees, CGPoint(x: f.midX, y: f.midY), target)
             }
         }
 
@@ -2514,6 +2510,7 @@ final class DesktopDecorationView: NSView {
                 group.sublayerTransform = t
             }
             sceneLayer.addSublayer(group)
+            registerAnchoredHost(group, for: span.target)
 
             let totalW = max(40, span.end.x - span.start.x)
             let swags = max(1, Int((totalW / 220.0).rounded()))
@@ -2686,7 +2683,7 @@ final class DesktopDecorationView: NSView {
 
     private func buildDiwaliDiyasScene() {
         let surfaces = localSurfaceTargets
-        var placements: [(base: CGPoint, tilt: CGFloat, pivot: CGPoint)] = []
+        var placements: [(base: CGPoint, tilt: CGFloat, pivot: CGPoint, target: DecorationTarget?)] = []
 
         if surfaces.isEmpty {
             let safeW = max(120, localVisibleFrame.width - 120)
@@ -2695,7 +2692,7 @@ final class DesktopDecorationView: NSView {
             for i in 0..<count {
                 let x = localVisibleFrame.minX + 60 + safeW * (CGFloat(i) + 0.5) / CGFloat(count)
                 let pt = CGPoint(x: x, y: baseY)
-                placements.append((pt, 0, pt))
+                placements.append((pt, 0, pt, nil))
             }
         } else {
             for target in surfaces {
@@ -2705,11 +2702,11 @@ final class DesktopDecorationView: NSView {
                 let span = max(0, f.width - 36)
                 for i in 0..<count {
                     let x = f.minX + 18 + span * (CGFloat(i) + 0.5) / CGFloat(count)
-                    placements.append((CGPoint(x: x, y: f.minY - 2), target.tiltDegrees, pivot))
+                    placements.append((CGPoint(x: x, y: f.minY - 2), target.tiltDegrees, pivot, target))
                 }
                 if f.width >= 220 && f.height >= 160 {
-                    placements.append((CGPoint(x: f.minX + 24, y: f.maxY + 1), target.tiltDegrees, pivot))
-                    placements.append((CGPoint(x: f.maxX - 24, y: f.maxY + 1), target.tiltDegrees, pivot))
+                    placements.append((CGPoint(x: f.minX + 24, y: f.maxY + 1), target.tiltDegrees, pivot, target))
+                    placements.append((CGPoint(x: f.maxX - 24, y: f.maxY + 1), target.tiltDegrees, pivot, target))
                 }
             }
         }
@@ -2728,6 +2725,7 @@ final class DesktopDecorationView: NSView {
                 host.sublayerTransform = t
             }
             sceneLayer.addSublayer(host)
+            registerAnchoredHost(host, for: item.target)
 
             let auraLayer = makeSpriteLayer(contents: Atlas.diyaAuraSprite)
             auraLayer.bounds = CGRect(x: 0, y: 0, width: auraSize, height: auraSize)
@@ -2900,7 +2898,7 @@ final class DesktopDecorationView: NSView {
         let targets: [DecorationTarget]
         if surfaces.isEmpty {
             let safeInset = localVisibleFrame.insetBy(dx: 8, dy: 8)
-            targets = [DecorationTarget(id: DecorationTarget.legacyUUID(forIndex: 0), frame: safeInset)]
+            targets = [DecorationTarget(id: Self.screenCornerTargetID, frame: safeInset)]
         } else {
             targets = surfaces
         }
@@ -2920,6 +2918,7 @@ final class DesktopDecorationView: NSView {
                 host.sublayerTransform = t
             }
             sceneLayer.addSublayer(host)
+            if !surfaces.isEmpty { registerAnchoredHost(host, for: target) }
 
             let radius = AppStoreGraphics.clamp(min(f.width, f.height) * 0.34, min: 32, max: 76)
             // Derive narrow-frame corner parity from target UUID so adding/removing other photos

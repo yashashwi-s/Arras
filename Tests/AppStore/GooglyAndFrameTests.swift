@@ -347,6 +347,32 @@ final class GooglyAndFrameTests: XCTestCase {
         XCTAssertEqual(countAfterClear, 0)
     }
 
+    func testPartialOverlapKeepsInteractiveEffectsRunningUntilMostlyHidden() {
+        let widget = CGRect(x: 100, y: 100, width: 400, height: 300)
+        func coverage(_ covers: [CGRect]) -> (overlapped: Bool, hidden: CGFloat) {
+            let windows = covers.enumerated().map { CoverageWindow(id: $0.offset + 10, bounds: $0.element, layer: 0, alpha: 1) }
+                + [CoverageWindow(id: 1, bounds: widget, layer: -2, alpha: 1)]
+            return (WindowCoveragePolicy.isCovered(windowID: 1, contentBounds: widget, windows: windows),
+                    WindowCoveragePolicy.coveredFraction(windowID: 1, contentBounds: widget, windows: windows))
+        }
+
+        // A Settings window over one edge: GIF playback pauses, Googly Eyes keep tracking.
+        let edge = coverage([CGRect(x: 0, y: 0, width: 160, height: 800)])
+        XCTAssertTrue(edge.overlapped)
+        XCTAssertLessThan(edge.hidden, WindowCoveragePolicy.mostlyHiddenFraction)
+
+        // Two windows that together hide the widget pause interactive effects as well.
+        let tiled = coverage([CGRect(x: 0, y: 0, width: 300, height: 800), CGRect(x: 300, y: 0, width: 600, height: 800)])
+        XCTAssertEqual(tiled.hidden, 1, accuracy: 0.0001)
+
+        // Windows behind the widget, or invisible helpers, never count.
+        let behind = [CoverageWindow(id: 1, bounds: widget, layer: -2, alpha: 1),
+                      CoverageWindow(id: 20, bounds: widget, layer: 0, alpha: 1),
+                      CoverageWindow(id: 21, bounds: widget, layer: 0, alpha: 0)]
+        XCTAssertEqual(WindowCoveragePolicy.coveredFraction(windowID: 1, contentBounds: widget, windows: behind), 0)
+        XCTAssertEqual(coverage([]).hidden, 0)
+    }
+
     // MARK: - Frame Material Renderer
 
     func testFrameMaterialRendererProducesImagesAndMasksForAllSixMaterials() throws {
