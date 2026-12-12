@@ -7,8 +7,8 @@
     "name": "Yashashwi Singhania",
     "url": "https://yashashwi.me/"
   },
-  "category": "native macOS desktop photo widget",
-  "shortDescription": "Native macOS desktop photo widgets, editable collages, slideshows, and floating reference images at true aspect ratio.",
+  "category": "Framed photo widgets for Mac, iPhone and iPad",
+  "shortDescription": "Arras puts framed photo widgets on Mac, iPhone and iPad. Make desktop collages, crop Home Screen widgets and study references as you draw.",
   "repositoryDescription": "Native Mac desktop photo widgets, editable collages, slideshows & floating reference images without cropping. Free & open source.",
   "bundleIdentifier": "com.yashashwi.tableau",
   "historicalNames": [
@@ -53,8 +53,8 @@
     "primaryDistribution": true,
     "target": "ArrasAppStore",
     "bundleIdentifier": "com.yashashwi.arras.appstore",
-    "listingName": "Arras: Desktop Photo Widgets",
-    "subtitle": "Collages, slideshows & frames",
+    "listingName": "Arras: Photo Widgets",
+    "subtitle": "Picture frames for your screen",
     "price": {
       "currency": "USD",
       "amount": "0.00",
@@ -64,7 +64,20 @@
       "pro": {
         "name": "Arras Pro",
         "priceUSD": "9.99",
-        "type": "one-time"
+        "type": "one-time",
+        "priceFromDec25USD": "12.99"
+      },
+      "reference": {
+        "name": "Arras Pro with Reference",
+        "priceUSD": "14.99",
+        "type": "one-time",
+        "priceFromDec25USD": "19.99"
+      },
+      "upgrade": {
+        "name": "Reference Upgrade",
+        "priceUSD": "4.99",
+        "type": "one-time",
+        "priceFromDec25USD": "6.99"
       }
     },
     "sandboxed": true,

@@ -1,3 +1,5 @@
+// Staged credit tools UI for a later release. Debug only, so no Release or App Review build contains it.
+#if DEBUG
 import SwiftUI
 
 // MARK: - Living Portrait Configuration & Credit Packs
@@ -287,3 +289,4 @@ struct CreditsConsentSheet: View {
         }
     }
 }
+#endif

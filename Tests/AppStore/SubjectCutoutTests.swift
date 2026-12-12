@@ -670,9 +670,9 @@ final class SubjectCutoutTests: XCTestCase {
             try XCTUnwrap(rep.colorAt(x: x * rep.pixelsWide / size, y: y * rep.pixelsHigh / size)?.usingColorSpace(.sRGB)).redComponent
         }
         let backdrop = try red(12, 12)
-        XCTAssertLessThan(backdrop, 0.8, "The backdrop sample must be the grey, not the subject")
+        XCTAssertLessThan(backdrop, 0.8, "The backdrop sample must be the gray, not the subject")
         for point in [(100, 100), (64, 100), (136, 100), (100, 64)] {
-            XCTAssertEqual(try red(point.0, point.1), backdrop, accuracy: 0.06, "Hole at \(point) must take the backdrop colour")
+            XCTAssertEqual(try red(point.0, point.1), backdrop, accuracy: 0.06, "Hole at \(point) must take the backdrop color")
         }
     }
 

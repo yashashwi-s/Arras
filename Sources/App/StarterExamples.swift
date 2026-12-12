@@ -392,14 +392,14 @@ struct StarterExamplesView: View {
                 Text("Choose something to explore, then add it to your desktop.")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
             }
-            HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: 14) {
                 sidebarList
                 detailPane
-            }.frame(height: min(530, max(320, (NSScreen.main?.visibleFrame.height ?? 900) - 220)))
+            }.frame(height: min(360, max(245, Constants.editorHeight(510) - 150)))
             Divider()
             footerBar
         }
-        .padding(22).frame(width: 730)
+        .padding(16).frame(width: 620)
         .alert("Couldn’t Add Example", isPresented: $couldNotAdd) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -494,9 +494,9 @@ struct StarterExamplesView: View {
             }.padding(2)
         }
         #if ARRAS_APP_STORE
-        .frame(width: 236)
+        .frame(width: 208)
         #else
-        .frame(width: 220)
+        .frame(width: 200)
         #endif
     }
 

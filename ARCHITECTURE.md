@@ -13,7 +13,7 @@ Source files below live in `Sources/App/`.
 
 | Area | Owners and responsibility |
 | --- | --- |
-| Application | `PhotoWidgetOSXApp.swift` is the entry point. `AppDelegate.swift` owns the status menu, application commands, import panels and one Settings window. `MenuBarIcon.swift` renders the shared Arras three-tile vector template menu bar icon. |
+| Application | `PhotoWidgetOSXApp.swift` is the entry point. `AppDelegate.swift` owns the status item (a click opens the Quick Controls popover, a right-click or Control-click attaches the full status menu for that click only), application commands, import panels and one main Arras window. `MenuBarIcon.swift` renders the shared Arras three-tile vector template menu bar icon. |
 | Model and storage | `PhotoItem.swift` owns compatible decoding. `FeatureModels.swift` owns backward-compatible Codable models for Googly Eyes, Frame Materials, Hanging Frames, Film Lab and Desktop Decorations. `ImageManager.swift` owns `PhotoManager`, persistence, windows, visibility, rotation and display state. |
 | Desktop rendering | `DesktopPhotoWindow.swift` owns photo panels, dragging, media layers and collage rendering. `FrameStyle.swift` and `PhotoAppearanceControls.swift` own frame types and manager mutations. |
 | Starter examples | `StarterExamples.swift` uses bundled example photos and a generated animation through the ordinary local model and window paths after a durable save. |
@@ -24,9 +24,83 @@ Source files below live in `Sources/App/`.
 | Placement and runtime | `WidgetSelection.swift`, `WidgetInteraction.swift`, `SnapEngine.swift`, `SnapGuideOverlay.swift` and `DisplayManager.swift` own selection, layout and display placement. `RuntimeActivity.swift`, `WindowCoverage.swift` and `PresenceManager.swift` own energy, occlusion and presence policy. |
 | Archives and removal | `LayoutArchive.swift`, `LayoutArchiveImportFlow.swift`, `ArchiveMedia.swift`, `ArchiveZip.swift` and `BackupFormat.swift` own manifests, integrity, staging and portable import/export. `RemovalConfirmation.swift` owns removal confirmation. |
 | Edition migration | `MigrationOfferPolicy.swift` owns the December 25, 2026 discount cutoff and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, hands the direct library folder to the Store app (`NSWorkspace.open(_:withApplicationAt:)`, or on the Store app's first launch through `DirectAppStoreLaunchWatcher`), coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
-| Settings and commands | `MainWindowView.swift`, `ContentView.swift`, `PhotoRowView.swift`, `PhotoToolsView.swift`, `FrameInspector.swift`, `PreferencesView.swift` and `PrivacyView.swift` compose views. `HotKeyManager.swift`, `ArrasIntents.swift` and `MenuBarCustomization.swift` expose external commands. |
+| Main window and commands | `MainWindowView.swift` owns the sidebar and shared `SettingsNavigation`. `ContentView.swift` owns the Desktop list and grid; `WorkspaceEditor.swift` edits one widget in place and embeds `FrameInspector` controls (`FrameInspectorEmbed`) rather than presenting them as sheets. `QuickControls.swift` and `DesktopMap.swift` own the menu bar popover and its display map; a map drag moves the real window through the same collage-aware path as a desktop drag. `ReferenceDesk.swift` and `StudyCanvas.swift` own Reference study tools, which never modify library images. `StudyMath` (values in CIE L*, palette clustering, 3 × 3 colour sampling, canvas-to-image mapping, measuring, grid lines) and `DrawingPlanner` are pure and tested; overlays are drawn in image space so they follow zoom and mirroring. Reference views read `PhotoManager.studyImage(for:maxPixel:)`, which shares the thumbnail cache but keeps the photo's own proportions; square `thumbnail(for:)` images are letterboxed and must not feed study tools. The direct edition passes `fullTools: false` with no upgrade action, which hides the Reference-tier tools rather than showing them locked. `PhotoRowView.swift`, `PhotoToolsView.swift`, `PreferencesView.swift` and `PrivacyView.swift` (a Settings topic) compose the remaining views. `HotKeyManager.swift`, `ArrasIntents.swift` and `MenuBarCustomization.swift` expose external commands. |
 | Updates (direct only) | `Updater.swift` owns checks, notifications, download validation, installation and rollback for the final direct-download edition. `UpdateStatusView.swift` presents live status. |
 | Telemetry (direct only) | `TelemetryRuntime.swift` copies only broad type counts after durable saves. `Telemetry.swift` owns actor-isolated identity, queue and transport. Excluded from `ArrasAppStore`; [the telemetry reference](SECURITY.md#telemetry-protocol-and-activation) owns the protocol. |
+
+### iPhone and iPad edition (`Sources/Mobile/`, `Sources/MobileWidgets/`)
+
+Ships with 2.6 in the App Store listing. `ArrasMobile` uses the Mac App Store
+edition's bundle identifier (`.development` in Debug) so the two form one
+universal-purchase listing. It shares `StudyCanvas.swift`, the asset catalog,
+`AppStore/ArrasTiers.swift`, `AppStore/ArrasSync.swift`,
+`AppStore/EarlyBuyerBridge.swift`, `AppStore/PrintFraming.swift` and
+`AppStore/ReviewPromptRule.swift` (when `App/MobileReviewPrompt.swift` may ask
+for a rating) with the Mac app; it does not use
+`PhotoManager`. It declares every iPad orientation in `project.yml` so Split
+View and Slide Over stay available beside a drawing app; library images are
+stored upright, and `UIImage.studyUpright` guards the study tools, which read
+`cgImage`. Each bundle (app and widget) has its own `PrivacyInfo.xcprivacy`
+(the app's own defaults, `CA92.1`; the widget's App Group defaults, `1C8F.1`).
+Archives sign with automatic provisioning; the development profile can list an
+Apple-silicon Mac registered as a device, so no iPhone is needed to archive.
+
+App icons: the Mac targets use the Icon Composer file `Sources/App/AppIcon.icon`
+(one flat layer, no glass, shadow or specular; actool also emits the legacy
+`.icns` for macOS 14 and 15). iPhone and iPad use
+`Mobile/App/MobileAssets.xcassets/MobileIcon.appiconset` (a single opaque
+1024-pixel image), because iOS rendered the `.icon` layer inset on a plate.
+Both images are the original Arras artwork cropped to full bleed; change the
+artwork, not its proportions.
+
+| Area | Owners and responsibility |
+| --- | --- |
+| Library | `Shared/MobileLibraryStore.swift` owns `MobilePrint` (hand-written decoding, every field after `imageFile` optional), JSON and JPEG storage in the `group.com.yashashwi.arras` App Group (falling back to Application Support when the group is unavailable) and `MobileArtwork`, the one renderer used by the app and widgets. `App/ArrasMobile.swift` owns `MobileLibrary`, which persists every change and reloads widget timelines. |
+| Framing | A Mac widget's window takes its photo's shape; iPhone and iPad widgets have fixed shapes, so the frame follows the widget and the photo is cropped. `AppStore/PrintFraming.swift` (Foundation only, unit tested on the Mac) owns `PrintCrop` (visible centre as fractions of the photo plus zoom 1–4× over the cover scale), always re-clamped against the frame being drawn so one stored crop is valid at every size and never leaves an edge empty; `PrintFraming` (one crop per `Shape`: square below a 1.4 width/height ratio, wide at or above it; `syncText` JSON for CloudKit); and `PrintFrameGeometry.frameAspect` for photo-shaped frames. `MobileArtwork` draws `.widget` (fills its space, cropped through `CroppedPhoto`), `.widgetFace` (the frame is the widget: mat to the edges, no shadow or outer corners, the photo window clipped by `ContainerRelativeShape` so its corners are concentric with the widget's) or `.photo` (the photo's own shape, used by the library and Photo Frame). `MobileWidgetFace` is the Home Screen face shared by the extension and the app's true-size `WidgetPreview`/`CropPreview` (which sets `containerShape` to stand in for WidgetKit's), and `MobileWidgetFace.background` makes the widget's container background match the mat so no other colour shows. `fill` off means Show whole photo inside the widget-shaped frame. |
+| Widgets | `ArrasWidgets.swift` owns the `ArrasPhoto` AppIntent widget: a chosen photo or a stable hourly shuffle, downsampled to the family's size (times the crop's zoom, at most 2048 pixels; a shuffle timeline covers three hours and decodes each photo once at no more than 1200 pixels) for the extension's roughly 30 MB memory limit, with `FlipPrintIntent` toggling a per-photo flag in the group's defaults (a corner button, shown only for photos with a back note). The gallery preview and placeholder use `SamplePrint`; the widget is configured after it is added. A tap opens `arras-widget://edit?print=<id>&shape=square\|wide` (or `arras-widget://library`), which the app's `onOpenURL` turns into the editor on that crop. The scheme is declared in `Sources/Mobile/App/Info.plist` (generated from `project.yml`) and is distinct from the direct Mac edition's `arras://`. |
+| Purchases | `App/MobileStore.swift` owns StoreKit 2 for the three shared products and the paywall. `ArrasTier.access` decides access from verified, unrevoked purchases, the legacy-Pro date rule and the early-buyer marker; on iPad, `ArrasTier.padAccess` makes every Pro feature require Reference. Purchases pass the foreground scene to `purchase(confirmIn:)` where available. Only choosing a Pro look is gated, never rendering one. A Debug-only `ArrasMobileAccess` default (`pro`, `reference`, `legacy-pro` or `early`) overrides purchases for simulator checks. |
+| Sync | `App/MobileSync.swift` owns when sync runs (app activation, two seconds after a local edit, Sync Now) and the Settings sheet. `MobileLibrary` is a `SyncLibrary`; edits made here bump `modifiedAt` and notify sync, while changes applied from sync do not. |
+
+#### iCloud sync (`AppStore/ArrasSync.swift`, `AppStore/MacSyncInbox.swift`)
+
+Prints travel as `SyncedPrint` records plus a JPEG asset in a custom `Arras`
+zone of the person's private CloudKit database (`iCloud.com.yashashwi.arras`).
+`SyncPlan.make` is the whole merge policy and is pure: the later `modifiedAt`
+wins; an item missing on one side is a deletion only if both sides held it
+after the last successful pass (the IDs `SyncEngine` stores per device),
+otherwise it is new. A failed pass records nothing, and turning sync off
+forgets that history, so turning it back on merges rather than deletes. The
+history is also ignored (the pass merges) when `openRemote` reports another
+iCloud account than the last pass, or a zone it had to create (Arras data
+deleted in iCloud settings); otherwise every device would empty its library.
+A print that cannot move in a pass (a new local print whose photo file is
+missing, a remote record whose asset is missing, or a local save that fails)
+is skipped and left out of the history, so the next pass retries it and never
+reads its absence as a deletion. A save only starts a fresh record when the
+server reports the record does not exist. Each
+pass fetches details without assets and downloads only new photos; details-only
+edits do not re-upload photos. On the Mac, `MacSyncInbox` keeps synced prints
+in `Synced/` beside `photos.json`, never as widgets, until the person adds one
+to the desktop.
+
+Constructing a `CKContainer` without iCloud entitlements terminates the app,
+and ad-hoc local builds cannot carry them. All CloudKit use therefore goes
+through `ArrasSyncAvailability`, which is empty unless the build sets
+`ARRAS_CLOUD_SYNC`. The flag and the entitlement always travel together: the
+Release configurations of `ArrasAppStore` and `ArrasMobile` sign with
+`ArrasAppStore.cloud.entitlements` / `ArrasMobile.cloud.entitlements` and
+compile the flag in; Debug and `./build.sh --app-store` (ad-hoc) use the plain
+entitlements without it. A signed build therefore needs a provisioning profile,
+so archives use `-allowProvisioningUpdates` and the building Mac must be a
+registered development device. The container is registered for
+`com.yashashwi.arras.appstore` and its `.development` ID. The `Print` record
+type (12 detail fields plus the `image` asset) and the `Entitlement` record
+type (`grantedAt`, `source`) are deployed to production, including the 13th
+detail field, `framing` (STRING: JSON of the iPhone/iPad crops, empty when
+both are centred; deployed 12 December 2026). Production and development were
+read back and match the fields the code writes. Any later field or
+record type must be added in the development schema and deployed before a
+build that writes it ships, because production never creates schema itself.
 
 ### App Store edition subsystems (`Sources/AppStore/`)
 
@@ -34,14 +108,16 @@ Compiled only in the primary `ArrasAppStore` target (`ARRAS_APP_STORE`):
 
 | Area | Owners and responsibility |
 | --- | --- |
-| Entitlements and StoreKit | `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` purchases (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro + 4 credits) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
+| Entitlements and StoreKit | `ArrasTiers.swift` owns the product IDs and the access rules shared with iOS: Pro with Reference (or its upgrade, sold only to Pro owners) includes Pro; an Arras Pro transaction whose `originalPurchaseDate` is before `referenceIncludedBefore` (18 December 2026) includes Reference; early buyers and local builds get both. It also owns the USD fallback prices and their 25 December 2026 rise. `EarlyBuyerBridge.swift` carries Mac early-buyer status to iOS as one `Entitlement` record in the person's private CloudKit database (written by the Mac after a production `AppTransaction` qualifies, read by iOS at most daily until found or on Restore). Mac purchases anchor StoreKit's confirmation to the key or main window via `purchase(confirmIn:)` on macOS 15.2 and later, because recent macOS rejects a window-less purchase with `invalidPresentationContext`. `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` and `Arras Pro with Reference` purchases (`hasProAccess`, `hasReferenceAccess`) (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
 | Free items | `ProItem` and `FreeItemsConfig` (`FeatureModels.swift`) name individual Pro items (`decoration.snow`, `frameMaterial.walnut`, or a whole `feature.*`) and their optional half-open `from`/`until` UTC window. `ArrasProStore.hasAccess(to:)` is the only access check for a Pro item: Pro, or the item being on the current free list. `FreeItemsRemote.swift` replaces the bundled `seasonDefault` with the repository's `free-items.json` (kept equal to `seasonDefault` at release by a test) and the store schedules a timer at the next window boundary. Every change bumps `entitlementRevision`, which `AppDelegate` observes to refresh widgets, decorations and menus. Locked settings stay saved and render plainly; nothing is removed when an item stops being free. |
 | Googly Eyes | `GooglyEyesEngine.swift` owns on-device Apple Vision face and pet detection (`GooglyEyesFaceDetector`), `CALayer` eye overlays (`GooglyEyesOverlayController`) and an active-only cursor tracker. |
 | Pro frames and hanging | `FrameMaterialRenderer.swift` owns bounded-cache procedural rendering and silhouette masks for all 6 frame materials. `HangingFrameOverlay.swift` owns all 5 hanging hardware styles, top clearance, deterministic crooked tilt and damped `CAKeyframeAnimation` release swing. |
 | Film Lab | `FilmLabEngine.swift` owns Core Image stock grading, chemical development progression across all 6 stocks and 3 speeds, drag-shake boost detection and an active-only development scheduler. |
-| Desktop Decorations | `DesktopDecorationsController.swift` owns per-screen click-through overlay panels for all 8 seasonal/festival decorations, live widget-frame collision/settling and cursor brush-off. Emitter `beginTime` values use the scene layer's own clock (`sceneLocalTime()`), because a paused-then-resumed scene has a shifted local time and a host-time `beginTime` would start the emitter in the future. Monsoon rain streaks use explicit repeating `position` animations rather than `CAEmitterLayer`, whose particles stayed in a thin band beside the emitter line in this overlay. `DesktopDecorationsView.swift` and `DecorationsTabView.swift` own the dedicated Settings tab with per-decoration access and Free badges. |
+| Desktop Decorations | `DesktopDecorationsController.swift` owns per-screen click-through overlay panels for all 12 seasonal/festival decorations, live widget-frame collision/settling and cursor brush-off. Emitter `beginTime` values use the scene layer's own clock (`sceneLocalTime()`), because a paused-then-resumed scene has a shifted local time and a host-time `beginTime` would start the emitter in the future. Monsoon rain streaks use explicit repeating `position` animations rather than `CAEmitterLayer`, whose particles stayed in a thin band beside the emitter line in this overlay. `DesktopDecorationsView.swift` and `DecorationsTabView.swift` own the dedicated Settings tab with per-decoration access and Free badges. |
 | Sandbox migration and system bridges | `EditionMigrationSheet.swift` and `SandboxLibraryImport.swift` own security-scoped direct-library import, per-item validation and linked-source reconnection. A direct copy goes only into an empty Store library; for a non-empty one, `EditionMigrationImporter.packageLibraryForMerge` validates the selected folder and writes a temporary `.arras` archive that goes through the normal backup preflight and selection (`LayoutArchiveImportFlow`, which deletes the temporary archive afterwards). `AppStoreUpdates.swift`, `AppStoreReviewPrompt.swift`, `ScreenRegionCapture.swift` and `PrivacyInfo.xcprivacy` own Apple updates, rating prompts, ScreenCaptureKit capture and the **Data Not Collected** privacy manifest. |
-| Planned later-release UI (not live in 2.6.0) | `CreditsConsentSheet.swift` and `SharedFramesView.swift` hold pre-upload consent and Shared Frames UI/models staged for later App Store releases; neither feature performs live uploads or network relay in 2.6.0. |
+| Study Window | `ReferenceStudyWindow.swift` owns one reusable `NSPanel` (floating level, all Spaces, full-screen auxiliary, `hidesOnDeactivate` off, frame autosaved, opacity reset on close) hosting `StudyCanvas`. It is a tool window like Settings: it reads `studyImage` and never creates or owns desktop widgets. The Reference tab opens it only with `hasReferenceAccess`. |
+| Reference boards | `ReferenceBoards.swift` owns `ReferenceBoardLibrary` (`reference-boards.json` beside `photos.json`, hand-written decoding, pruned when widgets disappear), `ReferenceBoardController` (create, float, put away; one board out at a time) and `PureRefImport`, which recovers complete PNG and JPEG streams from `.pur` bytes by following PNG chunk lengths and JPEG segments. Boards hold widget IDs, never copies, and are not part of `.arras` backups. Creating and floating boards require `hasReferenceAccess`. |
+| Planned later-release UI (not live in 2.6.0) | `CreditsConsentSheet.swift` and `SharedFramesView.swift` hold pre-upload consent and Shared Frames UI/models staged for later App Store releases; both files are compiled only in Debug, nothing in the app opens them, and the store requests only the three products on sale. |
 
 ## Persistence and compatibility
 
@@ -302,7 +378,7 @@ conferencing/fullscreen detection remains a separate heuristic.
   appearance, depth and Space binding together; failures preserve the saved scene.
   The collage editor is single-use: close clears focus and its hosted view before
   notifying the owner, releasing the observed model even if AppKit retains the
-  closed window. The reusable main Settings window keeps its own content.
+  closed window. The reusable main Arras window keeps its own content.
   Empty-area events under a photo shadow forward to one captured collage target.
   Collage callbacks are wired on every eligible photo window. Bulk movement
   respects inherited locks/depth and translates all slideshow per-image frames.

@@ -21,7 +21,7 @@ above your apps.
 ## Get Arras (Mac App Store — Free)
 
 New builds of Arras come from the **Mac App Store** as
-**[Arras: Desktop Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)**
+**[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)**
 (free on macOS 14 Sonoma or later, universal Apple Silicon and Intel). Apple
 handles signing, sandboxing, and automatic updates, and the App Store edition
 collects no data (**Data Not Collected**).
@@ -30,15 +30,16 @@ collects no data (**Data Not Collected**).
   collages, slideshows, linked Finder folders and Photos albums, visual frames,
   layers, snapping, Reference Tools, Saved Setups, `.arras` backups, and new
   **Googly Eyes** (classic style for people and pets, detected on-device).
-- **Arras Pro (optional, US$9.99 once):** Adds 8 seasonal
+- **Arras Pro (optional, US$9.99 once):** Adds 12 seasonal
   Desktop Decorations (snow that settles on frames, string lights, Diwali diyas,
-  Holi colour dust, cobwebs, spring petals, autumn leaves, monsoon rain),
+  Holi color dust, cobwebs, spring petals, autumn leaves, monsoon rain,
+  fireflies, New Year confetti, Christmas baubles, Ramadan lanterns),
   Film Lab (6 stocks, 3 develop speeds, drag-shake to develop), Hanging Frames
   (5 hardware styles with swing), 6 Frame Materials, and extra Googly Eyes styles.
   A few Pro items are free for everyone each season (this winter: Snow, two
   frames, instant film and washi tape).
   If you bought Arras on the Mac App Store before it became free, Arras Pro is
-  already yours for life at no extra cost (plus 4 credits for a later release).
+  already yours for life at no extra cost.
 - **Moving from the direct edition?** Install the free Mac App Store edition
   from the **[Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)**
   or choose **Move to App Store…** in the menu bar. Your widgets, collages, and
@@ -91,15 +92,17 @@ See [full comparisons](https://tryarras.tech/vs/apple-photos-widget),
 
 ## Start Here
 
-1. Click the Arras logo in the menu bar and open Settings. Use **Add → Try an
-   Example** for an editable collage, moodboard, or slideshow, or add your own
-   photos.
+1. Click the Arras logo in the menu bar and choose **Open Arras**. Use **Add →
+   Try an Example** for an editable collage, moodboard, or slideshow, or add
+   your own photos.
 2. Drag a photo to move it; drag a corner to resize. Drag a collage’s background
    to move the whole group while each photo stays independently editable.
-3. Use **Tools** for appearance, Googly Eyes, Pro styles, or Reference Tools.
-   Save a setup before experimenting with another layout.
-4. Use **Decorations** for seasonal effects, **Preferences** for app behavior and backups, and
-   **Privacy** for capture and presence controls. Capture exclusion is a
+3. Click a widget in the Arras window to edit its style, effects, position,
+   and photo in place. Save a setup before experimenting with another layout.
+4. Click the menu bar icon for **Quick Controls** (show, hide, switch setups);
+   right-click it for the full menu. In the Arras window, use **Decorations**
+   for seasonal effects and **Settings** for app behavior, backups, and
+   **Privacy** capture and presence controls. Capture exclusion is a
    compatibility request; hide widgets manually before sharing if they must stay
    private.
 

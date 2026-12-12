@@ -1501,6 +1501,10 @@ class PhotoManager: ObservableObject {
         }
     }
 
+    /// Shows or hides a specific set of widgets in one commit (used by Reference boards).
+    @discardableResult
+    func setPhotosVisible(_ ids: Set<UUID>, _ visible: Bool) -> Bool { setVisibility(ids, to: visible) }
+
     @discardableResult
     func toggleVisibility(_ id: UUID) -> Bool {
         guard let index = photos.firstIndex(where: { $0.id == id }) else { return false }
@@ -2597,18 +2601,42 @@ class PhotoManager: ObservableObject {
         let cacheKey = "\(sourceName)@\(Int(size))@\(referenceKey)" as NSString
         if let cached = thumbnailCache.object(forKey: cacheKey) { return cached }
 
-        // UI thumbnails need one small still, never a decoded animation or a player.
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        guard let sourceImage = editedStill(for: item, sourceName: sourceName, maxPixel: max(1, Int(size * scale))) else {
+            return nil
+        }
+        return squareThumbnail(sourceImage, size: size, scale: scale, cacheKey: cacheKey)
+    }
+
+    /// The photo at its own proportions with reference edits applied, for the study tools.
+    /// Thumbnails are letterboxed squares, which would put the grid, measurements and value
+    /// studies over transparent bars.
+    func studyImage(for item: PhotoItem, maxPixel: Int) -> NSImage? {
+        let sourceName = item.spaceImageFilenames.isEmpty ? item.filename
+            : item.spaceImageFilenames[safe: item.folderImageIndex] ?? item.spaceImageFilenames.first ?? item.filename
+        guard Self.isManagedMediaFilename(sourceName) else { return nil }
+        let cacheKey = "study:\(sourceName)@\(maxPixel)@\(item.reference.renderKey)" as NSString
+        if let cached = thumbnailCache.object(forKey: cacheKey) { return cached }
+        guard let image = editedStill(for: item, sourceName: sourceName, maxPixel: maxPixel),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let result = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        thumbnailCache.setObject(result, forKey: cacheKey, cost: cg.bytesPerRow * cg.height)
+        return result
+    }
+
+    /// One decoded still for a library item, at most `maxPixel` on its long side, with
+    /// reference edits applied. Never decodes an animation or starts a player.
+    private func editedStill(for item: PhotoItem, sourceName: String, maxPixel: Int) -> NSImage? {
         let media = item.photosLibraryAssets.first(where: { $0.managedFilename == sourceName })?.media
             ?? (item.filename == sourceName ? item.media : .still)
         let primaryURL = storageDir.appendingPathComponent(sourceName)
         let previewURL = media.posterFilename.flatMap { Self.isManagedMediaFilename($0) ? storageDir.appendingPathComponent($0) : nil } ?? primaryURL
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
         let image: NSImage?
         if let source = CGImageSourceCreateWithURL(previewURL as CFURL, nil),
            let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                kCGImageSourceCreateThumbnailFromImageAlways: true,
                kCGImageSourceCreateThumbnailWithTransform: true,
-               kCGImageSourceThumbnailMaxPixelSize: max(1, Int(size * scale)),
+               kCGImageSourceThumbnailMaxPixelSize: maxPixel,
                kCGImageSourceShouldCacheImmediately: true
            ] as CFDictionary) {
             image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
@@ -2618,10 +2646,12 @@ class PhotoManager: ObservableObject {
             image = nil
         }
 
-        guard let image, let sourceImage = PhotoReferenceRenderer.image(image, settings: item.reference), sourceImage.size.width > 0, sourceImage.size.height > 0 else {
-            return nil
-        }
+        guard let image, let edited = PhotoReferenceRenderer.image(image, settings: item.reference),
+              edited.size.width > 0, edited.size.height > 0 else { return nil }
+        return edited
+    }
 
+    private func squareThumbnail(_ sourceImage: NSImage, size: CGFloat, scale: CGFloat, cacheKey: NSString) -> NSImage? {
         // Render into a real bitmap rather than returning an
         // NSImage(size:flipped:drawingHandler:).
         //

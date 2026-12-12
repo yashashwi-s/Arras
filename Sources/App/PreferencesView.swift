@@ -15,8 +15,7 @@ struct PreferencesView: View {
     @ObservedObject private var setupAutomation = SetupAutomationController.shared
     @State private var savedSetupsList: [SavedDesktopSetup] = []
     @State private var showingProSheet = false
-    @State private var showingCreditsSheet = false
-    @State private var showingSharedFramesSheet = false
+    @State private var showingReferenceSheet = false
     #endif
 
     @AppStorage(RemovalConfirmation.skipSettingsKey, store: RemovalConfirmation.preferenceStore) private var skipRemovalConfirmation = false
@@ -38,87 +37,84 @@ struct PreferencesView: View {
     @AppStorage("backup.archivalQuality") private var archivalQuality = false
     @AppStorage("backup.applySettingsOnImport") private var applySettingsOnImport = false
 
+    private enum Topic: String, CaseIterable {
+        case general = "General", controls = "Controls", backup = "Backup", privacy = "Privacy"
+        #if ARRAS_APP_STORE
+        case pro = "Pro"
+        #endif
+        case about = "About"
+    }
+
+    @State private var topic: Topic = .general
+
     var body: some View {
-        ScrollViewReader { proxy in
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Settings").font(.system(size: 19, weight: .semibold))
+                .padding(.horizontal, 18).frame(height: 51)
+            Picker("Settings", selection: $topic) {
+                ForEach(Topic.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 18)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Make Arras work your way").font(.title3.weight(.semibold))
-                        caption("These settings apply across your desktops. Edit individual photos from the Photos tab.")
-                    }
-                    general
-                    #if ARRAS_APP_STORE
-                    smartSetupsSection.id("smart-setups")
-                    proSection.id("arras-pro")
-                    #endif
-                    positioning
-                    shortcut
-                    #if ARRAS_APP_STORE
-                    updates.id("updates")
-                    #else
-                    updates.id("updates")
-                        .accessibilityIdentifier("settings-updates")
-                    #endif
-                    backup
-                    menuBarSection
-                    HStack {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch topic {
+                    case .general:
+                        general
+                        menuBarSection
+                    case .controls:
+                        positioning
+                        shortcut
                         #if ARRAS_APP_STORE
-                        Text("\(Constants.appName) \(Constants.version) · Mac App Store").foregroundStyle(.secondary)
-                            .accessibilityIdentifier("preferences-version")
-                        #else
-                        Text("\(Constants.appName) \(Constants.version) · GitHub (Final)").foregroundStyle(.secondary)
-                            .accessibilityIdentifier("preferences-version")
+                        smartSetupsSection
                         #endif
-                        Spacer()
-                        Link(destination: Constants.repositoryURL) {
-                            HStack(spacing: 6) {
-                                Label("Star on GitHub", systemImage: "star")
-                                if let repositoryStars {
-                                    Text(repositoryStars.formatted()).monospacedDigit()
-                                }
-                            }
-                        }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .accessibilityLabel(repositoryStars.map { "Star on GitHub, \($0) stars" } ?? "Star on GitHub")
-                            .accessibilityHint("Opens the Arras repository in your browser")
+                    case .backup:
+                        backup
+                    case .privacy:
+                        PrivacyView(manager: manager, onMenuUpdate: onMenuUpdate)
+                    #if ARRAS_APP_STORE
+                    case .pro:
+                        proSection
+                    #endif
+                    case .about:
+                        updates.accessibilityIdentifier("settings-updates")
+                        aboutLinks
                     }
-                    .font(.system(size: 11))
                 }
-                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
             }
-            .onAppear {
-                isPresented = true
-                #if ARRAS_APP_STORE
-                reloadSavedSetups()
-                #endif
-                revealRequestedSection(using: proxy)
-            }
-            .onDisappear { isPresented = false }
-            .task(id: StarsRefreshID(tab: navigation.selection, focus: starsFocusRequest)) {
-                // Hosted view tests must not create third-party network traffic.
-                guard navigation.selection == .preferences, !PhotoManager.isUnitTestHost else { return }
-                let count = await RepositoryStarsStore.shared.count()
-                guard !Task.isCancelled else { return }
-                repositoryStars = count
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-                // The managed Settings window is retained when closed. Focus
-                // also refreshes its cached count when it reopens on this tab.
-                guard navigation.selection == .preferences,
-                      let window = note.object as? NSWindow,
-                      window === AppDelegate.current?.settingsWindow else { return }
-                starsFocusRequest = UUID()
-            }
-            .onChange(of: navigation.updatesRequest) { _, _ in
-                if isPresented { revealRequestedSection(using: proxy) }
-            }
-            #if ARRAS_APP_STORE
-            .onChange(of: navigation.proRequest) { _, _ in
-                if isPresented { revealRequestedSection(using: proxy) }
-            }
-            #endif
+            .id(topic)
         }
+        .onAppear {
+            isPresented = true
+            #if ARRAS_APP_STORE
+            reloadSavedSetups()
+            #endif
+            revealRequestedSection()
+        }
+        .onDisappear { isPresented = false }
+        .task(id: StarsRefreshID(tab: navigation.selection, focus: starsFocusRequest)) {
+            // Hosted view tests must not create third-party network traffic.
+            guard navigation.selection == .preferences, !PhotoManager.isUnitTestHost else { return }
+            let count = await RepositoryStarsStore.shared.count()
+            guard !Task.isCancelled else { return }
+            repositoryStars = count
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            // The managed Settings window is retained when closed. Focus
+            // also refreshes its cached count when it reopens on this tab.
+            guard navigation.selection == .preferences,
+                  let window = note.object as? NSWindow,
+                  window === AppDelegate.current?.settingsWindow else { return }
+            starsFocusRequest = UUID()
+        }
+        .onChange(of: navigation.updatesRequest) { _, _ in
+            if isPresented { revealRequestedSection() }
+        }
+        #if ARRAS_APP_STORE
+        .onChange(of: navigation.proRequest) { _, _ in
+            if isPresented { revealRequestedSection() }
+        }
+        #endif
         .disclosureGroupStyle(FullRowDisclosureStyle())
         .sheet(isPresented: $showingSetups) {
             SavedSetupsView(manager: manager, onChange: {
@@ -141,24 +137,45 @@ struct PreferencesView: View {
                 }
             )
         }
-        .sheet(isPresented: $showingCreditsSheet) {
-            CreditsConsentSheet(store: proStore)
-        }
-        .sheet(isPresented: $showingSharedFramesSheet) {
-            SharedFramesView(proStore: proStore, showsDismissFooter: true)
-        }
+        .sheet(isPresented: $showingReferenceSheet) { ReferenceUpgradeSheet(store: proStore) }
         #endif
     }
 
-    private func revealRequestedSection(using proxy: ScrollViewProxy) {
+    private var aboutLinks: some View {
+        HStack {
+            #if ARRAS_APP_STORE
+            Text("\(Constants.appName) \(Constants.version) · Mac App Store").foregroundStyle(.secondary)
+                .accessibilityIdentifier("preferences-version")
+            #else
+            Text("\(Constants.appName) \(Constants.version) · GitHub (Final)").foregroundStyle(.secondary)
+                .accessibilityIdentifier("preferences-version")
+            #endif
+            Spacer()
+            Link(destination: Constants.repositoryURL) {
+                HStack(spacing: 6) {
+                    Label("Star on GitHub", systemImage: "star")
+                    if let repositoryStars {
+                        Text(repositoryStars.formatted()).monospacedDigit()
+                    }
+                }
+            }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel(repositoryStars.map { "Star on GitHub, \($0) stars" } ?? "Star on GitHub")
+                .accessibilityHint("Opens the Arras repository in your browser")
+        }
+        .font(.system(size: 11))
+    }
+
+    private func revealRequestedSection() {
         if navigation.updatesRequest != nil {
-            proxy.scrollTo("updates", anchor: .top)
+            topic = .about
             navigation.updatesRequest = nil
             return
         }
         #if ARRAS_APP_STORE
         if navigation.proRequest != nil {
-            proxy.scrollTo("arras-pro", anchor: .top)
+            topic = .pro
             navigation.proRequest = nil
         }
         #endif
@@ -174,10 +191,10 @@ struct PreferencesView: View {
             ))
             .accessibilityHint("Starts \(Constants.appName) automatically when you log in")
 
-            Toggle("Confirm removal in Settings", isOn: Binding(
+            Toggle("Confirm before removing widgets", isOn: Binding(
                 get: { !skipRemovalConfirmation }, set: { skipRemovalConfirmation = !$0 }
             ))
-            .help("Menu-bar removal always asks for confirmation.")
+            .help("Applies in the Arras window. Removing from the menu bar always asks.")
 
         }
     }
@@ -203,18 +220,24 @@ struct PreferencesView: View {
             if proStore.isEarlyBuyer {
                 Text(ArrasProStore.earlyBuyerQuietMessage)
                     .font(.subheadline.weight(.medium))
-                caption("Includes \(proStore.creditsBalance) credits for upcoming AI features.")
+            } else if proStore.hasPurchasedReference {
+                Text("Arras Pro with Reference is unlocked on this Mac.")
+                    .font(.subheadline.weight(.medium))
+            } else if proStore.proIncludesReference {
+                Text("Arras Pro is unlocked on this Mac.")
+                    .font(.subheadline.weight(.medium))
+                caption("The Reference study tools, boards and Arras on iPad are included because you bought Pro before Reference was added.")
             } else if proStore.hasPurchasedPro {
                 Text("Arras Pro is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
-                if proStore.creditsBalance > 0 {
-                    caption("Includes \(proStore.creditsBalance) starter credits for upcoming AI tools.")
-                }
+                caption("Add the Reference study tools, boards and Arras on iPad for \(proStore.referenceOfferDisplayPrice).")
+                Button("Add Reference…") { showingReferenceSheet = true }
+                    .controlSize(.small)
             } else if proStore.isLocalBuildUnlocked {
                 Text("Arras Pro is unlocked in this local build.")
                     .font(.subheadline.weight(.medium))
             } else {
-                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)) with 4 starter credits.")
+                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)).")
                 HStack(spacing: 8) {
                     Button("Unlock Pro, \(proStore.proDisplayPrice)") {
                         showingProSheet = true
@@ -232,25 +255,6 @@ struct PreferencesView: View {
                     .buttonStyle(.link)
                     .font(.caption)
                 }
-            }
-
-            Divider().padding(.vertical, 2)
-
-            DisclosureGroup("Upcoming in later releases") {
-                VStack(alignment: .leading, spacing: 8) {
-                    caption("AI rescue & motion Credits (Living Portrait, Restore & Colorize, Smart Edge Uncrop, Clean Distraction) and Shared Frames are planned for later releases. You can review their privacy and sharing controls here.")
-                    HStack(spacing: 8) {
-                        Button("AI Credits & Tools…") {
-                            showingCreditsSheet = true
-                        }
-                        .controlSize(.small)
-                        Button("Shared Frames…") {
-                            showingSharedFramesSheet = true
-                        }
-                        .controlSize(.small)
-                    }
-                }
-                .padding(.top, 4)
             }
         }
     }
@@ -313,7 +317,7 @@ struct PreferencesView: View {
             caption("Quick access to clipboard images, screen capture, PDF pages and slideshows.")
             VStack(alignment: .leading, spacing: 12) {
                 Text("Show in the Arras menu").font(.subheadline.weight(.medium))
-                caption("Turn on a command here, then open Arras in the menu bar. Photo import commands appear under Add.")
+                caption("Right-click Arras in the menu bar to see these. A regular click opens Quick Controls.")
 
                 ForEach(MenuBarCustomization.Item.allCases) { item in
                     Toggle(isOn: Binding(

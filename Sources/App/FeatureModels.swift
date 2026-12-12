@@ -156,7 +156,7 @@ enum FilmStockKind: String, Codable, CaseIterable, Identifiable {
         case .wideInstant: ("Wide Instant", "Wide landscape instant stock with matte cream border.")
         case .halfFramePair: ("Half-frame pair", "Two side-by-side 35mm half frames on one strip.")
         case .photoBoothStrip: ("Photo-booth strip", "Four-photo vertical strip with classic booth framing.")
-        case .expiredFilm: ("Expired film", "Faded colour cast with warm edge light leaks.")
+        case .expiredFilm: ("Expired film", "Faded color cast with warm edge light leaks.")
         }
     }
 }
@@ -240,6 +240,8 @@ struct FilmLabSettings: Codable, Equatable {
 
 enum DesktopDecorationKind: String, Codable, CaseIterable, Identifiable {
     case none, snow, stringLights, diwaliDiyas, holiColourDust, halloweenCobwebs, springPetals, autumnLeaves, monsoonRain
+    // Appended, never reordered: the raw values are persisted and the scene seed uses the case order.
+    case fireflies, newYearConfetti, christmasBaubles, ramadanLanterns
     var id: String { rawValue }
     var requiresPro: Bool { self != .none }
     var displayName: String { metadata.name }
@@ -251,11 +253,15 @@ enum DesktopDecorationKind: String, Codable, CaseIterable, Identifiable {
         case .snow: ("Snow", "Falls across the desktop, settles on top of frames, brushes off with the pointer, and melts gently.")
         case .stringLights: ("String lights", "Festive lights draped across the top edge of your frames.")
         case .diwaliDiyas: ("Diwali diyas", "Warm flickering clay diyas resting along frame ledges.")
-        case .holiColourDust: ("Holi colour dust", "Soft drifting clouds of festival colour powder.")
+        case .holiColourDust: ("Holi color dust", "Soft drifting clouds of festival color powder.")
         case .halloweenCobwebs: ("Halloween cobwebs", "Corner cobwebs on frames with a swinging spider.")
         case .springPetals: ("Spring petals", "Soft petals drifting slowly across the desktop.")
         case .autumnLeaves: ("Autumn leaves", "Falling autumn leaves that collect along the top edges of frames.")
         case .monsoonRain: ("Monsoon rain", "Monsoon rain streaking softly down the glass over each photo.")
+        case .fireflies: ("Fireflies", "Fireflies drifting between your frames, glowing softly as they wander.")
+        case .newYearConfetti: ("New Year confetti", "Metallic confetti tumbling down the desktop, with a little resting on your frames.")
+        case .christmasBaubles: ("Christmas baubles", "Glass baubles hanging beneath your frames on ribbons, swaying and catching the light.")
+        case .ramadanLanterns: ("Ramadan lanterns", "Glowing lanterns, crescent moons and stars hanging beneath your frames.")
         }
     }
 }
@@ -266,7 +272,7 @@ enum StringLightsMode: String, Codable, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .warm: "Warm"
-        case .multicolour: "Multicolour"
+        case .multicolour: "Multicolor"
         case .twinkle: "Twinkle"
         case .chase: "Chase"
         }
@@ -453,8 +459,8 @@ enum CreditsToolKind: String, Codable, CaseIterable, Identifiable {
     private var metadata: (name: String, cost: Int, symbol: String, summary: String) {
         switch self {
         case .livingPortrait: ("Living Portrait", 2, "sparkles", "Turns a still portrait into a subtle 4-second muted loop with gentle breathing, a blink, or hair and fur in a breeze.")
-        case .restoreHeirloom: ("Restore & Colorize", 2, "wand.and.stars", "Repairs scratches, blur, and fading on old family photos and optionally restores natural colour while keeping your original.")
-        case .smartUncrop: ("Smart Edge Uncrop", 1, "arrow.up.left.and.arrow.down.right", "Gently extends tight photo edges so a favourite shot fits a desktop frame or collage without cropping faces.")
+        case .restoreHeirloom: ("Restore & Colorize", 2, "wand.and.stars", "Repairs scratches, blur, and fading on old family photos and optionally restores natural color while keeping your original.")
+        case .smartUncrop: ("Smart Edge Uncrop", 1, "arrow.up.left.and.arrow.down.right", "Gently extends tight photo edges so a favorite shot fits a desktop frame or collage without cropping faces.")
         case .cleanDistraction: ("Clean Distraction", 1, "eraser", "Removes a stray sign, cable, or background photobomber from a photo while preserving the original file.")
         }
     }
@@ -474,7 +480,7 @@ enum ArrasProFeature: String, Identifiable, CaseIterable {
         case .filmLab: ("Film Lab", "Instant, half-frame, photo-booth and expired film stocks that develop in real time with optional handwritten chin captions.")
         case .hangingFrames: ("Hanging Frames", "Hang photos with nail and string, washi tape, pushpins, fridge magnets or bulldog clips that swing when dragged and released.")
         case .frameMaterials: ("Frame Materials", "Walnut, brass, gallery white, film-negative strip, postage stamp and torn paper frames.")
-        case .googlyEyesStyles: ("Googly Eyes Styles", "Adjust eye size and iris colour, or switch to sleepy blink, cross-eyed and eyes that watch each other.")
+        case .googlyEyesStyles: ("Googly Eyes Styles", "Adjust eye size and iris color, or switch to sleepy blink, cross-eyed and eyes that watch each other.")
         case .subjectCutoutAndParallax: ("Cutout Stickers & 3D Depth", "Lift pets, people or objects on device into floating desktop stickers or 3D depth parallax frames.")
         case .backNotes: ("Back-of-Photo Notes", "Flip any photo frame over to write a date, place and memory note on the back.")
         case .smartSetups: ("Smart Setup Switching", "Automatically switch saved desktop setups for Light and Dark appearance, daytime and evening, or macOS Focus modes.")

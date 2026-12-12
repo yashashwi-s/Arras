@@ -63,9 +63,20 @@ extension Notification.Name {
 }
 #endif
 
+/// Which part of the inspector the workspace editor shows inline. The editor owns the
+/// header, preview and navigation; the inspector contributes only its controls, so the
+/// same bindings, detections and Pro previews serve both presentations.
+enum FrameInspectorEmbed: Hashable {
+    case adjust
+    #if ARRAS_APP_STORE
+    case effect(EffectCategory)
+    #endif
+}
+
 struct FrameInspector: View {
     let item: PhotoItem
     @ObservedObject var manager: PhotoManager
+    var embed: FrameInspectorEmbed? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if ARRAS_APP_STORE
@@ -93,6 +104,7 @@ struct FrameInspector: View {
     }
     @State private var selectedTab: FrameInspectorTab
     @State private var selectedEffectCategory: EffectCategory
+    @State private var browsingEffects = false
     @State private var proPreviewRequest: ProPreviewRequest?
     @State private var faceDetectionState: FaceDetectionState = .idle
     @State private var faceDetectionKey: String?
@@ -101,9 +113,13 @@ struct FrameInspector: View {
     @State private var detectedCutout: SubjectCutoutResult?
     @ObservedObject private var proStore = ArrasProStore.shared
 
-    init(item: PhotoItem, manager: PhotoManager, initialTab: FrameInspectorTab? = nil) {
+    init(item: PhotoItem, manager: PhotoManager, initialTab: FrameInspectorTab? = nil,
+         initialEffect: EffectCategory? = nil, embed: FrameInspectorEmbed? = nil) {
         self.item = item
         self.manager = manager
+        self.embed = embed
+        var initialEffect = initialEffect
+        if case .effect(let category) = embed { initialEffect = category }
         let current = manager.photos.first { $0.id == item.id } ?? item
         let firstActive = EffectCategory.firstActive(in: current)
         let resolved: FrameInspectorTab
@@ -115,7 +131,7 @@ struct FrameInspector: View {
             resolved = .looks
         }
         _selectedTab = State(initialValue: resolved)
-        _selectedEffectCategory = State(initialValue: firstActive ?? .googlyEyes)
+        _selectedEffectCategory = State(initialValue: initialEffect ?? firstActive ?? .googlyEyes)
     }
     #else
     @State private var showingAdjustments = false
@@ -129,6 +145,110 @@ struct FrameInspector: View {
     }
 
     var body: some View {
+        Group {
+            if let embed {
+                embeddedControls(embed)
+            } else {
+                sheetLayout
+            }
+        }
+        #if ARRAS_APP_STORE
+        .onAppear {
+            if selectedTab == .effects || embed != nil {
+                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .effects {
+                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
+            }
+        }
+        // The top preview needs detections on every tab, not only while Effects is open.
+        // Both runs return early once their key is already resolved.
+        .task(id: live.googlyEyes?.isEnabled == true ? effectDetectionKey : "") {
+            if live.googlyEyes?.isEnabled == true { await runGooglyEyesDetection() }
+        }
+        .task(id: live.subjectEffect?.isActive == true ? subjectDetectionTaskKey : "") {
+            if live.subjectEffect?.isActive == true { await runSubjectCutoutDetection() }
+        }
+        #endif
+        .alert(
+            "Reset Appearance?",
+            isPresented: $showingResetConfirmation
+        ) {
+            Button("Reset Appearance", role: .destructive) {
+                manager.applyPreset(live.id, .minimal)
+                #if ARRAS_APP_STORE
+                manager.setGooglyEyes(live.id, nil)
+                manager.setFrameMaterial(live.id, .none)
+                manager.setHangingFrame(live.id, nil)
+                manager.setFilmLab(live.id, nil)
+                manager.setSubjectEffect(live.id, nil)
+                manager.setBackNote(live.id, nil)
+                #endif
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            #if ARRAS_APP_STORE
+            Text("All shape, shadow, mat, border, fade, tilt, and 2.6 effect settings (Googly Eyes, Cutout & 3D Depth, Frame Material, Hanging Frame, Film Lab, and Back Note) will return to the Plain preset.")
+            #else
+            Text("All shape, shadow, mat, border, fade and tilt changes will return to the Plain preset.")
+            #endif
+        }
+        #if ARRAS_APP_STORE
+        .sheet(item: $proPreviewRequest) { request in
+            ProUpgradeSheet(
+                feature: request.feature,
+                store: proStore,
+                onUnlocked: {
+                    request.onUnlocked()
+                    manager.refreshAllLiveAppearancesForProAccessChange()
+                }
+            ) {
+                VStack(spacing: 8) {
+                    appearancePreview(
+                        request.previewPhoto,
+                        size: NSSize(width: 360, height: 150),
+                        allowProPreview: true
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    Text("Live preview on \(manager.label(for: live)).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func embeddedControls(_ embed: FrameInspectorEmbed) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch embed {
+            case .adjust:
+                basics
+                Divider().padding(.vertical, 2)
+                advanced
+                HStack {
+                    Spacer()
+                    Button("Reset Appearance…") { showingResetConfirmation = true }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("frame-reset")
+                }
+            #if ARRAS_APP_STORE
+            case .effect:
+                effectControls
+            #endif
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("frame-inspector-controls")
+    }
+
+    private var sheetLayout: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Appearance")
@@ -149,13 +269,11 @@ struct FrameInspector: View {
 
             Divider()
 
-            appearancePreview(live, size: NSSize(width: 500, height: 164))
+            appearancePreview(live, size: NSSize(width: 460, height: 120))
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
                 .background(Color(nsColor: .underPageBackgroundColor))
                 .accessibilityLabel("Live appearance preview")
-            Text("Changes appear on your desktop as you edit.")
-                .font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 20).padding(.vertical, 8)
+            Spacer().frame(height: 8)
             #if ARRAS_APP_STORE
             Picker("Appearance controls", selection: $selectedTab) {
                 Text("Looks").tag(FrameInspectorTab.looks)
@@ -226,79 +344,10 @@ struct FrameInspector: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
         }
-        .frame(width: 560, height: Constants.editorHeight(670))
+        .frame(width: 522, height: Constants.editorHeight(508))
         .focusSection()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("frame-inspector")
-        #if ARRAS_APP_STORE
-        .onAppear {
-            if selectedTab == .effects {
-                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
-            }
-        }
-        .onChange(of: selectedTab) { _, newTab in
-            if newTab == .effects {
-                UserDefaults.standard.set(true, forKey: "arras.26.whatsNewDismissed")
-            }
-        }
-        // The top preview needs detections on every tab, not only while Effects is open.
-        // Both runs return early once their key is already resolved.
-        .task(id: live.googlyEyes?.isEnabled == true ? effectDetectionKey : "") {
-            if live.googlyEyes?.isEnabled == true { await runGooglyEyesDetection() }
-        }
-        .task(id: live.subjectEffect?.isActive == true ? subjectDetectionTaskKey : "") {
-            if live.subjectEffect?.isActive == true { await runSubjectCutoutDetection() }
-        }
-        #endif
-        .alert(
-            "Reset Appearance?",
-            isPresented: $showingResetConfirmation
-        ) {
-            Button("Reset Appearance", role: .destructive) {
-                manager.applyPreset(live.id, .minimal)
-                #if ARRAS_APP_STORE
-                manager.setGooglyEyes(live.id, nil)
-                manager.setFrameMaterial(live.id, .none)
-                manager.setHangingFrame(live.id, nil)
-                manager.setFilmLab(live.id, nil)
-                manager.setSubjectEffect(live.id, nil)
-                manager.setBackNote(live.id, nil)
-                #endif
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            #if ARRAS_APP_STORE
-            Text("All shape, shadow, mat, border, fade, tilt, and 2.6 effect settings (Googly Eyes, Cutout & 3D Depth, Frame Material, Hanging Frame, Film Lab, and Back Note) will return to the Plain preset.")
-            #else
-            Text("All shape, shadow, mat, border, fade and tilt changes will return to the Plain preset.")
-            #endif
-        }
-        #if ARRAS_APP_STORE
-        .sheet(item: $proPreviewRequest) { request in
-            ProUpgradeSheet(
-                feature: request.feature,
-                store: proStore,
-                onUnlocked: {
-                    request.onUnlocked()
-                    manager.refreshAllLiveAppearancesForProAccessChange()
-                }
-            ) {
-                VStack(spacing: 8) {
-                    appearancePreview(
-                        request.previewPhoto,
-                        size: NSSize(width: 360, height: 150),
-                        allowProPreview: true
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                    Text("Live preview on \(manager.label(for: live)).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        #endif
         .onExitCommand { dismiss() }
     }
 
@@ -436,7 +485,7 @@ struct FrameInspector: View {
             .frame(width: 42, height: 22)
             .opacity(live.matWidth > 0 ? 1 : 0.25)
             .disabled(live.matWidth == 0)
-            .accessibilityLabel("Mat colour")
+            .accessibilityLabel("Mat color")
         }
 
         SettingRow("Border", value: live.borderWidth > 0 ? String(format: "%.1f", live.borderWidth) : "Off") {
@@ -456,7 +505,7 @@ struct FrameInspector: View {
             .frame(width: 42, height: 22)
             .opacity(live.borderWidth > 0 ? 1 : 0.25)
             .disabled(live.borderWidth == 0)
-            .accessibilityLabel("Border colour")
+            .accessibilityLabel("Border color")
         }
     }
 
@@ -520,7 +569,7 @@ struct FrameInspector: View {
             .disabled(live.borderWidth == 0)
             .accessibilityLabel("Gradient border")
             .accessibilityValue(live.borderGradientEnabled ? "On" : "Off")
-            .help("Sweeps from the border colour to a second colour instead of one flat colour")
+            .help("Sweeps from the border color to a second color instead of one flat color")
             Spacer()
         } accessory: {
             ColorPicker("", selection: Binding(
@@ -533,7 +582,7 @@ struct FrameInspector: View {
             .frame(width: 42, height: 22)
             .opacity(live.borderGradientEnabled ? 1 : 0.25)
             .disabled(!live.borderGradientEnabled)
-            .accessibilityLabel("Second border colour")
+            .accessibilityLabel("Second border color")
         }
 
         SettingRow("Soft Vignette", value: live.vignetteEnabled ? "On" : "Off") {
@@ -570,15 +619,32 @@ struct FrameInspector: View {
 
     @ViewBuilder
     private var appStoreEffectsSection: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-            ForEach(EffectCategory.allCases) { category in
-                effectCategoryCard(category)
+        HStack {
+            Picker("Effect", selection: $selectedEffectCategory) {
+                ForEach(EffectCategory.allCases) { Text($0.title).tag($0) }
+            }
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { browsingEffects.toggle() }
+            } label: {
+                Label(browsingEffects ? "Hide Gallery" : "Gallery", systemImage: "square.grid.2x2")
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selectedEffectCategory)
+        if browsingEffects {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                ForEach(EffectCategory.allCases) { category in
+                    effectCategoryCard(category)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selectedEffectCategory)
+        }
 
         Divider().padding(.vertical, 2)
 
+        effectControls
+    }
+
+    @ViewBuilder
+    private var effectControls: some View {
         Group {
             switch selectedEffectCategory {
             case .googlyEyes:
@@ -617,6 +683,7 @@ struct FrameInspector: View {
         return Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                 selectedEffectCategory = category
+                browsingEffects = false
             }
         } label: {
             HStack(alignment: .center, spacing: 10) {
@@ -1139,9 +1206,9 @@ struct FrameInspector: View {
                             ))
                             .labelsHidden()
                             .frame(width: 42, height: 22)
-                            .accessibilityLabel("Googly eye iris colour")
+                            .accessibilityLabel("Googly eye iris color")
                         } else {
-                            Button("Custom Iris Colour…") {
+                            Button("Custom Iris Color…") {
                                 var preview = live
                                 var previewGoogly = current
                                 previewGoogly.isEnabled = true

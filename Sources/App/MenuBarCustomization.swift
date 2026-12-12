@@ -40,7 +40,7 @@ final class MenuBarCustomization: ObservableObject {
             case .pdfPage: return "Place a page of a PDF on the desktop"
             case .addSpace: return "Create a slideshow of photos"
             case .toggleAll: return "Clear the desktop and bring it back"
-            case .privacy: return "Screen sharing and fullscreen behaviour"
+            case .privacy: return "Screen sharing and fullscreen behavior"
             }
         }
 

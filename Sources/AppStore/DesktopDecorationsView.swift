@@ -12,7 +12,7 @@ struct DesktopDecorationsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    private let columns = [GridItem(.adaptive(minimum: 168, maximum: 260), spacing: 10)]
+    private let columns = [GridItem(.adaptive(minimum: 126, maximum: 220), spacing: 10)]
 
     @MainActor
     init(
@@ -28,12 +28,15 @@ struct DesktopDecorationsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(DesktopDecorationKind.allCases) { decorationCard(for: $0) }
+        VStack(alignment: .leading, spacing: 10) {
+            if controller.activeDecoration == .none {
+                Text("Choose a decoration for your desktop. It pauses when your photos are covered.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(controller.activeDecoration.displayName).fontWeight(.semibold)
+                Text(controller.activeDecoration.detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: controller.activeDecoration)
-
             if controller.activeDecoration == .stringLights {
                 HStack(spacing: 10) {
                     Text("Style").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -67,6 +70,15 @@ struct DesktopDecorationsView: View {
                 Text("Low power mode is active. Motion steps down to save battery.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(DesktopDecorationKind.allCases.filter { $0 != .none }) {
+                        decorationCard(for: $0)
+                    }
+                }
+                .padding(3)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: controller.activeDecoration)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-decorations-view")
@@ -77,31 +89,41 @@ struct DesktopDecorationsView: View {
         let unlocked = kind == .none || hasAccess(kind)
         let free = kind == .none ? nil : freeBadge(kind)
         let showsPro = !unlocked
-        let card = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let swatch = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let swatch = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         return Button {
-            if unlocked { controller.activeDecoration = kind } else { onRequestProPreview(kind) }
+            if unlocked { controller.setActiveDecoration(kind) } else { onRequestProPreview(kind) }
         } label: {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 6) {
                 DecorationPreviewSwatch(kind: kind, stringLightsMode: controller.stringLightsMode)
-                    .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84).clipShape(swatch)
-                    .overlay(swatch.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                    .frame(maxWidth: .infinity, minHeight: 82, maxHeight: 82)
+                    .clipShape(swatch)
+                    .overlay {
+                        if selected { swatch.stroke(Color.accentColor, lineWidth: 2).padding(-2) }
+                        else { swatch.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.34 : 0.11)) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        Group {
+                            if selected {
+                                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, Color.accentColor).font(.system(size: 17))
+                            } else if let free {
+                                FreeItemBadge(text: free).background(.black.opacity(0.62), in: Capsule())
+                            } else if showsPro {
+                                ProBadge().background(.black.opacity(0.62), in: Capsule())
+                            }
+                        }
+                        // Badges sit on artwork that ranges from snow-white to night sky, so
+                        // they carry their own dark backing instead of following the window.
+                        .environment(\.colorScheme, .dark)
+                        .padding(6)
+                    }
                     .accessibilityHidden(true)
-                HStack(spacing: 4) {
-                    Text(kind.displayName).font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if let free { FreeItemBadge(text: free).accessibilityHidden(true) }
-                    else if showsPro { ProBadge().accessibilityHidden(true) }
-                }
-                Text(kind.detail)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(3).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                Text(kind.displayName).font(.callout.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    .lineLimit(1).minimumScaleFactor(0.88)
             }
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor).opacity(0.6), in: card)
-            .overlay(card.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.34 : 0.16), lineWidth: selected ? 1.5 : 1.0))
-            .contentShape(card)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(kind.detail)
@@ -115,7 +137,7 @@ struct DesktopDecorationsView: View {
 
 // MARK: - Drawn Vector Preview Swatches
 
-private struct DecorationPreviewSwatch: View {
+struct DecorationPreviewSwatch: View {
     let kind: DesktopDecorationKind
     let stringLightsMode: StringLightsMode
 
@@ -159,7 +181,7 @@ private struct DecorationPreviewSwatch: View {
             case .diwaliDiyas:
                 let f = miniFrame(&ctx, s, Self.rgb(0.96, 0.78, 0.42, 0.55)), y = f.maxY - 1
                 for x in [f.minX + f.width * 0.28, f.maxX - f.width * 0.28] {
-                    dot(&ctx, Self.pt(x, y - 8), 11, color: Self.rgb(1, 0.72, 0.20, 0.36))
+                    glow(&ctx, Self.pt(x, y - 8), 12, color: Self.rgb(1, 0.72, 0.20, 0.55))
                     fill(&ctx, Self.rgb(0.76, 0.36, 0.18)) { $0.move(to: Self.pt(x - 7, y - 4)); $0.addQuadCurve(to: Self.pt(x + 7, y - 4), control: Self.pt(x, y + 3)) }
                     fill(&ctx, Self.rgb(1, 0.84, 0.30)) {
                         $0.move(to: Self.pt(x, y - 4)); $0.addQuadCurve(to: Self.pt(x, y - 13), control: Self.pt(x - 3.5, y - 8))
@@ -215,6 +237,55 @@ private struct DecorationPreviewSwatch: View {
                     dot(&ctx, p, r, ry: r * 1.25, color: .white.opacity(0.58))
                     dot(&ctx, Self.pt(p.x - r * 0.45 + 0.7, p.y - r * 0.7 + 0.7), 0.7, color: .white.opacity(0.95))
                 }
+            case .fireflies:
+                miniFrame(&ctx, s, .white.opacity(0.30))
+                for (fx, fy, r) in [(0.16, 0.30, 7.0), (0.30, 0.78, 5.5), (0.50, 0.14, 6.0), (0.78, 0.22, 7.5), (0.86, 0.70, 5.5), (0.64, 0.86, 6.5), (0.10, 0.62, 4.5)] as [(CGFloat, CGFloat, CGFloat)] {
+                    let c = Self.pt(s.width * fx, s.height * fy)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                             with: .radialGradient(Gradient(colors: [Self.rgb(0.95, 1, 0.55, 0.9), Self.rgb(0.75, 0.95, 0.25, 0.25), .clear]), center: c, startRadius: 0, endRadius: r))
+                    dot(&ctx, c, 1.1, color: Self.rgb(1, 1, 0.85))
+                }
+            case .newYearConfetti:
+                let f = miniFrame(&ctx, s, .white.opacity(0.40))
+                let gold = Self.rgb(0.95, 0.80, 0.42), silver = Self.rgb(0.88, 0.90, 0.94), rose = Self.rgb(0.93, 0.68, 0.64), blue = Self.rgb(0.38, 0.58, 0.95)
+                scatter(&ctx, shape: Path(CGRect(x: -2.8, y: -1.4, width: 5.6, height: 2.8)), items: [
+                    (s.width * 0.14, s.height * 0.20, 0.6, gold), (s.width * 0.30, s.height * 0.10, -0.4, silver), (s.width * 0.52, s.height * 0.16, 1.1, rose),
+                    (s.width * 0.72, s.height * 0.08, -0.8, gold), (s.width * 0.88, s.height * 0.24, 0.3, blue), (s.width * 0.10, s.height * 0.70, -1.0, silver),
+                    (s.width * 0.90, s.height * 0.80, 0.9, gold), (f.minX + 8, f.minY - 1, 0.1, gold), (f.minX + 15, f.minY - 1, -0.2, silver),
+                    (f.maxX - 9, f.minY - 1, 0.15, rose), (f.maxX - 16, f.minY - 1, -0.1, gold),
+                ])
+                for (fx, fy) in [(0.40, 0.30), (0.62, 0.88), (0.24, 0.90)] as [(CGFloat, CGFloat)] {
+                    dot(&ctx, Self.pt(s.width * fx, s.height * fy), 1.5, color: gold)
+                }
+            case .christmasBaubles:
+                let f = hangingFrame(&ctx, s, .white.opacity(0.40))
+                for (fx, drop, col) in [(0.22, 8.0, Self.rgb(0.80, 0.10, 0.14)), (0.50, 3.0, Self.rgb(0.88, 0.70, 0.30)), (0.78, 7.0, Self.rgb(0.10, 0.46, 0.28))] as [(CGFloat, CGFloat, Color)] {
+                    let x = f.minX + f.width * fx, r: CGFloat = 5, c = Self.pt(x, f.maxY + drop + r + 1.5)
+                    stroke(&ctx, Self.rgb(0.75, 0.10, 0.14), 0.8) { $0.move(to: Self.pt(x, f.maxY)); $0.addLine(to: Self.pt(x, c.y - r)) }
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                             with: .radialGradient(Gradient(colors: [col.opacity(0.55), col]), center: Self.pt(c.x - 1.4, c.y - 1.6), startRadius: 0, endRadius: r * 1.2))
+                    ctx.fill(Path(CGRect(x: x - 1.2, y: c.y - r - 1.6, width: 2.4, height: 1.8)), with: .color(Self.rgb(0.92, 0.78, 0.42)))
+                    dot(&ctx, Self.pt(c.x - 1.4, c.y - 1.6), 0.9, color: .white.opacity(0.85))
+                }
+            case .ramadanLanterns:
+                let f = hangingFrame(&ctx, s, .white.opacity(0.36))
+                let brass = Self.rgb(0.86, 0.68, 0.32)
+                for (fx, drop, col) in [(0.20, 7.0, Self.rgb(1, 0.72, 0.30)), (0.80, 4.0, Self.rgb(0.40, 0.86, 0.74))] as [(CGFloat, CGFloat, Color)] {
+                    let x = f.minX + f.width * fx, top = f.maxY + drop
+                    stroke(&ctx, brass, 0.7) { $0.move(to: Self.pt(x, f.maxY)); $0.addLine(to: Self.pt(x, top)) }
+                    glow(&ctx, Self.pt(x, top + 6), 11, color: col.opacity(0.55))
+                    fill(&ctx, brass) { $0.move(to: Self.pt(x - 3.4, top + 2.6)); $0.addQuadCurve(to: Self.pt(x + 3.4, top + 2.6), control: Self.pt(x, top - 1.2)) }
+                    fill(&ctx, col) {
+                        $0.move(to: Self.pt(x - 3, top + 2.6)); $0.addLine(to: Self.pt(x + 3, top + 2.6)); $0.addLine(to: Self.pt(x + 4, top + 6.5))
+                        $0.addLine(to: Self.pt(x + 2.4, top + 10)); $0.addLine(to: Self.pt(x - 2.4, top + 10)); $0.addLine(to: Self.pt(x - 4, top + 6.5))
+                    }
+                    fill(&ctx, brass) { $0.move(to: Self.pt(x - 2.8, top + 10)); $0.addLine(to: Self.pt(x + 2.8, top + 10)); $0.addLine(to: Self.pt(x, top + 12.6)) }
+                }
+                let mx = f.midX, my = f.maxY + 9
+                stroke(&ctx, brass, 0.7) { $0.move(to: Self.pt(mx, f.maxY)); $0.addLine(to: Self.pt(mx, my - 4.6)) }
+                var moon = Path(ellipseIn: CGRect(x: mx - 4.6, y: my - 4.6, width: 9.2, height: 9.2))
+                moon.addPath(Path(ellipseIn: CGRect(x: mx - 2.0, y: my - 5.6, width: 8.2, height: 8.2)))
+                ctx.fill(moon, with: .color(Self.rgb(0.98, 0.86, 0.50)), style: FillStyle(eoFill: true))
             }
         }
     }
@@ -230,6 +301,10 @@ private struct DecorationPreviewSwatch: View {
         case .springPetals: return [Self.rgb(0.87, 0.92, 0.98), Self.rgb(0.97, 0.92, 0.94)]
         case .autumnLeaves: return [Self.rgb(0.94, 0.89, 0.81), Self.rgb(0.88, 0.78, 0.67)]
         case .monsoonRain: return [Self.rgb(0.20, 0.29, 0.38), Self.rgb(0.28, 0.38, 0.48)]
+        case .fireflies: return [Self.rgb(0.06, 0.12, 0.14), Self.rgb(0.10, 0.20, 0.18)]
+        case .newYearConfetti: return [Self.rgb(0.08, 0.10, 0.22), Self.rgb(0.16, 0.14, 0.30)]
+        case .christmasBaubles: return [Self.rgb(0.10, 0.20, 0.17), Self.rgb(0.16, 0.26, 0.22)]
+        case .ramadanLanterns: return [Self.rgb(0.10, 0.10, 0.26), Self.rgb(0.24, 0.16, 0.34)]
         }
     }
 
@@ -241,8 +316,20 @@ private struct DecorationPreviewSwatch: View {
         ctx.fill(path, with: .color(.white.opacity(0.14))); ctx.stroke(path, with: .color(border), lineWidth: 1.2)
         return rect
     }
+    /// A frame placed high in the swatch, leaving room for ornaments hanging beneath it.
+    private func hangingFrame(_ ctx: inout GraphicsContext, _ s: CGSize, _ border: Color) -> CGRect {
+        let w = min(64, s.width * 0.58), h: CGFloat = 20
+        let rect = CGRect(x: (s.width - w) * 0.5, y: 6, width: w, height: h)
+        let path = Path(roundedRect: rect, cornerRadius: 3)
+        ctx.fill(path, with: .color(.white.opacity(0.14))); ctx.stroke(path, with: .color(border), lineWidth: 1.2)
+        return rect
+    }
     private func scatter(_ ctx: inout GraphicsContext, shape: Path, items: [(CGFloat, CGFloat, Double, Color)]) {
         for (x, y, rot, col) in items { var copy = ctx; copy.translateBy(x: x, y: y); copy.rotate(by: .radians(rot)); copy.fill(shape, with: .color(col)) }
+    }
+    private func glow(_ ctx: inout GraphicsContext, _ c: CGPoint, _ r: CGFloat, color: Color) {
+        ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                 with: .radialGradient(Gradient(colors: [color, color.opacity(0)]), center: c, startRadius: 0, endRadius: r))
     }
     private func dot(_ ctx: inout GraphicsContext, _ c: CGPoint, _ rx: CGFloat, ry: CGFloat? = nil, color: Color) {
         let h = ry ?? rx; ctx.fill(Path(ellipseIn: CGRect(x: c.x - rx, y: c.y - h, width: rx * 2, height: h * 2)), with: .color(color))

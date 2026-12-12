@@ -24,6 +24,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     }
 
     private var dropView: StatusItemDropView?
+    private var quickControls: NSPopover?
+    /// Held separately from the status item: assigning `statusItem.menu` would make every
+    /// click open it, and the primary click belongs to Quick Controls.
+    private var statusMenu: NSMenu?
     private var pasteMonitor: Any?
     #if !ARRAS_APP_STORE
     private var directMigrationObserver: DirectMigrationObserver?
@@ -284,71 +288,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         }
     }
 
-    /// Puts the gradient app wordmark in the title bar, level with the tab pill.
-    ///
-    /// Added straight into the title bar's own view hierarchy rather than through
-    /// `addTitlebarAccessoryViewController`. Installing an accessory changes how AppKit lays
-    /// the title bar out, and the SwiftUI tab control stopped rendering as a translucent pill
-    /// and came out flat and squared off. A plain subview leaves that alone.
-    private static func installWordmark(in window: NSWindow) {
-        guard let titlebar = window.standardWindowButton(.closeButton)?.superview else { return }
-
-        let size: CGFloat = 17
-        let descriptor = NSFont.systemFont(ofSize: size, weight: .bold).fontDescriptor.withDesign(.rounded)
-        let font = descriptor.flatMap { NSFont(descriptor: $0, size: size) }
-            ?? .systemFont(ofSize: size, weight: .bold)
-
-        let attributed = NSAttributedString(
-            string: Constants.appName,
-            attributes: [.font: font, .foregroundColor: NSColor.labelColor, .kern: 0.6]
-        )
-        let textSize = attributed.size()
-        let height: CGFloat = 28
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: ceil(textSize.width) + 28, height: height))
-        container.wantsLayer = true
-        container.identifier = wordmarkID
-
-        // The wordmark is a gradient masked by the glyphs, rather than flat text: it falls off
-        // toward the baseline so it reads as a mark instead of another label in the title bar.
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-
-        let glyphs = CATextLayer()
-        glyphs.string = attributed
-        glyphs.contentsScale = scale
-        glyphs.frame = CGRect(x: 0, y: 0, width: ceil(textSize.width) + 2, height: ceil(textSize.height))
-
-        let gradient = CAGradientLayer()
-        gradient.frame = glyphs.frame
-        gradient.contentsScale = scale
-        gradient.colors = [
-            NSColor.labelColor.cgColor,
-            NSColor.labelColor.withAlphaComponent(0.55).cgColor
-        ]
-        // CALayer geometry is not flipped here, so (0.5, 1) is the top edge.
-        gradient.startPoint = CGPoint(x: 0.5, y: 1)
-        gradient.endPoint = CGPoint(x: 0.5, y: 0)
-        gradient.mask = glyphs
-
-        gradient.frame.origin = CGPoint(x: 4, y: (height - gradient.frame.height) / 2)
-        container.layer?.addSublayer(gradient)
-
-        container.setAccessibilityRole(.staticText)
-        container.setAccessibilityLabel(Constants.appName)
-
-        // The container carries 22pt of empty space to the right of the glyphs, which is the
-        // trailing margin the titlebar accessory used to give it. Flush right reproduces it.
-        container.frame.origin = NSPoint(
-            x: titlebar.bounds.maxX - container.frame.width,
-            y: (titlebar.bounds.height - height) / 2
-        )
-        container.autoresizingMask = [.minXMargin, .minYMargin, .maxYMargin]
-
-        titlebar.subviews.first { $0.identifier == wordmarkID }?.removeFromSuperview()
-        titlebar.addSubview(container)
-    }
-
-    private static let wordmarkID = NSUserInterfaceItemIdentifier("ArrasWordmark")
-
     // MARK: - Status Item (Menu Bar Icon)
 
     /// Applies the persisted menu-bar icon choice to the live status item and refreshes its
@@ -392,13 +331,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         // We decide enablement ourselves (e.g. Paste depends on the clipboard);
         // AppKit's automatic pass would just re-enable anything with a target.
         menu.autoenablesItems = false
-        statusItem?.menu = menu
+        statusMenu = menu
+        statusItem?.button?.target = self
+        statusItem?.button?.action = #selector(statusItemClicked(_:))
+        statusItem?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         rebuildMenu()
     }
 
+    /// A click opens Quick Controls; a right-click or Control-click opens the full menu.
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        switch StatusItemClick.route(eventType: event?.type, modifiers: event?.modifierFlags ?? [],
+                                     recoveryRequired: manager.libraryRecoveryRequired,
+                                     quickControlsShown: quickControls?.isShown == true) {
+        case .menu: showStatusMenu()
+        case .closeQuickControls: quickControls?.performClose(nil)
+        case .openQuickControls: showQuickControls()
+        }
+    }
+
+    private func showStatusMenu() {
+        guard let statusItem, let statusMenu else { return }
+        quickControls?.performClose(nil)
+        rebuildMenu()
+        // Attaching the menu only for this click keeps AppKit's native placement,
+        // highlight and keyboard handling without taking over the primary click.
+        statusItem.menu = statusMenu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
     func hideStatusItem() {
+        quickControls?.close()
+        quickControls = nil
         statusItem?.statusBar?.removeStatusItem(statusItem!)
         statusItem = nil
+        statusMenu = nil
         dropView = nil
         UserDefaults.standard.set(true, forKey: "hideMenuBarIcon")
     }
@@ -494,8 +462,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     // MARK: - Build Menu
 
     func rebuildMenu() {
-        guard let menu = statusItem?.menu else { return }
+        guard let menu = statusMenu else { return }
         menu.removeAllItems()
+
+        let open = NSMenuItem(title: "Open Arras", action: #selector(openDesktop), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(.separator())
 
         let addMenu = NSMenu(title: "Add")
         let addRoot = NSMenuItem(title: "Add", action: nil, keyEquivalent: "")
@@ -630,7 +603,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
                 #endif
 
                 // Rename
-                let renameItem = NSMenuItem(title: "Rename in Settings…", action: #selector(renamePhoto(_:)), keyEquivalent: "")
+                let renameItem = NSMenuItem(title: "Rename…", action: #selector(renamePhoto(_:)), keyEquivalent: "")
                 renameItem.target = self
                 renameItem.tag = index
                 submenu.addItem(renameItem)
@@ -921,7 +894,64 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
 
     // MARK: - Settings Window
 
+    @objc private func openDesktop() { openWorkspace(nil) }
+
+    private func openWorkspace(_ id: UUID?) {
+        quickControls?.close()
+        settingsNavigation.requestedEditor = id
+        settingsNavigation.selection = .photos
+        settingsNavigation.homeRequest = UUID()
+        showSettingsWindow()
+    }
+
+    private func showQuickControls() {
+        guard let button = statusItem?.button, !manager.libraryRecoveryRequired else { return }
+        let panel = NSPopover()
+        panel.behavior = .transient
+        panel.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #if ARRAS_APP_STORE
+        let root = QuickControls(
+            manager: manager,
+            open: { [weak self] id in self?.openWorkspace(id) },
+            openSettings: { [weak self] in self?.closeQuickControlsThenShowSettings() },
+            add: { [weak self] in self?.closeQuickControlsThenAddPhoto() },
+            openDecorations: { [weak self] in
+                guard let self else { return }
+                self.quickControls?.performClose(nil)
+                self.settingsNavigation.showDecorations()
+                self.showSettingsWindow()
+            }
+        )
+        #else
+        let root = QuickControls(
+            manager: manager,
+            open: { [weak self] id in self?.openWorkspace(id) },
+            openSettings: { [weak self] in self?.closeQuickControlsThenShowSettings() },
+            add: { [weak self] in self?.closeQuickControlsThenAddPhoto() }
+        )
+        #endif
+        let host = NSHostingController(rootView: root)
+        // The panel grows with its content (setups, widget count) instead of a fixed size.
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        quickControls = panel
+        // An accessory app must be active for the panel's controls to take keyboard focus.
+        NSApp.activate(ignoringOtherApps: true)
+        panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func closeQuickControlsThenShowSettings() {
+        quickControls?.performClose(nil)
+        showSettingsFromMenu()
+    }
+
+    private func closeQuickControlsThenAddPhoto() {
+        quickControls?.performClose(nil)
+        addPhoto()
+    }
+
     @objc func showSettingsFromMenu() {
+        settingsNavigation.selection = .preferences
         showSettingsWindow()
     }
 
@@ -1012,6 +1042,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        #if ARRAS_APP_STORE
+        if ArrasSyncAvailability.isBuiltIn {
+            let inbox = MacSyncInbox.shared(for: manager)
+            Task { await inbox.syncNow(allowed: ArrasProStore.shared.hasProAccess) }
+        }
+        #endif
         guard let window = settingsWindow, window.isVisible, !window.isMiniaturized else { return }
         manager.setSettingsWindowActive(true)
     }
@@ -1074,7 +1110,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         window.minSize = NSSize(width: Constants.settingsMinimumWidth, height: Constants.settingsMinimumHeight)
         window.contentView = NSHostingView(rootView: contentView)
         Self.configureSettingsWindow(window)
-        Self.installWordmark(in: window)
+        window.titlebarSeparatorStyle = .none
         window.delegate = self
         settingsWindow = window
         manager.setSettingsWindowActive(true)
@@ -1199,12 +1235,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
         manager.setDepth(manager.photos[index].id, current == .floating ? .onDesktop : .floating)
     }
 
-    /// Opens Settings so the name can be edited in the row itself.
-    ///
-    /// This used to put up a modal alert with a text field in it, which is a lot of ceremony
-    /// for changing a label, and a second place renaming could happen.
     @objc func renamePhoto(_ sender: NSMenuItem) {
-        showSettingsWindow()
+        guard manager.photos.indices.contains(sender.tag), !manager.libraryRecoveryRequired else { return }
+        let item = manager.photos[sender.tag]
+        settingsNavigation.renameText = manager.label(for: item)
+        settingsNavigation.renameID = item.id
+        openWorkspace(item.id)
     }
 
     @objc func replacePhoto(_ sender: NSMenuItem) {
@@ -1502,5 +1538,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
 
     @objc func quitApp() {
         NSApp.terminate(nil)
+    }
+}
+
+// MARK: - Status Item Click Routing
+
+/// What a click on the menu bar icon does. Kept pure so the rules are testable without
+/// synthesizing clicks on the real status item.
+enum StatusItemClick: Equatable {
+    case menu, openQuickControls, closeQuickControls
+
+    static func route(eventType: NSEvent.EventType?, modifiers: NSEvent.ModifierFlags,
+                      recoveryRequired: Bool, quickControlsShown: Bool) -> StatusItemClick {
+        // A damaged library has only menu actions (recovery, backups), so every click shows them.
+        if recoveryRequired || eventType == .rightMouseUp || modifiers.contains(.control) { return .menu }
+        return quickControlsShown ? .closeQuickControls : .openQuickControls
     }
 }

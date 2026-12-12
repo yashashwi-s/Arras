@@ -4,44 +4,130 @@
 
 Planned for later Mac App Store releases (not live in 2.6.0):
 
-- **Credits & AI Rescue / Motion Tools (planned):** Optional server-processed
-  tools (10-credit and 25-credit packs): Living Portrait (2 credits), Restore &
-  Colorize (2 credits), Smart Edge Uncrop (1 credit), and Clean Distraction
-  (1 credit), all behind an explicit pre-upload consent sheet naming the
-  processing service and confirming single-use deletion. Failed generations never
-  deduct a credit.
-- **Shared Frames (planned):** Private link, QR code, and per-frame email
-  sharing with one-time sender approval, per-photo reporting, sender blocking,
-  quick doodles and 1-line notes, month-end 4-photo film strip recaps, and
-  giftable 1-year Shared passes (planned Free tier and optional Shared
-  subscription).
+- **Shared Frames (planned):** frames shared between people and devices,
+  included in Arras Pro with no separate subscription.
 
 ## 2.6.0
 
 Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 2.6.0 is the final direct-download release on GitHub Releases.
 
+### Arras for iPhone and iPad, and iCloud sync (App Store)
+
+- Add **Arras for iPhone and iPad** in the same App Store listing (universal
+  purchase): an on-device framed photo library, the Arras Photo widget for
+  Home Screen, StandBy and Lock Screen, Photo Frame
+  playback, Reference on iPad, and the same purchases as the Mac (iPhone: Pro
+  looks, Photo Frame and sync; iPad: everything with Pro with Reference).
+- Frames on iPhone and iPad follow the widget's shape: the frame is the
+  widget itself (mat to the rounded edges, concentric photo corners) and the
+  photo is cropped to it. Better example photos, each with crops and a note
+  on the back. A Crop tab with a true-size widget preview lets
+  people drag to choose what shows and pinch or slide to zoom, with separate
+  Square (Small, Large, StandBy, Lock Screen) and Wide (Medium, Extra Large)
+  crops, Reset, copy to the other shape, and **Show whole photo**. Crops sync.
+  The library and Photo Frame show each photo whole.
+- The widget is added from the gallery by size alone (the gallery previews a
+  sample print) and configured afterwards with Edit Widget. Tapping a Home
+  Screen widget opens its photo in Arras on the crop that size uses
+  (`arras-widget://` links); a photo with a back note gets a small corner
+  turn-over button instead of flipping on any tap.
+- On iPhone and iPad, ask for an App Store rating only after Arras has been
+  used on three different days and a widget has been placed, at most once per
+  version and every 90 days.
+- The app icon now fills its shape on Mac and iPhone instead of showing the
+  Arras tile inset on a margin. The artwork is the existing icon, cropped to
+  full bleed; the Mac uses an Icon Composer icon (with a generated legacy icon
+  for macOS 14 and 15) and iPhone and iPad use a full-bleed image.
+- Fix taps on the Lock Screen and StandBy choices in the Widgets tab, which a
+  tall preview photo could swallow.
+- Photo Frame and drawing sessions keep the screen awake while they play, and
+  Photo Frame hides the status bar.
+- Turning on Square Cells with no grid selected now starts a grid.
+- Recognize past paid Mac buyers on iPhone and iPad through a marker the Mac
+  leaves in their private iCloud database, or the App Store's original
+  purchase date when the paid app was downloaded before 10 December 2026.
+- Add **iCloud sync** of photos, looks, names, notes and crops between iPhone, iPad
+  and the Mac through the person's private CloudKit database. Off until turned
+  on; photos from iPhone and iPad arrive in a Mac inbox (**Add → From iPhone &
+  iPad…**), and the widget editor can **Send to iPhone & iPad**. Signing in
+  to another Apple Account or deleting Arras data in iCloud settings merges
+  instead of deleting photos, and one photo that can't be downloaded or saved
+  no longer stops the rest.
+
+### Arras Pro with Reference (App Store edition)
+
+- Add **Arras Pro with Reference** (US$14.99 one-time, or the Reference Upgrade
+  for Arras Pro owners at US$4.99). Arras Pro bought before 18 December 2026
+  includes Reference, and past paid buyers already have it. From 25 December
+  2026 the prices become US$12.99 (Pro), US$19.99 (Pro with Reference) and
+  US$6.99 (upgrade).
+- Anchor App Store purchase confirmations to the visible Arras window, which
+  recent macOS requires; without one the purchase failed with an invalid
+  presentation context.
+- Add Reference boards: make a board from images, a folder or a PureRef file,
+  float a whole board above other apps, and put it away again.
+- Import the pictures stored in PureRef `.pur` files. Layout, notes and
+  drawings are not imported.
+- Add a floating, resizable **Study Window** on the Mac with every study tool,
+  board navigation (⌘← and ⌘→) and an opacity slider for drawing over another
+  app.
+- Add value studies with three to five values (two-value notan stays free),
+  measured in perceived lightness with a balance slider; a color picker that
+  reads hex and value; square-cell and diagonal grids; and proportion
+  measuring against a unit such as a head.
+- Add drawing classes to Timed Drawing (Warm-up, Class and Long study), which
+  build from 30-second gestures to long poses. All sessions can show
+  grayscale or mirrored poses, chime between photos, go back a pose, and stop
+  after 5, 10 or 20 photos; ending early reports only the poses drawn.
+- On iPad, timed drawing is full screen, and Arras declares every iPad
+  orientation so Split View and Slide Over stay available beside a drawing app.
+
+### Redesigned Arras window and Quick Controls (both editions)
+
+- Replace the large tabbed Settings window with a compact 664 × 510 pt window
+  and a sidebar: Desktop, Decorations (App Store edition), Reference, Saved
+  Setups and Settings. Privacy moves into Settings.
+- Edit a widget in place, with its look previewed on the wallpaper of its
+  display and Style, Effects, Position, Photo and Behavior tabs. Frame and
+  effect controls no longer open separate sheets.
+- Clicking the menu bar icon opens Quick Controls, with a live map of the
+  display (drag with snapping guides, pinch to resize, VoiceOver move
+  actions), show/hide, Add, Saved Setup switching with Undo, the decoration
+  picker and per-widget controls. Right-click opens the full menu.
+- Reference shows a neutral gray study surround, a labelled color palette
+  that copies hex values, and a labelled Timed Drawing button. The study
+  canvas fills the tab, and its grid, palette, values and measurements use the
+  photo's own proportions instead of a letterboxed square thumbnail. Grids and
+  measurements stay on the photo while zooming and mirroring, zoom reaches
+  800%, the palette finds the photo's main colors from shadows to lights, and
+  single-key shortcuts (M, G, V, R, I, =, − and 0) work in the tab.
+- Grid view marks hidden and locked widgets, decoration badges stay legible on
+  light artwork, and a drop area appears when the Desktop list is short.
+
 ### Mac App Store edition (now free)
 
-- Rename the Mac App Store listing to **Arras: Desktop Photo Widgets**
-  (`Collages, slideshows & frames`) and make the base app free. All existing
+- Rename the App Store listing, now shared by Mac, iPhone and iPad, to
+  **Arras: Photo Widgets** (`Picture frames for your screen`) and make the
+  base app free. All existing
   photo, GIF, Live Photo and video widgets, editable collages, slideshows,
   linked folders and Photos albums, frames, layers, snapping, Reference Tools,
   Saved Setups and `.arras` backups cost nothing.
 - Grant lifetime **Arras Pro** access automatically to everyone who bought Arras
-  on the Mac App Store before the free transition, plus 4 credits reserved for
-  when Credits ship in a later release.
+  on the Mac App Store before the free transition.
 - Replace the menu bar icon with a template vector version of the Arras
   three-tile logo in both editions.
 - Add free **Googly Eyes** (classic style) using on-device Apple Vision human
   face and pet detection, smooth pointer tracking, and drag/drop wobble.
 - Add optional **Arras Pro** (US$9.99 one-time purchase, no trial) with
   a live-preview unlock sheet:
-  - **Desktop Decorations:** 8 seasonal and festival sets — Snow (settles on
+  - **Desktop Decorations:** 12 seasonal and festival sets — Snow (settles on
     frame tops, brushes off with the pointer, and melts), String lights (Warm,
-    Multicolour, Twinkle, Chase), Diwali diyas, Holi colour dust, Halloween
-    cobwebs, Spring petals, Autumn leaves, and Monsoon rain. Respects Reduce
-    Motion and presence hiding, with zero overlay work when Off.
+    Multicolor, Twinkle, Chase), Diwali diyas, Holi color dust, Halloween
+    cobwebs, Spring petals, Autumn leaves, Monsoon rain, Fireflies, New Year
+    confetti, Christmas baubles, and Ramadan lanterns. Hand-drawn artwork
+    (crystal snowflakes, maple and oak leaves, glass bulbs, dewy cobwebs).
+    Respects Reduce Motion and presence hiding, with zero overlay work when Off.
   - **Film Lab:** 6 film stocks (Classic Instant, Square Instant, Wide Instant,
     Half-frame pair, Photo-booth strip, Expired film), 3 develop speeds
     (Instant, About 1 minute with drag-shake acceleration, and Tomorrow morning),
@@ -54,7 +140,7 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
     mat, film-negative strip, postage stamp with a printed ink border, and torn
     paper with a fibrous edge.
   - **Googly Eyes Pro styles:** Sleepy blink, cross-eyed, watch each other,
-    adjustable eye scale, and custom iris colour.
+    adjustable eye scale, and custom iris color.
   - **Cutout Stickers & 3D Depth Parallax:** On-device Apple Vision subject
     isolation for floating desktop stickers (with optional die-cut outline and
     silhouette shadow) and subtle pointer-driven 3D depth parallax (disabled
@@ -63,9 +149,7 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
     paper, postcard, lined note, or dark slate cardstock on the back of a frame.
   - **Smart Setup Switching:** Automatic Saved Setup switching for Light/Dark
     appearance, daytime/evening schedules, and macOS Focus Filters (`AppIntents`).
-  - **Starter Credits & Universal Purchase:** Arras Pro includes 4 starter
-    credits for upcoming AI tools (never double-granted to early paid buyers)
-    and Universal Purchase coverage for Mac and the upcoming iOS companion.
+  - **Universal Purchase:** Arras Pro covers the Mac and the upcoming iPhone app.
 - Add 4 App Store showcase Starter Examples backed by a bundled pet portrait
   asset — free **Googly Eyes** plus Pro **Instant Film with a Note**, **Hanging
   Frame**, and **Sticker Cutout** (10 examples total in the App Store edition,
@@ -87,6 +171,10 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   inspector (Film Lab versus Frame Material and Cutout/3D Depth; no hanging
   hardware on die-cut stickers), and 3D Depth no longer shows a pale halo
   around the moving subject.
+- String lights, diyas, cobwebs, confetti, baubles and lanterns follow the edge
+  of a tilted photo instead of drifting away from it.
+- Googly Eyes find pets in close-up photos and some other animals, such as
+  foxes, that detection missed before.
 - Place Googly Eyes on the visible subject in cropped frames and in every panel
   of half-frame and photo-booth film, and drop eyes that are cropped out.
 - Keep Googly Eyes and 3D Depth running while macOS takes a screenshot, and

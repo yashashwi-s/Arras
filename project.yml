@@ -133,7 +133,11 @@ targets:
         # Empty unless `./build.sh --app-store` passes ARRAS_LOCAL_PRO_UNLOCK for the
         # developer's own validation build. Archives never set it.
         ARRAS_LOCAL_PRO_UNLOCK_CONDITION: ""
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE $(ARRAS_LOCAL_PRO_UNLOCK_CONDITION)"
+        # iCloud sync needs the restricted CloudKit entitlement, which only a
+        # provisioned signature can carry. Release (archives) sets both together;
+        # `./build.sh --app-store` clears them for its ad-hoc validation build.
+        ARRAS_CLOUD_SYNC_CONDITION: ""
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_APP_STORE $(ARRAS_LOCAL_PRO_UNLOCK_CONDITION) $(ARRAS_CLOUD_SYNC_CONDITION)"
         ENABLE_APP_SANDBOX: YES
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: K28DKAV937
@@ -147,6 +151,108 @@ targets:
         Release:
           CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
           CLANG_ENABLE_CODE_COVERAGE: NO
+          ARRAS_CLOUD_SYNC_CONDITION: ARRAS_CLOUD_SYNC
+          CODE_SIGN_ENTITLEMENTS: Sources/AppStore/ArrasAppStore.cloud.entitlements
+
+  # iPhone and iPad edition. It shares the Mac App Store edition's bundle identifier so the
+  # two are one App Store listing with universal purchase.
+  ArrasMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/App/StudyCanvas.swift
+      - path: Sources/AppStore/ArrasTiers.swift
+      - path: Sources/AppStore/ArrasSync.swift
+      - path: Sources/AppStore/EarlyBuyerBridge.swift
+      - path: Sources/AppStore/PrintFraming.swift
+      - path: Sources/AppStore/ReviewPromptRule.swift
+      - path: Sources/App/Assets.xcassets
+      - path: Sources/AppStore/AppStoreAssets.xcassets
+      - path: Sources/Mobile
+        excludes: ["*.entitlements", "App/Info.plist"]
+    dependencies:
+      - target: ArrasMobileWidgets
+        embed: true
+    # Widget taps open arras-widget:// links. The scheme is distinct from the direct Mac
+    # edition's arras:// so the two can never claim the same links.
+    info:
+      path: Sources/Mobile/App/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.yashashwi.arras.appstore.widget
+            CFBundleURLSchemes:
+              - arras-widget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore
+        CODE_SIGN_ENTITLEMENTS: Sources/Mobile/ArrasMobile.entitlements
+        PRODUCT_NAME: Arras
+        PRODUCT_MODULE_NAME: ArrasMobile
+        MARKETING_VERSION: 2.6.0
+        CURRENT_PROJECT_VERSION: 2215
+        ASSETCATALOG_COMPILER_APPICON_NAME: MobileIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Arras
+        INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.photography"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        # Every iPad orientation keeps Split View and Slide Over available, so Reference can
+        # sit beside a drawing app. These match what the app already allowed by default.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: K28DKAV937
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore.development
+        # Archives carry CloudKit and compile the sync engine in. Debug simulator builds
+        # stay unsigned-friendly, so sync is absent there.
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARRAS_CLOUD_SYNC"
+          CODE_SIGN_ENTITLEMENTS: Sources/Mobile/ArrasMobile.cloud.entitlements
+
+  ArrasMobileWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/MobileWidgets
+        excludes: ["*.entitlements", Info.plist]
+      - path: Sources/Mobile/Shared
+      - path: Sources/AppStore/PrintFraming.swift
+      - path: Sources/AppStore/AppStoreAssets.xcassets
+    info:
+      path: Sources/MobileWidgets/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Arras
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Sources/MobileWidgets/ArrasMobileWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.yashashwi.arras
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore.widgets
+        PRODUCT_NAME: ArrasWidgets
+        MARKETING_VERSION: 2.6.0
+        CURRENT_PROJECT_VERSION: 2215
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: K28DKAV937
+        SKIP_INSTALL: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore.development.widgets
 
   ArrasAppStoreTests:
     type: bundle.unit-test
@@ -169,6 +275,12 @@ targets:
       - path: Tests/AppStore/SetupAutomationTests.swift
       - path: Tests/AppStore/StarterExamplesAppStoreTests.swift
       - path: Tests/AppStore/FreeItemsTests.swift
+      - path: Tests/AppStore/ReferenceTierTests.swift
+      - path: Tests/AppStore/ArrasSyncTests.swift
+      - path: Tests/AppStore/ReviewPromptRuleTests.swift
+      - path: Tests/AppStore/StudyToolsTests.swift
+      - path: Tests/AppStore/StoreKitPurchaseFlowTests.swift
+      - path: Tests/AppStore/PrintFramingTests.swift
     dependencies:
       - target: ArrasAppStore
     settings:
@@ -184,6 +296,14 @@ targets:
           TEST_HOST: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)/Arras App Store Dev.app/Contents/MacOS/Arras App Store Dev"
 
 schemes:
+  ArrasMobile:
+    build:
+      targets:
+        ArrasMobile: all
+    run:
+      config: Debug
+      # Local purchases in the Simulator when run from Xcode; the App Store ignores it.
+      storeKitConfiguration: Sources/AppStore/ArrasStoreKit.storekit
   Arras:
     build:
       targets:

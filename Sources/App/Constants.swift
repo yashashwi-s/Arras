@@ -2,8 +2,8 @@ import AppKit
 
 struct Constants {
     static let appName = "Arras"
-    static let appStoreListingName = "Arras: Desktop Photo Widgets"
-    static let appStoreSubtitle = "Collages, slideshows & frames"
+    static let appStoreListingName = "Arras: Photo Widgets"
+    static let appStoreSubtitle = "Picture frames for your screen"
     static let websiteURL = URL(string: "https://tryarras.tech/")!
     static let developerWebsiteURL = URL(string: "https://yashashwi.me/")!
     static let repositoryURL = URL(string: "https://github.com/yashashwi-s/Arras")!
@@ -24,24 +24,10 @@ struct Constants {
     static let supportPurchaseURL = appStoreMoveCPPURL
     #endif
 
-    /// Keep the SwiftUI root, its tab content, and the AppKit window constraint aligned so the
-    /// window cannot be resized below the layout's actual minimum.
-    /// The App Store edition has a fourth (Decorations) tab; below this width the
-    /// title-bar tabs collapse into an overflow chevron and the wordmark is covered.
-    #if ARRAS_APP_STORE
-    static let settingsMinimumWidth: CGFloat = 640
-    #else
-    static let settingsMinimumWidth: CGFloat = 460
-    #endif
-    static let settingsMinimumHeight: CGFloat = 480
-
-    /// First-open size: wide enough for every tab and the decorations grid, tall
-    /// enough that the Photos list and Preferences sections do not open cramped.
-    #if ARRAS_APP_STORE
-    static let settingsDefaultSize = CGSize(width: 720, height: 720)
-    #else
-    static let settingsDefaultSize = CGSize(width: 520, height: 640)
-    #endif
+    // At narrow widths the workspace switches to an icon rail.
+    static let settingsMinimumWidth: CGFloat = 502
+    static let settingsMinimumHeight: CGFloat = 430
+    static let settingsDefaultSize = CGSize(width: 664, height: 510)
 
     /// Sheets attach below the Settings title bar. Their scrollable body must
     /// shrink before their footer runs under the Dock on a short display.

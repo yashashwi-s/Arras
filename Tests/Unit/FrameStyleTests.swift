@@ -37,7 +37,7 @@ final class FrameStyleTests: XCTestCase {
         for preset in StylePreset.allCases {
             let values = preset.values
             XCTAssertEqual(values.shapeMask, .roundedRect, "\(preset) must preserve the photo silhouette")
-            XCTAssertFalse(values.borderGradientEnabled, "\(preset) must not colour the image edge")
+            XCTAssertFalse(values.borderGradientEnabled, "\(preset) must not color the image edge")
             XCTAssertFalse(values.vignetteEnabled, "\(preset) must not darken the photo")
             XCTAssertEqual(values.tiltDegrees, 0, "\(preset) must not move a placed widget")
         }

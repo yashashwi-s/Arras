@@ -1,3 +1,5 @@
+// Staged Shared Frames UI for a later release. Debug only, so no Release or App Review build contains it.
+#if DEBUG
 import AppKit
 import CoreImage
 import SwiftUI
@@ -532,3 +534,4 @@ extension SharedFramesView where Store == LocalSharedFramesStore {
         self.init(store: LocalSharedFramesStore.shared, proStore: proStore, showsDismissFooter: showsDismissFooter)
     }
 }
+#endif

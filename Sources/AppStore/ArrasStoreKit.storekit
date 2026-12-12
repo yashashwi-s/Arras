@@ -10,9 +10,7 @@
     ]
   },
   "identifier" : "F1A9B320-6D4E-48C2-9E15-2600A77A5001",
-  "nonRenewingSubscriptions" : [
-
-  ],
+  "nonRenewingSubscriptions" : [],
   "products" : [
     {
       "displayPrice" : "9.99",
@@ -27,6 +25,36 @@
       ],
       "productID" : "com.yashashwi.arras.pro.lifetime",
       "referenceName" : "Arras Pro Lifetime",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "14.99",
+      "familyShareable" : true,
+      "internalID" : "6824271904",
+      "localizations" : [
+        {
+          "description" : "Everything in Arras Pro, plus Reference boards, PureRef import and Arras on iPad.",
+          "displayName" : "Arras Pro with Reference",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.pro.reference",
+      "referenceName" : "Arras Pro with Reference",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : true,
+      "internalID" : "6824271905",
+      "localizations" : [
+        {
+          "description" : "Adds Reference boards, PureRef import and Arras on iPad to Arras Pro.",
+          "displayName" : "Reference Upgrade",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.yashashwi.arras.pro.reference.upgrade",
+      "referenceName" : "Arras Reference Upgrade",
       "type" : "NonConsumable"
     },
     {
@@ -128,12 +156,8 @@
       "name" : "Shared Frames",
       "subscriptions" : [
         {
-          "adHocOffers" : [
-
-          ],
-          "codeOffers" : [
-
-          ],
+          "adHocOffers" : [],
+          "codeOffers" : [],
           "displayPrice" : "1.99",
           "familyShareable" : false,
           "groupNumber" : 1,
@@ -151,17 +175,11 @@
           "referenceName" : "Shared Frames Monthly",
           "subscriptionGroupID" : "6824271950",
           "type" : "RecurringSubscription",
-          "winbackOffers" : [
-
-          ]
+          "winbackOffers" : []
         },
         {
-          "adHocOffers" : [
-
-          ],
-          "codeOffers" : [
-
-          ],
+          "adHocOffers" : [],
+          "codeOffers" : [],
           "displayPrice" : "14.99",
           "familyShareable" : false,
           "groupNumber" : 1,
@@ -179,17 +197,11 @@
           "referenceName" : "Shared Frames Yearly",
           "subscriptionGroupID" : "6824271950",
           "type" : "RecurringSubscription",
-          "winbackOffers" : [
-
-          ]
+          "winbackOffers" : []
         },
         {
-          "adHocOffers" : [
-
-          ],
-          "codeOffers" : [
-
-          ],
+          "adHocOffers" : [],
+          "codeOffers" : [],
           "displayPrice" : "14.99",
           "familyShareable" : true,
           "groupNumber" : 1,
@@ -207,9 +219,7 @@
           "referenceName" : "Shared Frames Family Yearly",
           "subscriptionGroupID" : "6824271950",
           "type" : "RecurringSubscription",
-          "winbackOffers" : [
-
-          ]
+          "winbackOffers" : []
         }
       ]
     }

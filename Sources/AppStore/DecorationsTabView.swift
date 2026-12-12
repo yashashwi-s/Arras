@@ -16,27 +16,28 @@ struct DecorationsTabView: View {
     var body: some View {
         // Reading the revision keeps the grid in step with purchases and free-list changes.
         let _ = proStore.entitlementRevision
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Desktop decorations").font(.title3.weight(.semibold))
-                    Text("Seasonal effects that fall around and settle on your photo widgets. Only one runs at a time, and it pauses when your desktop is covered.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Decorations").font(.system(size: 19, weight: .semibold))
+                Spacer()
+                if decorations.activeDecoration != .none {
+                    Button("Turn Off") { decorations.setActiveDecoration(.none) }
                 }
-
-                DesktopDecorationsView(
-                    controller: decorations,
-                    hasAccess: { proStore.hasAccess(to: .decoration($0)) },
-                    freeBadge: { proStore.freeBadgeText(for: .decoration($0)) },
-                    onRequestProPreview: { pendingPreview = $0 }
-                )
-                .padding(14)
-                .settingsSectionSurface()
-
-                footer
             }
-            .padding(20)
+            .frame(height: 51)
+            DesktopDecorationsView(
+                controller: decorations,
+                hasAccess: { proStore.hasAccess(to: .decoration($0)) },
+                freeBadge: { proStore.freeBadgeText(for: .decoration($0)) },
+                onRequestProPreview: { pendingPreview = $0 }
+            )
+            Divider()
+            footer.padding(.vertical, 9)
+        }
+        .padding(.horizontal, 17)
+        .onChange(of: decorations.activeDecoration) { _, _ in
+            manager.syncDesktopDecorationsAndFilmScheduler()
+            onMenuUpdate?()
         }
         .accessibilityIdentifier("settings-decorations-tab")
         .sheet(item: $pendingPreview) { lockedKind in
@@ -57,7 +58,8 @@ struct DecorationsTabView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    ProFeatureDefaultPreview(feature: .decorations)
+                    DecorationPreviewSwatch(kind: lockedKind, stringLightsMode: decorations.stringLightsMode)
+                        .frame(height: 134).clipShape(.rect(cornerRadius: 12))
                 }
             }
         }
@@ -77,12 +79,12 @@ struct DecorationsTabView: View {
     @ViewBuilder
     private var footer: some View {
         if proStore.hasProAccess {
-            Text("Arras Pro includes every decoration, and new festival decorations arrive with updates.")
+            Text("Decorations pause while your desktop is covered.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Items marked Free can be used without Pro while the offer lasts. Arras Pro unlocks every decoration with a one-time purchase.")
+                Text("Select a Pro decoration to preview it. One purchase unlocks the full collection.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)

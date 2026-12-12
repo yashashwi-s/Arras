@@ -1,34 +1,27 @@
 import SwiftUI
 
 /// App-wide visibility protections, permission recovery and data disclosure.
+/// Shown as the Privacy topic inside Settings, which owns scrolling and padding.
 struct PrivacyView: View {
     @ObservedObject var manager: PhotoManager
     var onMenuUpdate: (() -> Void)?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Control what others can see").font(.title3.weight(.semibold))
-                    caption("Choose when widgets stay visible and how Arras uses permissions and data.")
-                }
-                screenSharing
-                fullscreen
-                systemPermissions
-                usageStatistics
-                HStack(spacing: 16) {
-                    Link("Security & Privacy", destination: URL(string: "https://tryarras.tech/security")!)
-                    Link("Website", destination: Constants.websiteURL)
-                        .accessibilityIdentifier("privacy-website")
-                    Link("Contact & Support", destination: URL(string: "mailto:yashashwisinghania@gmail.com")!)
-                        .help("Email yashashwisinghania@gmail.com")
-                        .accessibilityHint("Opens your email app to contact support")
-                }
-                .font(.system(size: 11))
-                PrivacyAuthorCredit()
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 16) {
+            screenSharing
+            fullscreen
+            systemPermissions
+            usageStatistics
+            HStack(spacing: 16) {
+                Link("Security & Privacy", destination: URL(string: "https://tryarras.tech/security")!)
+                Link("Website", destination: Constants.websiteURL)
+                    .accessibilityIdentifier("privacy-website")
+                Link("Contact & Support", destination: URL(string: "mailto:yashashwisinghania@gmail.com")!)
+                    .help("Email yashashwisinghania@gmail.com")
+                    .accessibilityHint("Opens your email app to contact support")
             }
-            .padding(20)
+            .font(.system(size: 11))
+            PrivacyAuthorCredit()
         }
     }
 

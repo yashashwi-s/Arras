@@ -55,6 +55,18 @@ code into a second tree. `project.yml` generates both targets and schemes.
 | App Store (free + Pro IAP) | `com.yashashwi.arras.appstore` | `build/app-store` | Apple updates; app telemetry excluded |
 | Direct (final 2.6.0 release) | `com.yashashwi.tableau` | `build/current`, `dist` | Final release; no further updates |
 
+The in-development **ArrasMobile** target (iPhone and iPad, iOS 17+) shares the
+Store release ID so the listing has universal purchase; Debug uses the same
+`.development` suffix, and its `ArrasMobileWidgets` extension appends
+`.widgets`. Both use the `group.com.yashashwi.arras` App Group. Build it for a
+simulator with ad-hoc signing so the group entitlement applies:
+
+```sh
+xcodebuild -project Arras.xcodeproj -scheme ArrasMobile -configuration Debug \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+```
+
 Store Debug uses `com.yashashwi.arras.appstore.development` and the name
 **Arras App Store Dev**. Unit tests inject scratch storage. Never test by
 replacing a user's library or launching the production Store identity against
@@ -212,6 +224,14 @@ build the actual Release artifact. Check:
   [the activation checks](SECURITY.md#private-pilot-operation).
 
 ## Verification evidence
+
+On 11 December 2026, the 2.6.0 Desktop Decorations rework (redrawn sprites and
+the new Fireflies, New Year confetti, Christmas baubles and Ramadan lanterns)
+passed all 186 `ArrasAppStoreTests` and `./build.sh --app-store` with no
+warnings. Artwork was checked in offscreen layer renders of a four-photo fixture
+library, which show resting positions but not render-server motion. Swing,
+blink, tumble and glint motion, the no-photo fallbacks and Reduce Motion still
+need an on-screen check in the built app.
 
 On 6 November 2026, Store-only **2.5.2** was built from
 `f23b0dd72c06a22752936756e040dc52a6e8a837` and uploaded to App Store Connect.
@@ -1264,3 +1284,220 @@ on, run Import Existing Arras Library… into a non-empty library, and confirm
 the Free badges with a non-Pro build (local `--app-store` builds unlock Pro, so
 they show no badges). `free-items.json` must be on `main` before the remote
 list can load; until then the bundled list applies.
+
+### App Store 2.6.0 redesign verification — 12 December 2026
+
+On `feat/appstore-freemium-pro`, the redesigned window (Desktop, Decorations,
+Reference and Settings, with the widget editor in place) and Quick Controls
+built in the `ArrasAppStore` and direct `Arras` Debug schemes. The
+`ArrasAppStoreTests` bundle passed 186 of 186 tests, and `./build.sh
+--app-store` validated a local sandbox build. The product metadata, release
+notes and script validators passed. No new unit tests cover the redesign.
+
+The desktop list and grid, Decorations, Reference, Settings (including the
+Privacy topic), the editor's Style, Effects and Position panels, and Quick
+Controls in light and dark were reviewed from offscreen renders of the real
+views. A Debug window capture showed the new sidebar.
+
+`ArrasMobile` and `ArrasMobileWidgets` built for the iOS Simulator. On an
+iPhone simulator, example photos were added, the library survived a relaunch
+with its index and images in the App Group container, and the Arras Photo
+widget was added from the gallery, showed a library photo, and flipped to its
+back note when tapped.
+
+A second pass the same day added Arras Pro with Reference, Reference boards
+with PureRef import, iPhone and iPad purchases, and iCloud sync (compiled
+out). The bundle passed 210 of 210 tests and the direct scheme built. New
+checks cover the tier rules (Pro with Reference includes Pro, the upgrade only
+for Pro owners, iPad needing Reference, early buyers getting everything),
+persistence and refunds, the StoreKit configuration's prices, PureRef
+extraction (complete PNG and JPEG streams, truncated copies, duplicates and
+icons ignored), board storage, pruning and folder expansion, importing and
+floating a board in a scratch library, the sync merge rules, two simulated
+devices converging with edits and deletions, a failed pass recording nothing,
+desktop map snapping, and the Mac inbox sending, receiving and adding a photo
+to the desktop. Both platforms also compiled with `ARRAS_CLOUD_SYNC`; that
+build was not run.
+
+Offscreen renders were reviewed for the Reference tab's board bar and the
+Reference upgrade sheet. In the iPhone simulator the paywall, the locked Pro
+looks, Settings, and (through the Debug `ArrasMobileAccess` override) the Pro
+owner's $4.99 upgrade offer were checked. In the iPad simulator, an Arras Pro
+owner saw Reference locked with the upgrade offered, and Pro with Reference
+opened the Reference desk.
+
+Remaining manual checks: a left click on the real status item opens Quick
+Controls and a right-click or Control-click shows the full menu; setup
+switching and Undo from Quick Controls; the direct edition's window; Lock
+Screen and StandBy widgets; the iOS app on a physical device; a board made
+from a real PureRef file and floated over another app; and sandbox purchases
+of all three products (sandbox account); sync between two real devices
+(Mac and iPhone) on a TestFlight build.
+
+Store setup, the same day. In App Store Connect the three non-consumables were
+created (Arras Pro 6846343164, Arras Pro with Reference 6846343329, Reference
+Upgrade 6846343146) with English (U.S.) names and descriptions, review notes and
+2560×1600 review screenshots, every territory, Family Sharing, and US prices of
+$9.99, $14.99 and $4.99 with the 25 December 2026 rises to $12.99 and $19.99
+scheduled; reading the schedules back confirmed both rises. All three show
+Prepare for Submission and must be added to the 2.6 version before it is
+submitted. On the developer site the `iCloud.com.yashashwi.arras` container
+was registered and assigned to the `com.yashashwi.arras.appstore` and
+`.development` App IDs with CloudKit, and this Mac was registered as a
+development device so signed builds get a profile. A signed Release build
+carried the CloudKit entitlement with a profile allowing Development and
+Production; `./build.sh --app-store` still produced a verified ad-hoc build
+without it. A temporary hosted test signed for the `.development` ID ran one
+live round trip against the Development environment (zone creation, save with
+photo, fetch, photo download, details-only edit keeping the photo, delete) and
+passed; the imported `Print` schema was then deployed to Production. The
+iPhone Release configuration compiled with sync for a generic device. After
+removing the temporary test, 210 of 210 tests passed.
+
+A third pass the same day (no iPhone or iPad available, so every iOS check ran
+in the iPhone 18 Pro simulator on iOS 27):
+
+- The Reference Upgrade price schedule in App Store Connect reads back $4.99
+  until 25 December 2026, then $6.99. The `Entitlement` record type was
+  deployed to Production. Signed Debug builds of the Mac app loaded all three
+  products from the App Store Connect sandbox at $9.99, $14.99 and $4.99. They
+  also completed the early-buyer marker round trip and a Mac-inbox/phone sync
+  round trip against the Development container: upload, receive with back
+  note, add to desktop, send, a phone edit winning, and remove everywhere.
+  Development data was removed afterwards.
+- `StoreKitPurchaseFlowTests` buys through StoreKit Test with a real key window
+  (5 tests: products load, Pro, upgrade, Pro with Reference, Ask to Buy). This
+  is how the missing `purchase(confirmIn:)` was found. Restore and refund are
+  covered by the tier unit tests, because hosted StoreKit Test leaves
+  `currentEntitlements` empty.
+- An iOS archive with automatic signing succeeded with the cloud entitlements
+  on the app and the App Group on the widget. The privacy manifests were
+  present in the built `.app` and `.appex`.
+- iPhone and iPad framing: `PrintFramingTests` (14 tests) covers cover
+  layout, clamping at every edge, drag direction, zoom about the chosen point,
+  shape selection for every widget family, photo-shaped frame proportions,
+  damaged JSON, `syncText`, CloudKit read/write including records without
+  `framing`, and the Mac inbox round trip. In the simulator, the editor opened
+  on the shape chosen in the Widgets tab. Pinch (2×) and drag moved the
+  Medium crop, Square stayed centred and independent, and the crop survived a
+  relaunch. The real Small Home Screen widget redrew with the cropped photo
+  filling its Gallery frame.
+- The full `ArrasAppStoreTests` bundle passed 241 of 241.
+
+Remaining (the `Print.framing` field was deployed to Production later the same
+day; see the audit below): the iPad
+simulator pass for the new Crop tab; Large, Extra Large, StandBy and Lock
+Screen widgets on the Home and Lock Screens; and everything listed above for
+physical devices.
+
+Follow-up the same day: the widget face was changed so the frame is the
+widget. The mat runs to the edges and the photo window uses
+`ContainerRelativeShape`; before this, a 12-point band of widget background
+surrounded framed looks. It was checked on the real Small Home Screen widget
+(Walnut) and in true-size previews of Instant (Small and Medium), Gallery
+(Medium) and full-bleed Plain (Medium). The example set (Biscuit, Coast road,
+In bloom, Courtyard) was added from an empty library in the simulator.
+
+Widget and icon follow-up (12 December 2026, iPhone 18 Pro simulator, iOS 27):
+the widget gallery showed the person's first print as a framed Instant
+preview with no controls. Add Widget placed a Small widget showing Walnut
+"Courtyard" edge to edge. Its turn-over button sat inside the photo window
+and flipped the widget to its back note and back again. A tap elsewhere on
+the widget opened Courtyard in Arras on the Square crop. Opening
+`arras-widget://edit?print=…&shape=wide` opened the Wide crop, and its
+preview now keeps a margin inside the backdrop. The built app and widget both
+report 2.6.0 (2215) and the app declares the `arras-widget` scheme. The
+iPhone Home Screen icon and the macOS 27 Mac icon fill their shapes with the
+original artwork. The direct `Arras` scheme built with the new
+`AppIcon.icon` (Assets.car plus the legacy `AppIcon.icns`), and
+`ArrasAppStoreTests` passed 241 of 241.
+
+Audit pass (12 December 2026):
+
+- CloudKit: the live Development and Production schemas were read through the
+  console API. `framing` was missing from both, which would have made every
+  Release or TestFlight save fail. It was imported to Development and
+  deployed to Production (the deploy diff was exactly one added `Print`
+  field). Both environments now list `addedAt, border, corners, fill,
+  framing, image, location, look, mat, modifiedAt, name, note, origin,
+  shadow` on `Print` and `grantedAt, source` on `Entitlement`, matching what
+  the code writes. No queries are made, so no indexes are needed; both
+  databases are private, so security roles do not apply.
+- Sync data safety, each with a new `SyncEngineTests` case:
+  - another iCloud account, or a zone that had to be created again (Arras
+    data deleted in iCloud settings), merges instead of deleting every
+    print;
+  - deleting the last print still reaches other devices;
+  - a record whose photo is missing no longer fails every pass;
+  - a print that couldn't be saved locally is never deleted everywhere;
+  - a new print whose photo file is missing is not uploaded.
+- A save starts a fresh record only when CloudKit reports the record doesn't
+  exist; before, any failed fetch could replace a print with one that had no
+  photo.
+- Widgets: a shuffle timeline now holds three hours and decodes each photo
+  once at no more than 1,200 pixels, instead of six photos at up to 2,048
+  pixels, which could pass the extension's memory limit on Large and Extra
+  Large widgets.
+  In the simulator a Large shuffle widget, added beside the Small one,
+  rendered the Instant print sharply at device resolution, and the gallery
+  preview no longer shows the turn-over button.
+- The photo editor can't be swiped away while it has unsaved changes.
+- `ArrasAppStoreTests` passed 247 of 247. `./build.sh --app-store`, the
+  direct `Arras` scheme, and ArrasMobile Debug and Release (with
+  `ARRAS_CLOUD_SYNC`) built.
+
+Same day, later: iPhone and iPad ask for a rating through
+`ReviewPromptRule` (three active days, a placed widget, once per version,
+90-day cooldown; `ReviewPromptRuleTests`). `ArrasAppStoreTests` passed 250 of
+250 and ArrasMobile built without warnings. The App Store Connect in-app
+purchases gained display names and descriptions in all 12 listing locales
+(drafts).
+
+Photo Frame fix (same day): launch-media capture found that Play opened a black
+screen on iPhone and iPad. The player read the photo list from state set in
+the same tap as the presentation flag and received an empty list; with no
+photos it also hid Done. The list now travels in the presented item
+(`fullScreenCover(item:)`) and Done is always shown. In the iPhone simulator,
+with Pro forced on in a scratch copy, Play showed the first print with the
+clock, Next and Flip (to the back note) worked, and Done returned to setup.
+
+Reference upgrade (same day): the study tools were rebuilt around `StudyMath`
+and given Reference-tier additions (Study Window, three to five values, colour
+picker, square and diagonal grids, proportion units, drawing classes). A
+rendering check found that the Reference tab had always analysed the square,
+letterboxed `thumbnail(for:)` image, so its grid, palette and measurements
+covered transparent bars; it now reads `studyImage(for:maxPixel:)` at the
+photo's own proportions. Checks run:
+
+- `ArrasAppStoreTests` passed 263 of 263, including 12 `StudyToolsTests`
+  (L* anchors, value thresholds and flattening, top-left colour sampling,
+  palette order, zoom/pan/mirror mapping, measuring, square grids, class
+  plans, repeat order) and `ReferenceStudyWindowTests` (floating level, all
+  Spaces, one reused window, opacity reset).
+- Offscreen renders (a temporary test, since removed) of the Reference tab at
+  500 × 470 and 760 × 720 pt in light and dark, the Study Window, the timed
+  drawing setup and the Reference offer sheet, which now scrolls its list and
+  no longer truncates the purchase button.
+- iPad simulator with Reference forced on: three values, square cells with
+  diagonals, colour picking (hex and value readout at the tapped point), a
+  unit then a 1.64 × unit line, and a full-screen Class session (15 poses,
+  28 min) where ending after three poses reported three.
+- `./build.sh --app-store`, the direct `Arras` scheme and ArrasMobile built;
+  the iOS Info.plist lists all four iPad orientations.
+- Not checked: the Study Window on a real display over another app (keyboard
+  focus, Spaces, full-screen apps), Split View and Slide Over on iPad, and
+  the chime sound.
+
+Store asset and consistency audit, the same day. The app, website and store
+drafts were checked against each other while the new screenshots were captured
+from the real Mac app and the iOS simulators. That found and fixed taps on
+the Lock Screen and StandBy choices being caught by a cropped preview photo,
+the screen sleeping during Photo Frame and drawing sessions, garlands pivoting
+away from tilted photos, missed eyes on close-up pets, Square Cells doing
+nothing without a grid, and a name read twice by VoiceOver in the mobile
+library. `testTiltedDecorationsPivotAroundTheirOwnPhoto` covers the garlands.
+`ArrasAppStoreTests` passed 264 of 264, `Arras` and `ArrasMobile` built, and
+`./build.sh --app-store` validated. The tabs, Photo Frame and every Reference
+tool, including the Square Cells fix, were used in the iPhone 18 Pro and iPad
+Air simulators. Not checked: keeping the screen awake on a
+physical device, and the chime.

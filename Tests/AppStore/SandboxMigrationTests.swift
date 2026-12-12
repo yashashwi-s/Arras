@@ -179,12 +179,12 @@ final class SandboxMigrationTests: XCTestCase {
     func testDeferredNativeTabSelectionKeepsTheLatestRequestAndHonorsUpdateNavigation() async {
         let navigation = SettingsNavigation()
         navigation.selectFromTabControl(.preferences)
-        navigation.selectFromTabControl(.privacy)
+        navigation.selectFromTabControl(.reference)
         XCTAssertEqual(navigation.selection, .photos)
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
-        XCTAssertEqual(navigation.selection, .privacy)
+        XCTAssertEqual(navigation.selection, .reference)
         navigation.selectFromTabControl(.photos)
         navigation.showUpdates()
         await withCheckedContinuation { continuation in

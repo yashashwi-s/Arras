@@ -201,10 +201,10 @@ def validate_app_store(app_store: dict[str, Any], scalars: dict[tuple[str, ...],
     )
     if app_store.get("bundleIdentifier") != expected_store_bundle:
         fail(f"appStore.bundleIdentifier must match project.yml ({expected_store_bundle})")
-    if app_store.get("listingName") != "Arras: Desktop Photo Widgets":
-        fail('appStore.listingName must be "Arras: Desktop Photo Widgets"')
-    if app_store.get("subtitle") != "Collages, slideshows & frames":
-        fail('appStore.subtitle must be "Collages, slideshows & frames"')
+    if app_store.get("listingName") != "Arras: Photo Widgets":
+        fail('appStore.listingName must be "Arras: Photo Widgets"')
+    if app_store.get("subtitle") != "Picture frames for your screen":
+        fail('appStore.subtitle must be "Picture frames for your screen"')
     if require_boolean(app_store.get("sandboxed"), "appStore.sandboxed") is not True:
         fail("appStore.sandboxed must be true")
     if require_boolean(app_store.get("telemetry"), "appStore.telemetry") is not False:

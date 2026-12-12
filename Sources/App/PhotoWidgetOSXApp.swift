@@ -6,7 +6,7 @@ struct PhotoWidgetOSXApp: App {
 
     var body: some Scene {
         // AppDelegate owns the one real settings window. Mirroring MainWindowView here
-        // creates a second window that misses the wordmark and can live on another Space.
+        // creates a second window that can live on another Space.
         // The scene only satisfies App; every user-facing Settings command targets the
         // AppDelegate window.
         Settings {
@@ -14,7 +14,7 @@ struct PhotoWidgetOSXApp: App {
         }
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { appDelegate.showSettingsWindow() }
+                Button("Settings…") { appDelegate.showSettingsFromMenu() }
                     .keyboardShortcut(",", modifiers: .command)
             }
         }

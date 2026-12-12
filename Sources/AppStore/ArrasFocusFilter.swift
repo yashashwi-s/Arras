@@ -72,6 +72,10 @@ enum ArrasFocusDecorationOption: String, AppEnum, CaseIterable, Sendable {
     case springPetals
     case autumnLeaves
     case monsoonRain
+    case fireflies
+    case newYearConfetti
+    case christmasBaubles
+    case ramadanLanterns
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Desktop Decoration"
 
@@ -80,11 +84,15 @@ enum ArrasFocusDecorationOption: String, AppEnum, CaseIterable, Sendable {
         .snow: DisplayRepresentation(title: "Snow"),
         .stringLights: DisplayRepresentation(title: "String lights"),
         .diwaliDiyas: DisplayRepresentation(title: "Diwali diyas"),
-        .holiColourDust: DisplayRepresentation(title: "Holi colour dust"),
+        .holiColourDust: DisplayRepresentation(title: "Holi color dust"),
         .halloweenCobwebs: DisplayRepresentation(title: "Halloween cobwebs"),
         .springPetals: DisplayRepresentation(title: "Spring petals"),
         .autumnLeaves: DisplayRepresentation(title: "Autumn leaves"),
-        .monsoonRain: DisplayRepresentation(title: "Monsoon rain")
+        .monsoonRain: DisplayRepresentation(title: "Monsoon rain"),
+        .fireflies: DisplayRepresentation(title: "Fireflies"),
+        .newYearConfetti: DisplayRepresentation(title: "New Year confetti"),
+        .christmasBaubles: DisplayRepresentation(title: "Christmas baubles"),
+        .ramadanLanterns: DisplayRepresentation(title: "Ramadan lanterns")
     ]
 
     var decorationKind: DesktopDecorationKind {
@@ -98,6 +106,10 @@ enum ArrasFocusDecorationOption: String, AppEnum, CaseIterable, Sendable {
         case .springPetals: return .springPetals
         case .autumnLeaves: return .autumnLeaves
         case .monsoonRain: return .monsoonRain
+        case .fireflies: return .fireflies
+        case .newYearConfetti: return .newYearConfetti
+        case .christmasBaubles: return .christmasBaubles
+        case .ramadanLanterns: return .ramadanLanterns
         }
     }
 
@@ -116,6 +128,10 @@ enum ArrasFocusDecorationOption: String, AppEnum, CaseIterable, Sendable {
         case .springPetals: self = .springPetals
         case .autumnLeaves: self = .autumnLeaves
         case .monsoonRain: self = .monsoonRain
+        case .fireflies: self = .fireflies
+        case .newYearConfetti: self = .newYearConfetti
+        case .christmasBaubles: self = .christmasBaubles
+        case .ramadanLanterns: self = .ramadanLanterns
         }
     }
 }

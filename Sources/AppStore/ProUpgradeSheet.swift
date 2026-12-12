@@ -51,6 +51,14 @@ struct ProUpgradeSheet<Preview: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBusyAction = false
+    @State private var page: Page = .pro
+
+    /// Each tier has its own page: Arras Pro, and Pro with Reference for artists.
+    enum Page: String, CaseIterable, Identifiable {
+        case pro = "Arras Pro"
+        case reference = "Pro with Reference"
+        var id: String { rawValue }
+    }
 
     init(
         feature: ArrasProFeature,
@@ -65,18 +73,29 @@ struct ProUpgradeSheet<Preview: View>: View {
     }
 
     private var isBusy: Bool { isBusyAction || store.isPurchasing || store.isRestoring }
-    private var ownsProPermanently: Bool { store.hasPurchasedPro || store.isEarlyBuyer || store.isLocalBuildUnlocked }
+    private var ownsProPermanently: Bool { store.hasProAccess }
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            Picker("Plan", selection: $page) {
+                ForEach(Page.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.horizontal, 20).padding(.bottom, 12)
+            .accessibilityIdentifier("pro-page-picker")
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    previewSection
-                    proStatusBanner
-                    includedFeaturesSection
-                    actionsSection
+                    switch page {
+                    case .pro:
+                        previewSection
+                        proStatusBanner
+                        includedFeaturesSection
+                        actionsSection
+                    case .reference:
+                        referencePage
+                    }
                     feedbackSection
                 }
                 .padding(20)
@@ -85,6 +104,10 @@ struct ProUpgradeSheet<Preview: View>: View {
             footer
         }
         .frame(width: 480, height: Constants.editorHeight(620))
+        .onAppear {
+            // A Pro owner without Reference came here for Reference; everyone else starts on Pro.
+            if store.hasProAccess && !store.hasReferenceAccess { page = .reference }
+        }
         .task {
             let isTestHost = ProcessInfo.processInfo.environment["ARRAS_UNIT_TESTING"] == "1"
             guard !isTestHost, store.proProduct == nil else { return }
@@ -129,6 +152,10 @@ struct ProUpgradeSheet<Preview: View>: View {
         if let message = store.earlyBuyerMessage {
             statusBanner(icon: "checkmark.seal.fill", text: message)
                 .accessibilityIdentifier("pro-early-buyer-message")
+        } else if store.hasPurchasedReference {
+            statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro with Reference is unlocked on this Mac.")
+        } else if store.proIncludesReference {
+            statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro is unlocked on this Mac. Reference is included with your purchase.")
         } else if store.hasPurchasedPro {
             statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro is unlocked on this Mac.")
         } else if store.isLocalBuildUnlocked {
@@ -172,7 +199,7 @@ struct ProUpgradeSheet<Preview: View>: View {
 
             Divider().padding(.vertical, 2)
 
-            Text("Includes 4 starter AI credits for upcoming tools, new festival decorations at no extra cost, and Universal Purchase for Mac and the upcoming iOS companion. One-time purchase, no subscription.")
+            Text("Includes new festival decorations at no extra cost and works on Mac and iPhone with the same Apple Account. One-time purchase, no subscription.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -202,6 +229,35 @@ struct ProUpgradeSheet<Preview: View>: View {
                     .padding(.top, 2)
                 }
             }
+        }
+    }
+
+    /// The Pro with Reference page: what artists get, then the purchase or upgrade.
+    private var referencePage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ReferenceOfferSummary(store: store)
+                .padding(16)
+                .settingsSectionSurface()
+            referencePurchase
+        }
+    }
+
+    @ViewBuilder
+    private var referencePurchase: some View {
+        if !store.hasReferenceAccess {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    runAction(dismissOnSuccess: true) { await store.purchaseReference() == .purchased }
+                } label: {
+                    Text(store.referenceOfferIsUpgrade
+                         ? "Upgrade, \(store.referenceOfferDisplayPrice)"
+                         : "Get Pro with Reference, \(store.referenceOfferDisplayPrice)")
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large).buttonStyle(.borderedProminent).disabled(isBusy)
+                .accessibilityIdentifier("pro-reference-unlock")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -359,7 +415,7 @@ struct ProFeatureDefaultPreview: View {
         case .filmLab: return "Six analog film stocks with instant, 1-minute shake-to-develop, or next-morning reveal, plus optional chin captions."
         case .hangingFrames: return "Nail and string, washi tape, pushpins, magnets or clips with natural swing on release."
         case .frameMaterials: return "Walnut, brass, gallery white, 35mm film strip, postage stamp and torn paper edges."
-        case .googlyEyesStyles: return "Sleepy blink, cross-eyed, eyes that watch each other, plus custom size and iris colour."
+        case .googlyEyesStyles: return "Sleepy blink, cross-eyed, eyes that watch each other, plus custom size and iris color."
         case .subjectCutoutAndParallax: return "Lift foreground subjects on device into floating stickers with die-cut edges, or enable pointer-driven 3D depth parallax."
         case .backNotes: return "Flip any photo frame over to read or write a date, place and short memory note on archival paper."
         case .smartSetups: return "Switch saved setups automatically with Light and Dark appearance, daytime and evening hours, or macOS Focus filters."

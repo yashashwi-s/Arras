@@ -9,7 +9,7 @@ vulnerability. The user-facing companion is the official
 ## Obtain and verify Arras
 
 New builds of Arras come from the **Mac App Store** as
-[Arras: Desktop Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
+[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
 (free on macOS 14 Sonoma or later, with optional Arras Pro in-app purchase).
 Apple signs, notarizes, sandboxes, and delivers updates for the Mac App Store
 edition (`com.yashashwi.arras.appstore`, Apple ID `6824271927`).
@@ -76,7 +76,28 @@ default to local payload inspection. Photos and layout data stay local on your
 Mac (inside the App Store app container, or under
 `~/Library/Application Support/PhotoWidget/` in the direct edition). Imported
 media is copied there and may be downsampled or re-encoded; exported `.arras`
-files contain those stored copies.
+files contain those stored copies. The iPhone and iPad edition keeps its
+library on the device, in an App Group container shared only with its own
+widgets. Its network use is the App Store (StoreKit purchases) and, in the
+cases below, the person's own iCloud.
+
+iCloud sync between iPhone, iPad and the Mac is compiled only into signed App
+Store builds and stays off until the person turns it on. When it is on, an
+Arras Pro owner's photos, looks, names and notes are stored in that person's
+own private CloudKit database and count against their iCloud storage. The
+developer cannot read private databases, and Arras runs no server of its own
+for sync.
+
+Separately, when the Mac App Store edition verifies (through Apple's signed
+`AppTransaction`) that someone bought Arras before it became free, it saves
+one `Entitlement` record (a date and the word "Mac") in that person's private
+iCloud database, and the iPhone and iPad app reads it to unlock the same
+purchases. It contains no library data and is written whether or not sync is
+on. Only apps signed by the developer's team can write to the container.
+
+Neither is collected by the developer, so the App Store **Data Not Collected**
+privacy answers still apply: Apple's definition excludes data that stays in a
+person's own iCloud and is not accessible to the developer.
 
 The app requests or uses system capabilities only for the feature that needs
 them:
@@ -108,7 +129,7 @@ direct distribution.
 
 ### Mac App Store edition (primary distribution, live in 2.6.0)
 
-`ArrasAppStore` is the primary free distribution (`Arras: Desktop Photo Widgets`,
+`ArrasAppStore` is the primary free distribution (`Arras: Photo Widgets`,
 bundle identifier `com.yashashwi.arras.appstore`). It runs inside the macOS App
 Sandbox, stores photos and layouts in its own container, and uses Apple-managed
 updates.
@@ -146,10 +167,7 @@ updates.
   authorization. Interactive region capture uses ScreenCaptureKit after its
   selection overlay closes. Release entitlements reject temporary filesystem and
   Debug/runtime exceptions.
-- **Planned later-release features (not live in 2.6.0):** Credits / Living
-  Portrait (opt-in single-photo server processing behind an explicit pre-upload
-  consent sheet naming the processor and confirming single-use deletion) and
-  Shared Frames (opt-in server-relayed shared frames with sender approval,
+- **Planned later-release features (not live in 2.6.0):** Shared Frames (opt-in server-relayed shared frames with sender approval,
   reporting, and blocking) are **not live in 2.6.0**. Before either ships in a
   later release, App Store Connect privacy responses, `PrivacyInfo.xcprivacy`,
   and this document will be updated to disclose the exact data flow.
@@ -212,7 +230,7 @@ Insights. Those website measurements are not embedded in the Arras app.
 ## Supported versions
 
 Security fixes are published through the **Mac App Store edition**
-(`Arras: Desktop Photo Widgets`). Version 2.6.0 is the final direct-download
+(`Arras: Photo Widgets`). Version 2.6.0 is the final direct-download
 release and will receive no further updates. Before reporting an issue in an
 older build, reproduce it on the latest Mac App Store release when it is safe
 to do so.

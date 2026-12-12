@@ -364,12 +364,30 @@ final class FilmAndDecorationsTests: XCTestCase {
     }
 
     @MainActor
+    func testTiltedDecorationsPivotAroundTheirOwnPhoto() {
+        // Core Animation applies `sublayerTransform` about the middle of the scene. The photo's
+        // center must stay put and its top corner must turn around it, wherever the photo is.
+        let scene = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let pivot = CGPoint(x: 250, y: 700), corner = CGPoint(x: 350, y: 780)
+        let t = CATransform3DGetAffineTransform(
+            DesktopDecorationView.tiltTransform(degrees: 10, around: pivot, in: scene))
+        func shown(_ p: CGPoint) -> CGPoint {
+            let q = CGPoint(x: p.x - scene.midX, y: p.y - scene.midY).applying(t)
+            return CGPoint(x: q.x + scene.midX, y: q.y + scene.midY)
+        }
+        XCTAssertEqual(shown(pivot).x, pivot.x, accuracy: 0.001)
+        XCTAssertEqual(shown(pivot).y, pivot.y, accuracy: 0.001)
+        let turned = CGPoint(x: 100, y: 80).applying(CGAffineTransform(rotationAngle: 10 * .pi / 180))
+        XCTAssertEqual(shown(corner).x, pivot.x + turned.x, accuracy: 0.001)
+        XCTAssertEqual(shown(corner).y, pivot.y + turned.y, accuracy: 0.001)
+    }
+
     func testAnchoredDecorationsTranslateWithTheirPhotoInsteadOfRebuilding() throws {
         let idA = UUID()
         let idB = UUID()
         let rectA = CGRect(x: 100, y: 200, width: 240, height: 160)
         let rectB = CGRect(x: 500, y: 200, width: 200, height: 150)
-        for kind in [DesktopDecorationKind.stringLights, .diwaliDiyas, .halloweenCobwebs] {
+        for kind in [DesktopDecorationKind.stringLights, .diwaliDiyas, .halloweenCobwebs, .christmasBaubles, .ramadanLanterns] {
             let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
             view.configure(kind: kind, stringLightsMode: .twinkle, intensity: 0.8, reduceMotion: false,
                            globalTargets: [DecorationTarget(id: idA, frame: rectA), DecorationTarget(id: idB, frame: rectB)])
@@ -389,6 +407,50 @@ final class FilmAndDecorationsTests: XCTestCase {
             view.updateGlobalTargets([DecorationTarget(id: idA, frame: CGRect(x: 100, y: 200, width: 300, height: 200)),
                                       DecorationTarget(id: idB, frame: rectB)])
             XCTAssertFalse(scene.sublayers?.first === before.first, "\(kind)")
+        }
+    }
+
+    @MainActor
+    func testRestingConfettiFollowsItsPhotoWhileFallingConfettiStaysScreenWide() throws {
+        let idA = UUID()
+        let idB = UUID()
+        let rectA = CGRect(x: 100, y: 200, width: 240, height: 160)
+        let rectB = CGRect(x: 500, y: 200, width: 200, height: 150)
+        let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
+        view.configure(kind: .newYearConfetti, stringLightsMode: .warm, intensity: 0.8, reduceMotion: false,
+                       globalTargets: [DecorationTarget(id: idA, frame: rectA), DecorationTarget(id: idB, frame: rectB)])
+        let scene = try XCTUnwrap(view.layer?.sublayers?.first { ($0.sublayers?.count ?? 0) > 0 })
+        let before = try XCTUnwrap(scene.sublayers)
+        XCTAssertEqual(before.count, 3, "One falling layer plus one resting group per photo")
+
+        view.updateGlobalTargets([DecorationTarget(id: idA, frame: rectA.offsetBy(dx: 40, dy: -25)),
+                                  DecorationTarget(id: idB, frame: rectB)])
+        let after = try XCTUnwrap(scene.sublayers)
+        XCTAssertTrue(zip(before, after).allSatisfy { $0 === $1 }, "Moving a photo must not restart the falling confetti")
+        let center = CGPoint(x: scene.bounds.midX, y: scene.bounds.midY)
+        XCTAssertEqual(after.filter { $0.position == CGPoint(x: center.x + 40, y: center.y - 25) }.count, 1)
+
+        // Removing a photo rebuilds only the resting groups; the falling layer keeps running.
+        view.updateGlobalTargets([DecorationTarget(id: idB, frame: rectB)])
+        let remaining = try XCTUnwrap(scene.sublayers)
+        XCTAssertEqual(remaining.count, 2)
+        XCTAssertTrue(remaining.first === before.first)
+    }
+
+    @MainActor
+    func testNewDecorationsAnimateOnlyOnTheRenderServerAndStayStillWithReduceMotion() {
+        func animationCount(_ layer: CALayer?) -> Int {
+            guard let layer else { return 0 }
+            return (layer.animationKeys()?.count ?? 0) + (layer.sublayers ?? []).reduce(0) { $0 + animationCount($1) }
+        }
+        let targets = [DecorationTarget(id: UUID(), frame: CGRect(x: 120, y: 260, width: 320, height: 220))]
+        for kind in [DesktopDecorationKind.fireflies, .newYearConfetti, .christmasBaubles, .ramadanLanterns] {
+            let view = DesktopDecorationView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), screenOrigin: .zero)
+            view.configure(kind: kind, stringLightsMode: .warm, intensity: 0.7, reduceMotion: false, globalTargets: targets)
+            XCTAssertGreaterThan(animationCount(view.layer), 0, kind.rawValue)
+            view.configure(kind: kind, stringLightsMode: .warm, intensity: 0.7, reduceMotion: true, globalTargets: targets)
+            XCTAssertGreaterThan(view.sceneSublayerCount, 0, kind.rawValue)
+            XCTAssertEqual(animationCount(view.layer), 0, "\(kind.rawValue) must be still with Reduce Motion")
         }
     }
 
@@ -477,7 +539,8 @@ final class FilmAndDecorationsTests: XCTestCase {
             XCTAssertFalse(controller.requiresDisplayLink, mode.rawValue)
             XCTAssertEqual(controller.usesRenderServerAnimation, mode == .twinkle || mode == .chase, mode.rawValue)
         }
-        for renderServerKind in [DesktopDecorationKind.diwaliDiyas, .holiColourDust, .halloweenCobwebs] {
+        for renderServerKind in [DesktopDecorationKind.diwaliDiyas, .holiColourDust, .halloweenCobwebs,
+                                   .fireflies, .newYearConfetti, .christmasBaubles, .ramadanLanterns] {
             controller.setActiveDecoration(renderServerKind)
             XCTAssertFalse(controller.requiresDisplayLink, renderServerKind.rawValue)
             XCTAssertTrue(controller.usesRenderServerAnimation, renderServerKind.rawValue)
@@ -601,7 +664,8 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertFalse(controller.isDisplayLinkRunning)
         XCTAssertTrue(controller.isAnimating)
 
-        for renderServerKind in [DesktopDecorationKind.diwaliDiyas, .holiColourDust, .halloweenCobwebs] {
+        for renderServerKind in [DesktopDecorationKind.diwaliDiyas, .holiColourDust, .halloweenCobwebs,
+                                   .fireflies, .newYearConfetti, .christmasBaubles, .ramadanLanterns] {
             controller.setActiveDecoration(renderServerKind)
             XCTAssertTrue(controller.hasActiveOverlays, renderServerKind.rawValue)
             XCTAssertFalse(controller.isDisplayLinkRunning, "\(renderServerKind.rawValue) should run on render server without displayLink")
@@ -843,7 +907,7 @@ final class FilmAndDecorationsTests: XCTestCase {
         XCTAssertEqual(view.activeDropletContainerIDs, Set([idB]))
 
         // Fallback layout when no widgets exist stays cleanly active inside `visibleFrame`.
-        for fallbackKind in [DesktopDecorationKind.stringLights, .diwaliDiyas, .halloweenCobwebs] {
+        for fallbackKind in [DesktopDecorationKind.stringLights, .diwaliDiyas, .halloweenCobwebs, .christmasBaubles, .ramadanLanterns] {
             view.configure(kind: fallbackKind, stringLightsMode: .twinkle, intensity: 0.7, reduceMotion: false, globalTargets: [])
             XCTAssertGreaterThan(view.sceneSublayerCount, 0, "\(fallbackKind.rawValue) fallback")
         }

@@ -60,6 +60,7 @@ if [ "$MODE" = --app-store ] || [ "$MODE" = --app-store-archive ]; then
       -derivedDataPath "$STORE_ROOT/DerivedData" CONFIGURATION_BUILD_DIR="$STORE_ROOT/Release" \
       ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
       ARRAS_LOCAL_PRO_UNLOCK_CONDITION=ARRAS_LOCAL_PRO_UNLOCK \
+      ARRAS_CLOUD_SYNC_CONDITION= CODE_SIGN_ENTITLEMENTS=Sources/AppStore/ArrasAppStore.entitlements \
       build > "$STORE_ROOT/build.log" 2>&1 || { tail -45 "$STORE_ROOT/build.log" >&2; exit 1; }
     python3 scripts/validate_app_bundle.py "$STORE_ROOT/Release/Arras.app" --distribution app-store
     codesign --verify --deep --strict "$STORE_ROOT/Release/Arras.app"

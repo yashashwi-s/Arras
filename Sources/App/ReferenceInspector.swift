@@ -33,12 +33,12 @@ struct ReferenceInspector: View {
                     if let preview {
                         Image(nsImage: preview).resizable().scaledToFit()
                             .frame(maxWidth: .infinity)
-                            .frame(height: 250)
+                            .frame(height: 165)
                             .accessibilityLabel("Preview of your edits")
                         .background(Color(nsColor: .underPageBackgroundColor))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                     } else {
-                        Text("The original photo couldn’t be loaded.").frame(height: 250)
+                        Text("The original photo couldn’t be loaded.").frame(height: 165)
                     }
                     Text(item.spaceImageFilenames.isEmpty
                          ? "Edits apply to the desktop. Originals stay unchanged. Rotation and crop update the photo’s proportions."
@@ -94,7 +94,7 @@ struct ReferenceInspector: View {
             }.padding(16)
         }
         .disclosureGroupStyle(FullRowDisclosureStyle())
-        .frame(width: 500, height: Constants.editorHeight(710))
+        .frame(width: 500, height: Constants.editorHeight(505))
         .onAppear {
             original = manager.loadDisplayContent(for: item).flatMap {
                 PhotoReferenceRenderer.previewSource($0.representativeImage)

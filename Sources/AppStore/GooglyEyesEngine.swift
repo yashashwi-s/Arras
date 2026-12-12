@@ -179,23 +179,21 @@ actor GooglyEyesFaceDetector {
             }
         }
 
-        if !animalBoxes.isEmpty {
-            let poseReq = VNDetectAnimalBodyPoseRequest()
-            let poses = ((try? handler.perform([poseReq])) != nil ? poseReq.results : nil) ?? []
-            var consumedPoseIndices = Set<Int>()
-            for box in animalBoxes {
-                if let posed = extractAnimalPoseEyePair(
-                    from: poses,
-                    consumedIndices: &consumedPoseIndices,
-                    inside: box,
-                    in: cgImage,
-                    imageSize: imageSize
-                ) {
-                    pairs.append(posed)
-                } else {
-                    pairs.append(estimatePetEyePair(from: box, imageSize: imageSize))
-                }
+        // Every photo is tried, not just those with a recognized cat or dog: the pose model
+        // also finds kittens, foxes and other pets that the animal classifier misses.
+        var poses = detectPetEyes(in: cgImage, expected: max(1, animalBoxes.count))
+            .filter { eyes in !humanBoxes.contains { $0.insetBy(dx: -0.02, dy: -0.02).contains(eyes.midpoint) } }
+        for box in animalBoxes {
+            let expanded = box.insetBy(dx: -0.04, dy: -0.04)
+            if let index = poses.indices.filter({ expanded.contains(poses[$0].left) && expanded.contains(poses[$0].right) })
+                .max(by: { poses[$0].confidence < poses[$1].confidence }) {
+                pairs.append(petEyePair(from: poses.remove(at: index), in: cgImage, imageSize: imageSize))
+            } else {
+                pairs.append(estimatePetEyePair(from: box, imageSize: imageSize))
             }
+        }
+        for eyes in poses where eyes.confidence >= petPoseOnlyConfidence {
+            pairs.append(petEyePair(from: eyes, in: cgImage, imageSize: imageSize))
         }
 
         return pairs.sorted {
@@ -229,44 +227,68 @@ actor GooglyEyesFaceDetector {
         return DetectedEyePair.clampPoint(CGPoint(x: box.minX + (sum.x / n) * box.width, y: box.minY + (sum.y / n) * box.height))
     }
 
-    private static func extractAnimalPoseEyePair(
-        from poses: [VNAnimalBodyPoseObservation],
-        consumedIndices: inout Set<Int>,
-        inside box: CGRect,
-        in cgImage: CGImage,
-        imageSize: CGSize
-    ) -> DetectedEyePair? {
-        let expanded = box.insetBy(dx: -0.04, dy: -0.04)
-        var bestMatch: (index: Int, left: CGPoint, right: CGPoint, score: CGFloat)?
+    /// Eye positions from the animal pose model, in whole-image coordinates. `confidence` is the
+    /// weakest of both eyes and the nose.
+    private struct PetEyes {
+        let left, right: CGPoint
+        let confidence: CGFloat
+        var midpoint: CGPoint { CGPoint(x: (left.x + right.x) * 0.5, y: (left.y + right.y) * 0.5) }
+    }
 
-        for (index, pose) in poses.enumerated() where !consumedIndices.contains(index) {
-            guard let l = try? pose.recognizedPoint(.leftEye), let r = try? pose.recognizedPoint(.rightEye),
-                  l.confidence >= 0.3, r.confidence >= 0.3,
-                  expanded.contains(l.location), expanded.contains(r.location),
-                  hypot(l.location.x - r.location.x, l.location.y - r.location.y) > 0.015 else { continue }
-            let confidence = CGFloat(l.confidence + r.confidence)
-            if bestMatch == nil || confidence > bestMatch!.score {
-                bestMatch = (index, l.location, r.location, confidence)
+    /// The pose model is trained on whole animals and often returns nothing for a portrait
+    /// that fills the frame, so later passes shrink the photo inside a plain border.
+    private static let petPoseMargins: [CGFloat] = [0, 0.25, 0.75]
+    private static let petPoseOnlyConfidence: CGFloat = 0.6
+
+    private static func detectPetEyes(in cgImage: CGImage, expected: Int) -> [PetEyes] {
+        var best: [PetEyes] = []
+        for margin in petPoseMargins {
+            guard let input = margin == 0 ? cgImage : bordered(cgImage, margin: margin) else { continue }
+            let request = VNDetectAnimalBodyPoseRequest()
+            guard (try? VNImageRequestHandler(cgImage: input, options: [:]).perform([request])) != nil else { continue }
+            func whole(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: p.x * (1 + 2 * margin) - margin, y: p.y * (1 + 2 * margin) - margin)
             }
+            let found = (request.results ?? []).compactMap { pose -> PetEyes? in
+                guard let l = try? pose.recognizedPoint(.leftEye), let r = try? pose.recognizedPoint(.rightEye),
+                      l.confidence >= 0.3, r.confidence >= 0.3 else { return nil }
+                let left = whole(l.location), right = whole(r.location)
+                let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+                guard unit.contains(left), unit.contains(right),
+                      hypot(left.x - right.x, left.y - right.y) > 0.015 else { return nil }
+                let nose = (try? pose.recognizedPoint(.nose))?.confidence ?? 0
+                return PetEyes(left: left, right: right, confidence: CGFloat(min(l.confidence, r.confidence, nose)))
+            }
+            if found.count > best.count { best = found }
+            if best.count >= expected { break }
         }
+        return best
+    }
 
-        guard let match = bestMatch else { return nil }
-        consumedIndices.insert(match.index)
+    /// The photo centered in a gray border `margin` times its own size on every side.
+    private static func bordered(_ image: CGImage, margin: CGFloat, maxPixel: CGFloat = 1280) -> CGImage? {
+        let full = CGSize(width: CGFloat(image.width) * (1 + 2 * margin), height: CGFloat(image.height) * (1 + 2 * margin))
+        let scale = min(1, maxPixel / max(full.width, full.height))
+        let size = CGSize(width: (full.width * scale).rounded(), height: (full.height * scale).rounded())
+        guard size.width >= 16, size.height >= 16,
+              let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        ctx.fill(CGRect(origin: .zero, size: size))
+        ctx.interpolationQuality = .high
+        let w = size.width / (1 + 2 * margin), h = size.height / (1 + 2 * margin)
+        ctx.draw(image, in: CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h))
+        return ctx.makeImage()
+    }
 
-        let refinedLeft = refineDarkEyeCenter(
-            around: match.left,
-            in: cgImage,
-            searchRadiusNormalized: petEyeRefinementRadiusNormalized
-        )
-        let refinedRight = refineDarkEyeCenter(
-            around: match.right,
-            in: cgImage,
-            searchRadiusNormalized: petEyeRefinementRadiusNormalized
-        )
+    private static func petEyePair(from eyes: PetEyes, in cgImage: CGImage, imageSize: CGSize) -> DetectedEyePair {
+        let left = refineDarkEyeCenter(around: eyes.left, in: cgImage)
+        let right = refineDarkEyeCenter(around: eyes.right, in: cgImage)
         return DetectedEyePair(
-            leftEyeCenter: refinedLeft,
-            rightEyeCenter: refinedRight,
-            baseDiameter: eyeDiameter(left: refinedLeft, right: refinedRight, imageSize: imageSize, scaleFactor: petEyeScaleFactor),
+            leftEyeCenter: left,
+            rightEyeCenter: right,
+            baseDiameter: eyeDiameter(left: left, right: right, imageSize: imageSize, scaleFactor: petEyeScaleFactor),
             isPet: true
         )
     }

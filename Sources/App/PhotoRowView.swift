@@ -68,6 +68,7 @@ struct PhotoRowView: View {
     @ObservedObject var manager: PhotoManager
     var onMenuUpdate: (() -> Void)?
     var onEditSlideshow: ((UUID) -> Void)?
+    var controlsOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isExpanded = false
@@ -95,9 +96,13 @@ struct PhotoRowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if controlsOnly {
+                behaviourPanel
+            } else {
+                header
+            }
 
-            if isExpanded {
+            if isExpanded && !controlsOnly {
                 VStack(spacing: 0) {
                     separator
                     expandedPanel
@@ -107,7 +112,7 @@ struct PhotoRowView: View {
                 }
             }
         }
-        .background(rowBackground)
+        .background { if !controlsOnly { rowBackground } }
         .onHover { isHovering = $0 }
         #if ARRAS_APP_STORE
         .sheet(item: $frameInspectorTab) { tab in
@@ -292,6 +297,44 @@ struct PhotoRowView: View {
         .help(tip)
         .accessibilityLabel(tip)
         .accessibilityHint(hint)
+    }
+
+    // MARK: Behaviour (workspace editor)
+
+    /// The workspace editor's Behaviour tab: what the widget does rather than how it looks
+    /// or where it sits, which the editor's other tabs already cover.
+    private var behaviourPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingRow("Double-click") {
+                Picker("", selection: Binding(
+                    get: { item.clickAction },
+                    set: { manager.setClickAction(item.id, $0); onMenuUpdate?() }
+                )) {
+                    ForEach(WidgetClickAction.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Double-click action")
+                .accessibilityIdentifier("photo-click-action")
+            }
+            if item.media.kind.isVideoKind {
+                separator.padding(.vertical, 2)
+                videoPlaybackControls
+            }
+            if !item.spaceImageFilenames.isEmpty || item.liveFolderSource != nil || item.photosLibrarySource != nil {
+                separator.padding(.vertical, 2)
+                smartCanvasControls
+            }
+            separator.padding(.vertical, 2)
+            HStack {
+                if item.allowsManualMediaEditing { Button(replaceTitle) { replace() } }
+                Button("Duplicate") { manager.duplicatePhoto(item.id); onMenuUpdate?() }
+                Spacer()
+                Button("Export .arras…") { exportWidget() }
+            }.controlSize(.small)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("photo-behaviour-settings-\(item.id.uuidString)")
     }
 
     // MARK: Expanded panel
