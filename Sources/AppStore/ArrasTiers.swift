@@ -8,7 +8,7 @@ import Foundation
 enum ArrasTier {
     /// Arras Pro: every Pro feature on Mac and iPhone.
     static let proProductID = "com.yashashwi.arras.pro.lifetime"
-    /// Pro with Reference: Pro plus Reference boards, and the whole app on iPad.
+    /// Pro with Reference: Pro plus Reference boards, and every paid feature on iPad.
     static let proReferenceProductID = "com.yashashwi.arras.pro.reference"
     /// Adds Reference to an existing Arras Pro purchase. Only offered to Pro owners.
     static let referenceUpgradeProductID = "com.yashashwi.arras.pro.reference.upgrade"

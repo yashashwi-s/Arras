@@ -255,7 +255,7 @@ struct MobilePaywall: View {
             feature("square.and.arrow.down", "PureRef import on Mac", "Bring the pictures from a .pur file into a board.")
         }
         Section("Arras on iPad") {
-            feature("ipad.landscape", "The whole iPad app", "Reference, Photo Frame, every Pro look and iCloud sync.")
+            feature("ipad.landscape", "Everything on iPad", "Reference tools, Photo Frame, every Pro look and iCloud sync.")
         }
         Section("Everything in Arras Pro") {
             feature("star.square.on.square", "On iPhone and Mac", "Pro looks, Photo Frame, iCloud sync and every Arras Pro feature on Mac.")

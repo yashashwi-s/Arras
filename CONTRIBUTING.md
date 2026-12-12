@@ -1501,3 +1501,8 @@ library. `testTiltedDecorationsPivotAroundTheirOwnPhoto` covers the garlands.
 tool, including the Square Cells fix, were used in the iPhone 18 Pro and iPad
 Air simulators. Not checked: keeping the screen awake on a
 physical device, and the chime.
+
+Build 2216 (12 December 2026): the Pro with Reference text on Mac and in the
+iPhone and iPad app no longer says the whole iPad app needs that purchase. Basic
+iPad widgets are free. Build 2215 was uploaded with the old text, so 2216
+replaces it.

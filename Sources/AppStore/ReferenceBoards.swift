@@ -486,7 +486,7 @@ struct ReferenceOfferSummary: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("For artists and designers").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("Everything in Arras Pro, plus the tools for working from references on Mac and the whole app on iPad.")
+                Text("Everything in Arras Pro, plus the tools for working from references on Mac and iPad.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             group("Artist tools") {
@@ -499,7 +499,7 @@ struct ReferenceOfferSummary: View {
             Text("Grid, grayscale, notan, squint, palette, measuring, timed drawing, crop and notes stay free for everyone.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             group("Arras on iPad") {
-                row("ipad.landscape", "The whole iPad app", "Reference with the same study tools, Photo Frame, every Pro look and iCloud sync, with this one purchase.")
+                row("ipad.landscape", "Everything on iPad", "Reference with the same study tools, Photo Frame, every Pro look and iCloud sync, with this one purchase.")
             }
             group("Everything in Arras Pro") {
                 row("star.square.on.square", "On Mac and iPhone", "Decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers, back-of-photo notes, setup switching, Pro looks and Photo Frame on iPhone, and iCloud sync.")

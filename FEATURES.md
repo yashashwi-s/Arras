@@ -136,7 +136,7 @@ already yours for life at no extra cost (quietly acknowledged in the app).
   and Dark appearance, daytime and evening schedules, or macOS Focus Filters
   configured in System Settings → Focus → Focus Filters → Arras.
 - **Universal Purchase:** Arras Pro covers the Mac and Arras for iPhone (Pro
-  looks, Photo Frame and iCloud sync); the iPad app needs Arras Pro with
+  looks, Photo Frame and iCloud sync); on iPad, paid features need Arras Pro with
   Reference (see [iPhone and iPad](#iphone-and-ipad-app-store-26)).
 
 ### Arras Pro with Reference (optional one-time unlock)
