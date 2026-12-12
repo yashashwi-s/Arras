@@ -76,7 +76,7 @@ struct MobileSettings: View {
             Form {
                 Section {
                     HStack {
-                        Text(store.isPad ? "Arras Pro with Reference" : "Arras Pro")
+                        Text(store.tierName)
                         Spacer()
                         Text(store.access.pro ? "Unlocked" : "Not purchased").foregroundStyle(.secondary)
                     }
@@ -111,7 +111,7 @@ struct MobileSettings: View {
                     } footer: {
                         Text(store.access.pro
                              ? "Photos, frames and notes stay in your own iCloud and appear on your other devices signed in to the same Apple Account."
-                             : "Sync is part of \(store.isPad ? "Arras Pro with Reference" : "Arras Pro").")
+                             : "Sync is part of \(store.tierName).")
                     }
                 }
 

@@ -1506,3 +1506,7 @@ Build 2216 (12 December 2026): the Pro with Reference text on Mac and in the
 iPhone and iPad app no longer says the whole iPad app needs that purchase. Basic
 iPad widgets are free. Build 2215 was uploaded with the old text, so 2216
 replaces it.
+
+Build 2217 (12 December 2026): on iPad, the Frame tab, the VoiceOver hint on
+locked looks and the upgrade text now name Arras Pro with Reference as the
+purchase they need. The iPhone text is unchanged in meaning.

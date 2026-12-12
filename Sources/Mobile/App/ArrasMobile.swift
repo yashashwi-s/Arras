@@ -230,7 +230,7 @@ private struct MobileWorkspace: View {
                 editing = EditRequest(print: print, shape: shape)
             }
                 .tabItem { Label("Widgets", systemImage: "square.grid.2x2") }.tag(1)
-            PhotoFrameSetup(photos: photos, unlocked: store.access.pro) { paywall = true }
+            PhotoFrameSetup(photos: photos, unlocked: store.access.pro, tierName: store.tierName) { paywall = true }
                 .tabItem { Label("Frame", systemImage: "play.rectangle") }.tag(2)
             if isPad {
                 referenceTab.tabItem { Label("Reference", systemImage: "pencil.and.ruler") }.tag(3)
@@ -633,7 +633,7 @@ private struct PrintEditor: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(look.rawValue)
-                .accessibilityHint(locked ? "Arras Pro look" : "")
+                .accessibilityHint(locked ? "Needs \(store.tierName)" : "")
                 .accessibilityAddTraits(photo.look == look ? [.isSelected] : [])
             }
         }

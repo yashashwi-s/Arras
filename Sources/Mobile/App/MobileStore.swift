@@ -29,6 +29,8 @@ final class MobileStore: ObservableObject {
     private static let proIncludesReferenceKey = "arras.mobile.proIncludesReference"
 
     let isPad: Bool
+    /// The purchase that unlocks the paid features on this device.
+    var tierName: String { isPad ? "Arras Pro with Reference" : "Arras Pro" }
 
     init(defaults: UserDefaults = .standard, isPad: Bool = UIDevice.current.userInterfaceIdiom == .pad,
          earlyBuyer: EarlyBuyerBridge? = nil) {
@@ -288,7 +290,7 @@ struct MobilePaywall: View {
             return store.access.pro ? "Arras Pro is unlocked." : "Every frame, Photo Frame and iCloud sync."
         case .reference:
             if store.isPad && store.ownsProPurchase && store.referenceOfferID != nil {
-                return "You own Arras Pro. On iPad, Arras needs Reference too; add it for \(store.price(ArrasTier.referenceUpgradeProductID))."
+                return "You own Arras Pro. On iPad, paid features need Reference too; add it for \(store.price(ArrasTier.referenceUpgradeProductID))."
             }
             return "For artists: everything in Arras Pro, plus Reference on iPad and boards on Mac."
         }

@@ -137,6 +137,7 @@ struct WidgetStudio: View {
 struct PhotoFrameSetup: View {
     let photos: [MobilePrint]
     var unlocked = true
+    var tierName = "Arras Pro"
     var showPaywall: () -> Void = {}
     @State private var seconds = 30
     @State private var clock = true
@@ -172,7 +173,7 @@ struct PhotoFrameSetup: View {
                                 .frame(maxWidth: .infinity)
                         }
                     } footer: {
-                        if !unlocked { Text("Photo Frame is part of Arras Pro.") }
+                        if !unlocked { Text("Photo Frame is part of \(tierName).") }
                     }
                 } else {
                     ContentUnavailableView("Add photos in Library", systemImage: "photo")
