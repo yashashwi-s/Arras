@@ -645,7 +645,7 @@ files already downloaded or referenced by a checksum.
 | --- | --- |
 | README.md | Concise overview, Mac App Store download, open-source/final-direct status and starting points |
 | FEATURES.md | Task-based guide for the checkout's version, with planned work clearly labeled |
-| docs/APP_STORE_METADATA.md | Mac App Store copy, pricing, custom product pages and App Privacy details |
+| docs/APP_STORE_METADATA.md | App Store copy, purchases and App Privacy details; release operations stay private |
 | ARCHITECTURE.md | Ownership and engineering contracts |
 | SECURITY.md | Distribution trust, sandboxing, local data, networking and disclosure policy |
 | CONTRIBUTING.md / CLAUDE.md | Contributor/agent guidance and verification |
