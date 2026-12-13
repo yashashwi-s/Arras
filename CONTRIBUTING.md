@@ -1533,3 +1533,17 @@ its widget extension) for the iOS Simulator and the direct `Arras` target, and
 GitHub Actions are pinned to commit SHAs that Dependabot keeps current. Both
 builds, `ArrasAppStoreTests` (280 of 280) and the Python validator tests
 (50) passed locally; the workflow itself runs only after the branch is pushed.
+
+Purchase checks (13 December 2026): an ad-hoc Release simulator build with the
+production identifier loaded the three products from the App Store Connect
+sandbox ($9.99 shown on iPhone). It could not buy them: Apple accepted the
+sandbox tester's password, but the iOS 27 Simulator failed FairPlay (anisette)
+provisioning, both from the purchase prompt and from Settings › Developer ›
+Sandbox Apple Account. The same flows passed in `SKTestSession`
+(`StoreKitPurchaseFlowTests`, `ReferenceTierTests`: 19 of 19): buying Pro,
+the $4.99 upgrade for a Pro owner, Pro with Reference, refunds and Ask to Buy.
+In the iPad simulator without the store, Settings, the Reference tab and the
+upgrade sheet named Arras Pro with Reference, with no price and **Try Again**.
+On iPad the buy button sits below the fold of the short sheet. Still needed on
+a physical device or a TestFlight build: real sandbox purchases of all three
+products and Restore Purchases.
