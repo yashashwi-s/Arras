@@ -131,17 +131,13 @@ enum MobileLibraryStore {
         return folder
     }
 
-    private static var indexURL: URL { directory.appendingPathComponent("library.json") }
+    static var indexURL: URL { directory.appendingPathComponent("library.json") }
 
-    /// Prints without images, newest first as stored.
+    /// Prints without images, newest first as stored. For the widgets, which only read; the app
+    /// loads and saves through `MobileLibrary`, which tells an empty list from a lost one.
     static func readIndex() -> [MobilePrint] {
         guard let data = try? Data(contentsOf: indexURL) else { return [] }
         return (try? JSONDecoder().decode([MobilePrint].self, from: data)) ?? []
-    }
-
-    static func writeIndex(_ prints: [MobilePrint]) throws {
-        let data = try JSONEncoder().encode(prints)
-        try data.write(to: indexURL, options: .atomic)
     }
 
     /// Stores a downsampled JPEG copy and returns its file name.

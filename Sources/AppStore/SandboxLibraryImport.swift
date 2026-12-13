@@ -169,6 +169,15 @@ enum SandboxLibraryImport {
             if hadDestination { try move(backup, destination) }
             throw error
         }
+        // Photos shared with iPhone and iPad live beside the desktop library and don't count
+        // as widgets, so an otherwise empty library can still hold them. A direct library
+        // never has any. If the copy fails, sync downloads them again instead of reading
+        // the missing list as a deletion (`SyncIndexFile`).
+        let inbox = backup.appendingPathComponent("Synced", isDirectory: true)
+        let keptInbox = destination.appendingPathComponent("Synced", isDirectory: true)
+        if hadDestination, fileManager.fileExists(atPath: inbox.path), !fileManager.fileExists(atPath: keptInbox.path) {
+            try? fileManager.copyItem(at: inbox, to: keptInbox)
+        }
         // Retain any former empty library's unreferenced files for recovery.
     }
 }

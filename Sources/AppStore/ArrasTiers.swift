@@ -33,14 +33,18 @@ enum ArrasTier {
     static let referenceIncludedBefore = Date(timeIntervalSince1970: 1_797_552_000) // 2026-12-18T00:00:00Z
 
     /// Whether a verified Arras Pro transaction carries Reference. Family Sharing and
-    /// restores keep the original purchase date, so they inherit the same answer.
-    static func proIncludesReference(originalPurchaseDate: Date) -> Bool {
-        originalPurchaseDate < referenceIncludedBefore
+    /// restores keep the original purchase date, so they inherit the same answer. Sandbox
+    /// purchases never do, so App Review and TestFlight see all three products as sold.
+    static func proIncludesReference(originalPurchaseDate: Date, isProduction: Bool) -> Bool {
+        isProduction && originalPurchaseDate < referenceIncludedBefore
     }
 
-    /// Arras was a paid Mac app before this instant (2026-12-10T00:00:00Z). The Mac also
-    /// accepts any original version older than 2.6; iPhone and iPad have only the date.
-    static let paidAppCutoff = Date(timeIntervalSince1970: 1_796_860_800)
+    /// Anyone who got the app before this instant (2026-12-18T00:00:00Z) bought it, so 2.6
+    /// must not be released before it: earlier free downloads would count as paid ones.
+    /// The Mac also accepts any original version older than 2.6, which covers people who pay
+    /// between this date and the switch to free. iPhone and iPad have only the date, or the
+    /// marker the Mac leaves (`EarlyBuyerBridge`).
+    static let paidAppCutoff = referenceIncludedBefore
 
     /// iPhone and iPad: whether the universal purchase's original date shows a paid Mac
     /// purchase. The iOS app did not exist before the cutoff, so an iOS-only download can
@@ -61,13 +65,14 @@ enum ArrasTier {
     ///
     /// People who bought Arras before it became free keep everything, Reference included,
     /// and so does Arras Pro bought before Reference existed (`proIncludesReference`).
-    /// The upgrade is sold only to Pro owners, so owning it implies Pro as well.
+    /// The upgrade adds to Arras Pro and unlocks nothing alone, for example once the Pro
+    /// purchase has been refunded or is no longer shared by a family member.
     static func access(owned: Set<String>, proIncludesReference: Bool = false,
                        isEarlyBuyer: Bool = false, isLocalBuild: Bool = false) -> Access {
         if isEarlyBuyer || isLocalBuild { return .everything }
         let ownsPro = owned.contains(proProductID)
-        let reference = owned.contains(proReferenceProductID) || owned.contains(referenceUpgradeProductID)
-            || (ownsPro && proIncludesReference)
+        let reference = owned.contains(proReferenceProductID)
+            || (ownsPro && (proIncludesReference || owned.contains(referenceUpgradeProductID)))
         return Access(pro: reference || ownsPro, reference: reference)
     }
 
@@ -78,9 +83,20 @@ enum ArrasTier {
     }
 
     /// The Reference product a person should be offered: the upgrade when they already own
-    /// Pro outright, otherwise the full tier. Nil when Reference is already unlocked.
-    static func referenceOffer(for access: Access, ownsProPurchase: Bool) -> String? {
+    /// Pro outright, Pro when they hold only the upgrade, otherwise the full tier. Nil when
+    /// Reference is already unlocked.
+    static func referenceOffer(for access: Access, owned: Set<String>) -> String? {
         guard !access.reference else { return nil }
-        return ownsProPurchase ? referenceUpgradeProductID : proReferenceProductID
+        if owned.contains(proProductID) { return referenceUpgradeProductID }
+        return owned.contains(referenceUpgradeProductID) ? proProductID : proReferenceProductID
+    }
+
+    /// Button title for whichever product `referenceOffer` names.
+    static func referenceOfferTitle(_ id: String) -> String {
+        switch id {
+        case referenceUpgradeProductID: return "Add Reference"
+        case proProductID: return "Get Arras Pro"
+        default: return "Get Pro with Reference"
+        }
     }
 }

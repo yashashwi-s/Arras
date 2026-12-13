@@ -119,39 +119,106 @@ enum SyncPlan {
 // MARK: - Transport & Library
 
 /// Where prints are stored remotely. CloudKit in the apps; an in-memory fake in tests.
+/// Every call either does all of what it says or throws. A partial result that looked
+/// complete would later read as a deletion and cost someone their photos.
 protocol SyncTransport {
     func fetchAll() async throws -> [SyncedPrint]
     /// Downloads one image and returns a local file the caller may move.
     func fetchImage(for id: UUID) async throws -> URL
+    /// `imageAt` is nil when only the details changed. Throws `SyncConflict` when the server
+    /// copy changed or disappeared since it was fetched, and then changes nothing.
     func save(_ print: SyncedPrint, imageAt url: URL?) async throws
     func delete(_ ids: [UUID]) async throws
     /// Which remote database a pass is talking to. Called once at the start of every pass.
     func openRemote() async throws -> SyncRemote
 }
 
+/// Another device got there first. The print is left alone and compared again next pass.
+struct SyncConflict: Error {}
+
 /// The identity of the remote side, used to decide whether the shared history still applies.
 struct SyncRemote: Equatable {
     /// The iCloud account, or nil when unknown.
     var account: String?
-    /// True when the remote store had to be created this pass: it never existed, or the
-    /// person deleted Arras data in iCloud settings.
-    var isNew = false
+    /// Names this particular store. A store that was deleted (Arras data removed in iCloud
+    /// settings) and created again has another generation, on every device that looks at it.
+    var generation: String?
 }
 
-extension SyncTransport {
-    func openRemote() async throws -> SyncRemote { SyncRemote() }
+/// Whether the local list can be believed. An empty list that merely failed to load would
+/// otherwise read as "the person deleted everything".
+enum SyncLibraryHealth: Equatable {
+    case ready
+    /// The list was lost or replaced: what is here is real, but what is missing proves nothing.
+    case rebuilt
+    /// The list exists but can't be read right now. Nothing may sync.
+    case unreadable
 }
 
 /// The local side of a sync: the iPhone and iPad library, or the Mac's iPhone inbox.
 @MainActor
 protocol SyncLibrary: AnyObject {
+    func syncHealth() -> SyncLibraryHealth
+    /// A pass that started from a `rebuilt` library has finished merging.
+    func syncDidRecover()
     func syncSnapshot() -> [SyncedPrint]
     func syncImageURL(for id: UUID) -> URL?
     /// Adds or updates a print from another device. `imageURL` is nil when only the details
-    /// changed. Returns false when it couldn't be stored, so it isn't recorded as shared.
+    /// changed. Returns false, leaving the library as it was, when it couldn't be saved.
     @discardableResult
     func applySynced(_ print: SyncedPrint, imageURL: URL?) -> Bool
-    func removeSynced(_ id: UUID)
+    /// Returns false, keeping the print and its photo, when the change couldn't be saved.
+    @discardableResult
+    func removeSynced(_ id: UUID) -> Bool
+}
+
+extension SyncLibrary {
+    func syncHealth() -> SyncLibraryHealth { .ready }
+    func syncDidRecover() {}
+}
+
+// MARK: - Index File
+
+/// Loads the JSON list behind a sync library and says whether it can be believed.
+///
+/// A small marker file beside the index remembers that the list was lost or repaired, across
+/// launches, until a sync has merged it again. Without it, the first save after a repair
+/// would make the shorter list look like a deliberate one.
+struct SyncIndexFile<Item: Codable> {
+    let url: URL
+    private var marker: URL { url.appendingPathExtension("rebuilt") }
+
+    func load() -> (items: [Item], health: SyncLibraryHealth) {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: url.path) else {
+            markRebuilt()
+            return ([], .rebuilt)
+        }
+        guard let data = try? Data(contentsOf: url) else { return ([], .unreadable) }
+        if let items = try? JSONDecoder().decode([Item].self, from: data) {
+            return (items, fileManager.fileExists(atPath: marker.path) ? .rebuilt : .ready)
+        }
+        // Damaged: keep the original for recovery and carry on with every entry that reads.
+        let copy = url.deletingPathExtension()
+            .appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
+        try? data.write(to: copy, options: .atomic)
+        markRebuilt()
+        let readable = (try? JSONDecoder().decode([Readable].self, from: data)) ?? []
+        return (readable.compactMap(\.item), .rebuilt)
+    }
+
+    func save(_ items: [Item]) throws {
+        try JSONEncoder().encode(items).write(to: url, options: .atomic)
+    }
+
+    func clearRebuilt() { try? FileManager.default.removeItem(at: marker) }
+
+    private func markRebuilt() { try? Data().write(to: marker) }
+
+    private struct Readable: Decodable {
+        let item: Item?
+        init(from decoder: Decoder) throws { item = try? Item(from: decoder) }
+    }
 }
 
 // MARK: - Engine
@@ -162,6 +229,9 @@ final class SyncEngine: ObservableObject {
         case off
         case idle(lastSync: Date?)
         case syncing
+        /// Signed in to another iCloud account than last time. Nothing moves until the person
+        /// agrees, because syncing would copy this library into that account.
+        case accountChanged
         case unavailable(String)
         case failed(String)
     }
@@ -172,12 +242,20 @@ final class SyncEngine: ObservableObject {
     private let stateKey: String
     private var running = false
     private var again = false
+    private var mergeApproved = false
+    /// Changes whenever sync is turned off, so a pass that is still waiting on the network
+    /// stops instead of moving or deleting anything afterwards.
+    private var epoch = 0
+
+    private var dateKey: String { stateKey + ".date" }
+    private var accountKey: String { stateKey + ".account" }
+    private var generationKey: String { stateKey + ".generation" }
 
     init(transport: SyncTransport, defaults: UserDefaults = .standard, stateKey: String = "arras.sync.syncedIDs") {
         self.transport = transport
         self.defaults = defaults
         self.stateKey = stateKey
-        status = .idle(lastSync: defaults.object(forKey: stateKey + ".date") as? Date)
+        status = .idle(lastSync: defaults.object(forKey: dateKey) as? Date)
     }
 
     var previouslySynced: Set<UUID> {
@@ -196,73 +274,145 @@ final class SyncEngine: ObservableObject {
     }
 
     /// Forgets which prints were shared, so turning sync back on never deletes anything:
-    /// everything is treated as new on both sides and merged.
+    /// everything is treated as new on both sides and merged. Stops a running pass. The
+    /// account is remembered, so a different one still asks first.
     func reset() {
+        epoch += 1
+        again = false
+        mergeApproved = false
         defaults.removeObject(forKey: stateKey)
-        defaults.removeObject(forKey: stateKey + ".date")
-        defaults.removeObject(forKey: stateKey + ".account")
+        defaults.removeObject(forKey: dateKey)
+        defaults.removeObject(forKey: generationKey)
         status = .off
     }
 
+    /// The person agreed to merge this library with the iCloud account now signed in.
+    func approveAccountChange() { mergeApproved = true }
+
     func markUnavailable(_ reason: String) { status = .unavailable(reason) }
 
+    private struct Stopped: Error {}
+
     private func pass(_ library: SyncLibrary) async {
+        let started = epoch
+        /// Call after every wait: the person may have turned sync off in the meantime.
+        func proceed() throws { if epoch != started { throw Stopped() } }
+
         status = .syncing
         do {
             let remoteSide = try await transport.openRemote()
+            try proceed()
+            let lastAccount = defaults.string(forKey: accountKey)
+            if let lastAccount, remoteSide.account != lastAccount, !mergeApproved {
+                status = .accountChanged
+                return
+            }
             let remote = try await transport.fetchAll()
-            let local = library.syncSnapshot()
-            let history = Self.trustedHistory(previouslySynced, remote: remoteSide,
-                                              lastAccount: defaults.string(forKey: stateKey + ".account"))
-            let plan = SyncPlan.make(local: local, remote: remote, previouslySynced: history)
+            try proceed()
 
-            for id in plan.deleteLocal { library.removeSynced(id) }
-            if !plan.deleteRemote.isEmpty { try await transport.delete(plan.deleteRemote) }
+            let health = library.syncHealth()
+            guard health != .unreadable else {
+                status = .failed("Arras couldn’t read its photo list, so nothing was synced. Reopen Arras to try again.")
+                return
+            }
+            let local = library.syncSnapshot()
+            let history = Self.trustedHistory(
+                previouslySynced, remote: remoteSide, lastAccount: lastAccount,
+                lastGeneration: defaults.string(forKey: generationKey), health: health)
+            let plan = SyncPlan.make(local: local, remote: remote, previouslySynced: history)
+            let localIDs = Set(local.map(\.id)), remoteIDs = Set(remote.map(\.id))
+
             // Prints that couldn't move this pass. They stay out of the shared history, so the
             // next pass tries again instead of reading their absence as a deletion.
             var skipped: Set<UUID> = []
+            // Local deletions that couldn't be saved stay in the history to be tried again.
+            var stillHere: Set<UUID> = []
+            func current(_ id: UUID) -> SyncedPrint? { library.syncSnapshot().first { $0.id == id } }
+
+            for id in plan.deleteLocal where !library.removeSynced(id) { stillHere.insert(id) }
+            if !plan.deleteRemote.isEmpty {
+                try await transport.delete(plan.deleteRemote)
+                try proceed()
+            }
+            // Downloads come first, so full iCloud storage stops only what this device sends.
+            // A shared print whose photo file went missing here gets it back.
+            let damaged = remote.filter {
+                localIDs.contains($0.id) && !plan.deleteLocal.contains($0.id) && library.syncImageURL(for: $0.id) == nil
+            }
+            let downloading = Set(plan.download.map(\.id))
+            for print in plan.download + damaged.filter({ !downloading.contains($0.id) }) {
+                let known = localIDs.contains(print.id)
+                var image: URL?
+                if !known || library.syncImageURL(for: print.id) == nil {
+                    // One record without a usable photo must not stop every other print.
+                    do { image = try await transport.fetchImage(for: print.id) } catch where Self.isMissingImage(error) {
+                        if !known { skipped.insert(print.id); continue }
+                    }
+                    do { try proceed() } catch {
+                        if let image { try? FileManager.default.removeItem(at: image) }
+                        throw error
+                    }
+                }
+                var incoming = print
+                if known {
+                    // Removed here while waiting: the history still lists it, so the next pass
+                    // deletes it on the server. Edited here while waiting: keep the newer edit.
+                    guard let mine = current(print.id) else {
+                        if let image { try? FileManager.default.removeItem(at: image) }
+                        continue
+                    }
+                    if mine.modifiedAt >= print.modifiedAt {
+                        guard image != nil else { continue }
+                        incoming = mine
+                    }
+                }
+                if !library.applySynced(incoming, imageURL: image), !known { skipped.insert(print.id) }
+            }
             for id in plan.upload {
-                guard let print = local.first(where: { $0.id == id }) else { continue }
-                let isNew = !remote.contains { $0.id == id }
+                let isNew = !remoteIDs.contains(id)
+                // Removed here while the pass was waiting: a shared print is deleted from the
+                // server next pass, and a new one simply never goes up.
+                guard let print = current(id) else {
+                    if isNew { skipped.insert(id) }
+                    continue
+                }
                 // Details-only edits skip re-uploading the photo. A new print is never sent
                 // without its photo: other devices could not show it.
                 let image = isNew ? library.syncImageURL(for: id) : nil
                 if isNew && image == nil { skipped.insert(id); continue }
-                try await transport.save(print, imageAt: image)
-            }
-            for print in plan.download {
-                let known = local.contains { $0.id == print.id }
-                var image: URL?
-                if !known {
-                    // One record without a usable photo must not stop every other print.
-                    do { image = try await transport.fetchImage(for: print.id) } catch where Self.isMissingImage(error) {
-                        skipped.insert(print.id)
-                        continue
-                    }
+                do { try await transport.save(print, imageAt: image) } catch is SyncConflict {
+                    if isNew { skipped.insert(id) }
                 }
-                if !library.applySynced(print, imageURL: image) { skipped.insert(print.id) }
+                try proceed()
             }
 
             var ids = SyncPlan.syncedIDs(after: plan, local: local, remote: remote)
             ids.subtract(skipped)
+            ids.formUnion(stillHere)
             defaults.set(ids.map(\.uuidString).sorted(), forKey: stateKey)
-            if let account = remoteSide.account { defaults.set(account, forKey: stateKey + ".account") }
+            if let account = remoteSide.account { defaults.set(account, forKey: accountKey) }
+            if let generation = remoteSide.generation { defaults.set(generation, forKey: generationKey) }
+            mergeApproved = false
+            library.syncDidRecover()
             let now = Date()
-            defaults.set(now, forKey: stateKey + ".date")
+            defaults.set(now, forKey: dateKey)
             status = .idle(lastSync: now)
+        } catch is Stopped {
+            // Turned off while waiting. `reset` already set the status and cleared the history.
         } catch {
-            status = .failed(Self.describe(error))
+            if epoch == started { status = .failed(Self.describe(error)) }
         }
     }
 
-    /// The shared history is only evidence of a deletion while it describes the same
-    /// database. With another iCloud account, or a store that was just created (Arras data
-    /// deleted in iCloud settings), every previously shared print would look deleted and
-    /// each device would empty its library; in those cases the pass merges instead.
-    nonisolated static func trustedHistory(_ history: Set<UUID>, remote: SyncRemote,
-                                           lastAccount: String?) -> Set<UUID> {
-        if remote.isNew { return [] }
-        if let account = remote.account, let lastAccount, account != lastAccount { return [] }
+    /// The shared history is only evidence of a deletion while both sides are the ones it
+    /// describes. With another iCloud account, a store that was deleted and created again, or
+    /// a local list that was lost, every shared print would look deleted and a library would
+    /// be emptied; in those cases the pass merges instead. The generation is stored only
+    /// after a complete pass, so an interrupted re-upload keeps merging until it finishes.
+    nonisolated static func trustedHistory(_ history: Set<UUID>, remote: SyncRemote, lastAccount: String?,
+                                           lastGeneration: String?, health: SyncLibraryHealth = .ready) -> Set<UUID> {
+        guard health == .ready, remote.account == lastAccount,
+              remote.generation == lastGeneration else { return [] }
         return history
     }
 
@@ -276,7 +426,7 @@ final class SyncEngine: ObservableObject {
             switch ck.code {
             case .notAuthenticated: return "Sign in to iCloud to sync."
             case .networkUnavailable, .networkFailure: return "You’re offline. Arras will sync when you’re back online."
-            case .quotaExceeded: return "Your iCloud storage is full."
+            case .quotaExceeded: return "Your iCloud storage is full. Your photos are still on this device."
             default: break
             }
         }
@@ -289,15 +439,22 @@ final class SyncEngine: ObservableObject {
 /// Stores prints in a custom zone of the person's private iCloud database. Data counts
 /// against their own iCloud storage and is never visible to the developer.
 ///
+/// CloudKit's batch calls return normally even when single records failed, so every
+/// per-record result is checked here.
+///
 /// The container must be registered for the bundle identifier and listed in the app's
 /// entitlements before this is constructed; `ArrasSyncAvailability` guards that.
 final class CloudKitSyncTransport: SyncTransport {
     static let containerIdentifier = "iCloud.com.yashashwi.arras"
     static let recordType = "Print"
+    /// Names the zone's generation. It reuses the `Entitlement` type and its `source` text
+    /// field, which the production schema already has, and its name is not a UUID, so it is
+    /// never mistaken for a print.
+    static let generationRecordName = "zone-generation"
+    private static let generationField = "source"
     private let container: CKContainer
     private let database: CKDatabase
     private let zoneID = CKRecordZone.ID(zoneName: "Arras", ownerName: CKCurrentUserDefaultName)
-    private var zoneReady = false
 
     init(container: CKContainer = CKContainer(identifier: CloudKitSyncTransport.containerIdentifier)) {
         self.container = container
@@ -305,50 +462,67 @@ final class CloudKitSyncTransport: SyncTransport {
     }
 
     /// The account is the container-scoped user record name: stable for one Apple Account,
-    /// different for another. The zone is looked up every pass, so deleting Arras data in
-    /// iCloud settings while the app runs is noticed.
+    /// different for another. The zone and its generation are looked up every pass, so
+    /// deleting Arras data in iCloud settings while the app runs is noticed.
     func openRemote() async throws -> SyncRemote {
         let account = try await container.userRecordID().recordName
         do {
             _ = try await database.recordZone(for: zoneID)
-            zoneReady = true
-            return SyncRemote(account: account)
         } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-            zoneReady = false
-            try await ensureZone()
-            return SyncRemote(account: account, isNew: true)
+            let result = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
+            try Self.requireSuccess(result.saveResults, for: [zoneID])
+        }
+        return SyncRemote(account: account, generation: try await generation())
+    }
+
+    private func generation() async throws -> String {
+        let id = CKRecord.ID(recordName: Self.generationRecordName, zoneID: zoneID)
+        if let existing = try await storedGeneration(id) { return existing }
+        let record = CKRecord(recordType: "Entitlement", recordID: id)
+        let value = UUID().uuidString
+        record[Self.generationField] = value
+        do {
+            try await modify(saving: [record])
+            return value
+        } catch is SyncConflict {
+            // Another device named it first.
+            guard let theirs = try await storedGeneration(id) else { throw CKError(.serviceUnavailable) }
+            return theirs
         }
     }
 
-    private func ensureZone() async throws {
-        guard !zoneReady else { return }
-        _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
-        zoneReady = true
+    private func storedGeneration(_ id: CKRecord.ID) async throws -> String? {
+        do {
+            return try await database.record(for: id)[Self.generationField] as? String
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
     }
 
     private func recordID(_ id: UUID) -> CKRecord.ID { CKRecord.ID(recordName: id.uuidString, zoneID: zoneID) }
 
     func fetchAll() async throws -> [SyncedPrint] {
-        try await ensureZone()
-        var prints: [SyncedPrint] = []
+        var prints: [CKRecord.ID: SyncedPrint] = [:]
         var token: CKServerChangeToken?
         var more = true
         while more {
             let changes = try await database.recordZoneChanges(
                 inZoneWith: zoneID, since: token, desiredKeys: Self.detailKeys, resultsLimit: nil)
-            for (_, result) in changes.modificationResultsByID {
-                if case .success(let modification) = result, let print = Self.print(from: modification.record) {
-                    prints.append(print)
-                }
+            for (id, result) in changes.modificationResultsByID {
+                // A record that failed to arrive is not a record that is gone.
+                let record = try result.get().record
+                guard record.recordType == Self.recordType else { continue }
+                guard let print = Self.print(from: record) else { continue }
+                prints[id] = print
             }
+            for deletion in changes.deletions { prints[deletion.recordID] = nil }
             token = changes.changeToken
             more = changes.moreComing
         }
-        return prints
+        return Array(prints.values)
     }
 
     func fetchImage(for id: UUID) async throws -> URL {
-        try await ensureZone()
         let record = try await database.record(for: recordID(id))
         guard let asset = record["image"] as? CKAsset, let file = asset.fileURL else { throw CKError(.assetFileNotFound) }
         // CloudKit may delete its cached asset at any time; copy it out before returning.
@@ -358,29 +532,53 @@ final class CloudKitSyncTransport: SyncTransport {
     }
 
     func save(_ print: SyncedPrint, imageAt url: URL?) async throws {
-        try await ensureZone()
         let record: CKRecord
-        if url == nil {
-            // Only a record that truly doesn't exist starts fresh. Any other failure (offline,
-            // throttled) must fail the pass, or the save below would replace the server record
-            // with one that has no image.
+        if let url {
+            record = CKRecord(recordType: Self.recordType, recordID: recordID(print.id))
+            record["image"] = CKAsset(fileURL: url)
+        } else {
             do {
                 record = try await database.record(for: recordID(print.id))
             } catch let error as CKError where error.code == .unknownItem {
-                record = CKRecord(recordType: Self.recordType, recordID: recordID(print.id))
+                // Deleted on another device since it was fetched. Saving now would bring back
+                // a record without its photo.
+                throw SyncConflict()
             }
-        } else {
-            record = CKRecord(recordType: Self.recordType, recordID: recordID(print.id))
+            if let theirs = record["modifiedAt"] as? Date, theirs > print.modifiedAt { throw SyncConflict() }
         }
         Self.write(print, to: record)
-        if let url { record["image"] = CKAsset(fileURL: url) }
-        _ = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+        try await modify(saving: [record])
     }
 
     func delete(_ ids: [UUID]) async throws {
-        guard !ids.isEmpty else { return }
-        try await ensureZone()
-        _ = try await database.modifyRecords(saving: [], deleting: ids.map(recordID))
+        // CloudKit accepts at most 400 records in one request.
+        for start in stride(from: 0, to: ids.count, by: 400) {
+            let batch = ids[start..<min(start + 400, ids.count)].map(recordID)
+            let result = try await database.modifyRecords(saving: [], deleting: batch)
+            for id in batch {
+                guard let outcome = result.deleteResults[id] else { throw CKError(.internalError) }
+                // Already gone is what was asked for.
+                do { try outcome.get() } catch let error as CKError where error.code == .unknownItem {}
+            }
+        }
+    }
+
+    /// Saves records only if the server still has the version they were built from.
+    private func modify(saving records: [CKRecord]) async throws {
+        do {
+            let result = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .ifServerRecordUnchanged)
+            try Self.requireSuccess(result.saveResults, for: records.map(\.recordID))
+        } catch let error as CKError where error.code == .serverRecordChanged {
+            throw SyncConflict()
+        }
+    }
+
+    /// CloudKit reports failures per item without throwing. A missing result counts as one.
+    static func requireSuccess<ID: Hashable, Value>(_ results: [ID: Result<Value, Error>], for ids: [ID]) throws {
+        for id in ids {
+            guard let result = results[id] else { throw CKError(.internalError) }
+            _ = try result.get()
+        }
     }
 
     private static let detailKeys = ["name", "look", "note", "location", "corners", "mat", "border",

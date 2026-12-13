@@ -48,9 +48,10 @@ final class EarlyBuyerBridge {
     var hasFoundMarker: Bool { defaults.bool(forKey: Key.found) }
 
     /// Mac: saves the marker once after an early purchase has been verified. A failed save
-    /// (offline, no iCloud account) is retried on the next call.
-    func publish() async {
-        guard let store, !isPublishing, !defaults.bool(forKey: Key.saved) else { return }
+    /// (offline, no iCloud account) is retried on the next call. `force` writes it again for
+    /// Restore Purchases, in case it was deleted from iCloud or the account changed.
+    func publish(force: Bool = false) async {
+        guard let store, !isPublishing, force || !defaults.bool(forKey: Key.saved) else { return }
         isPublishing = true
         defer { isPublishing = false }
         do {
@@ -114,7 +115,8 @@ final class CloudKitEarlyBuyerMarkerStore: EarlyBuyerMarkerStore {
         let record = CKRecord(recordType: Self.recordType, recordID: recordID)
         record["grantedAt"] = Date()
         record["source"] = "Mac"
-        _ = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+        let result = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+        try CloudKitSyncTransport.requireSuccess(result.saveResults, for: [recordID])
     }
 }
 #endif

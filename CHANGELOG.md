@@ -46,14 +46,20 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 - Turning on Square Cells with no grid selected now starts a grid.
 - Recognize past paid Mac buyers on iPhone and iPad through a marker the Mac
   leaves in their private iCloud database, or the App Store's original
-  purchase date when the paid app was downloaded before 10 December 2026.
+  purchase date when the paid app was downloaded before 18 December 2026.
 - Add **iCloud sync** of photos, looks, names, notes and crops between iPhone, iPad
   and the Mac through the person's private CloudKit database. Off until turned
   on; photos from iPhone and iPad arrive in a Mac inbox (**Add → From iPhone &
-  iPad…**), and the widget editor can **Send to iPhone & iPad**. Signing in
-  to another Apple Account or deleting Arras data in iCloud settings merges
-  instead of deleting photos, and one photo that can't be downloaded or saved
-  no longer stops the rest.
+  iPad…**), and the widget editor can **Send to iPhone & iPad**. Deleting Arras
+  data in iCloud settings, a damaged photo list or an interrupted sync never
+  deletes photos, and another Apple Account asks before this device's photos
+  are added to it. Full iCloud storage is reported, one photo that can't be
+  downloaded or saved doesn't stop the rest, and newer edits from another
+  device are not overwritten.
+- A widget whose chosen photo was removed says so instead of showing another
+  photo at random.
+- Moving an existing library into the App Store edition keeps photos that had
+  arrived from iPhone and iPad.
 
 ### Arras Pro with Reference (App Store edition)
 
@@ -61,7 +67,8 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   for Arras Pro owners at US$4.99). Arras Pro bought before 18 December 2026
   includes Reference, and past paid buyers already have it. From 25 December
   2026 the prices become US$12.99 (Pro), US$19.99 (Pro with Reference) and
-  US$6.99 (upgrade).
+  US$6.99 (upgrade). The upgrade works together with Arras Pro. Prices show only
+  after the App Store has loaded them, with **Try Again** when it can't.
 - Anchor App Store purchase confirmations to the visible Arras window, which
   recent macOS requires; without one the purchase failed with an invalid
   presentation context.

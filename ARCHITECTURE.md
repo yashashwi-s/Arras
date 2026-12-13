@@ -70,9 +70,23 @@ wins; an item missing on one side is a deletion only if both sides held it
 after the last successful pass (the IDs `SyncEngine` stores per device),
 otherwise it is new. A failed pass records nothing, and turning sync off
 forgets that history, so turning it back on merges rather than deletes. The
-history is also ignored (the pass merges) when `openRemote` reports another
-iCloud account than the last pass, or a zone it had to create (Arras data
-deleted in iCloud settings); otherwise every device would empty its library.
+history is trusted only when the account, the zone generation and the local
+index all match the last successful pass; otherwise the pass merges, because
+every device would empty its library. The generation is an `Entitlement` record
+named `zone-generation` in the Arras zone (its `source` field holds a UUID), so
+a zone deleted in iCloud settings and recreated by any device is recognized by
+all of them. Another iCloud account stops the pass with `.accountChanged` until
+the person approves adding this device's photos to it.
+
+`SyncIndexFile` loads each device's index. A damaged index is copied aside and
+read item by item (`.rebuilt`, remembered until a pass succeeds, so missing
+items merge back), and an unreadable one (`.unreadable`) stops sync before
+anything is sent. Local commits write the index before changing memory or
+deleting photo files. CloudKit's batch calls return normally when single
+records fail (full iCloud storage, conflicts), so every per-record result must
+be checked; `SyncConflict` leaves the newer server copy for the next pass. A
+pass downloads before it uploads, so full storage stops only what the device
+sends. Turning sync off advances an epoch that cancels a running pass.
 A print that cannot move in a pass (a new local print whose photo file is
 missing, a remote record whose asset is missing, or a local save that fails)
 is skipped and left out of the history, so the next pass retries it and never
@@ -108,7 +122,7 @@ Compiled only in the primary `ArrasAppStore` target (`ARRAS_APP_STORE`):
 
 | Area | Owners and responsibility |
 | --- | --- |
-| Entitlements and StoreKit | `ArrasTiers.swift` owns the product IDs and the access rules shared with iOS: Pro with Reference (or its upgrade, sold only to Pro owners) includes Pro; an Arras Pro transaction whose `originalPurchaseDate` is before `referenceIncludedBefore` (18 December 2026) includes Reference; early buyers and local builds get both. It also owns the USD fallback prices and their 25 December 2026 rise. `EarlyBuyerBridge.swift` carries Mac early-buyer status to iOS as one `Entitlement` record in the person's private CloudKit database (written by the Mac after a production `AppTransaction` qualifies, read by iOS at most daily until found or on Restore). Mac purchases anchor StoreKit's confirmation to the key or main window via `purchase(confirmIn:)` on macOS 15.2 and later, because recent macOS rejects a window-less purchase with `invalidPresentationContext`. `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` and `Arras Pro with Reference` purchases (`hasProAccess`, `hasReferenceAccess`) (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
+| Entitlements and StoreKit | `ArrasTiers.swift` owns the product IDs and the access rules shared with iOS: Pro with Reference includes Pro; its upgrade is sold only to Pro owners and grants Reference only while Arras Pro is owned; an Arras Pro transaction whose `originalPurchaseDate` is before `referenceIncludedBefore` (18 December 2026, also `paidAppCutoff`) includes Reference, in production only, so the sandbox and App Review can always buy all three products; early buyers and local builds get both. It also owns the USD fallback prices and their 25 December 2026 rise. `EarlyBuyerBridge.swift` carries Mac early-buyer status to iOS as one `Entitlement` record in the person's private CloudKit database (written by the Mac after a production `AppTransaction` qualifies, read by iOS at most daily until found or on Restore). Mac purchases anchor StoreKit's confirmation to the key or main window via `purchase(confirmIn:)` on macOS 15.2 and later, because recent macOS rejects a window-less purchase with `invalidPresentationContext`. `ArrasProStore.swift`, `ProUpgradeSheet.swift` and `ArrasStoreKit.storekit` own StoreKit 2 non-consumable `Arras Pro` and `Arras Pro with Reference` purchases (`hasProAccess`, `hasReferenceAccess`) (no free trial; the live-preview sheet is the try-before-buy), early-buyer grandfathering via `AppTransaction.shared` (lifetime Pro) and live-preview unlock sheets. `ARRAS_LOCAL_PRO_UNLOCK` is compiled only into `./build.sh --app-store` local validation builds so the developer's ad-hoc copy keeps Pro without persisting a purchase; Debug, tests and `--app-store-archive` never set it. |
 | Free items | `ProItem` and `FreeItemsConfig` (`FeatureModels.swift`) name individual Pro items (`decoration.snow`, `frameMaterial.walnut`, or a whole `feature.*`) and their optional half-open `from`/`until` UTC window. `ArrasProStore.hasAccess(to:)` is the only access check for a Pro item: Pro, or the item being on the current free list. `FreeItemsRemote.swift` replaces the bundled `seasonDefault` with the repository's `free-items.json` (kept equal to `seasonDefault` at release by a test) and the store schedules a timer at the next window boundary. Every change bumps `entitlementRevision`, which `AppDelegate` observes to refresh widgets, decorations and menus. Locked settings stay saved and render plainly; nothing is removed when an item stops being free. |
 | Googly Eyes | `GooglyEyesEngine.swift` owns on-device Apple Vision face and pet detection (`GooglyEyesFaceDetector`), `CALayer` eye overlays (`GooglyEyesOverlayController`) and an active-only cursor tracker. |
 | Pro frames and hanging | `FrameMaterialRenderer.swift` owns bounded-cache procedural rendering and silhouette masks for all 6 frame materials. `HangingFrameOverlay.swift` owns all 5 hanging hardware styles, top clearance, deterministic crooked tilt and damped `CAKeyframeAnimation` release swing. |

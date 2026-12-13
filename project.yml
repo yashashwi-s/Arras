@@ -23,7 +23,7 @@ targetTemplates:
         INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.photography"
         INFOPLIST_KEY_CFBundleDisplayName: "Arras"
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 2217
+        CURRENT_PROJECT_VERSION: 2218
         MARKETING_VERSION: 2.6.0
         INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Arras needs access to your Photos library so you can pick images to display on your desktop."
@@ -128,7 +128,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore
         MARKETING_VERSION: 2.6.0
-        CURRENT_PROJECT_VERSION: 2217
+        CURRENT_PROJECT_VERSION: 2218
         CONFIGURATION_BUILD_DIR: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)"
         # Empty unless `./build.sh --app-store` passes ARRAS_LOCAL_PRO_UNLOCK for the
         # developer's own validation build. Archives never set it.
@@ -192,7 +192,7 @@ targets:
         PRODUCT_NAME: Arras
         PRODUCT_MODULE_NAME: ArrasMobile
         MARKETING_VERSION: 2.6.0
-        CURRENT_PROJECT_VERSION: 2217
+        CURRENT_PROJECT_VERSION: 2218
         ASSETCATALOG_COMPILER_APPICON_NAME: MobileIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Arras
@@ -244,7 +244,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore.widgets
         PRODUCT_NAME: ArrasWidgets
         MARKETING_VERSION: 2.6.0
-        CURRENT_PROJECT_VERSION: 2217
+        CURRENT_PROJECT_VERSION: 2218
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic

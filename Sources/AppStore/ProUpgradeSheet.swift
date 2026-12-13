@@ -152,7 +152,7 @@ struct ProUpgradeSheet<Preview: View>: View {
         if let message = store.earlyBuyerMessage {
             statusBanner(icon: "checkmark.seal.fill", text: message)
                 .accessibilityIdentifier("pro-early-buyer-message")
-        } else if store.hasPurchasedReference {
+        } else if store.hasPurchasedReference || (store.hasPurchasedPro && store.hasPurchasedUpgrade) {
             statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro with Reference is unlocked on this Mac.")
         } else if store.proIncludesReference {
             statusBanner(icon: "checkmark.circle.fill", text: "Arras Pro is unlocked on this Mac. Reference is included with your purchase.")
@@ -249,12 +249,10 @@ struct ProUpgradeSheet<Preview: View>: View {
                 Button {
                     runAction(dismissOnSuccess: true) { await store.purchaseReference() == .purchased }
                 } label: {
-                    Text(store.referenceOfferIsUpgrade
-                         ? "Upgrade, \(store.referenceOfferDisplayPrice)"
-                         : "Get Pro with Reference, \(store.referenceOfferDisplayPrice)")
-                        .frame(maxWidth: .infinity)
+                    Text(store.referenceOfferTitle).frame(maxWidth: .infinity)
                 }
-                .controlSize(.large).buttonStyle(.borderedProminent).disabled(isBusy)
+                .controlSize(.large).buttonStyle(.borderedProminent)
+                .disabled(isBusy || !store.canBuy(store.referenceOfferProductID))
                 .accessibilityIdentifier("pro-reference-unlock")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,11 +266,11 @@ struct ProUpgradeSheet<Preview: View>: View {
         } label: {
             HStack(spacing: 8) {
                 if store.isPurchasing { ProgressView().controlSize(.small) }
-                Text("Unlock Pro, \(store.proDisplayPrice)")
+                Text(store.purchaseTitle("Unlock Pro", productID: ArrasProStore.proLifetimeProductID))
             }
             .frame(maxWidth: .infinity)
         }
-        .controlSize(.large).disabled(isBusy)
+        .controlSize(.large).disabled(isBusy || !store.canBuy(ArrasProStore.proLifetimeProductID))
         .accessibilityIdentifier("pro-unlock")
         .accessibilityHint("Buys Arras Pro permanently as a one-time Mac App Store purchase")
 
@@ -281,6 +279,7 @@ struct ProUpgradeSheet<Preview: View>: View {
 
     @ViewBuilder
     private var feedbackSection: some View {
+        PriceLoadingRow(store: store)
         if let error = store.errorMessage {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange).accessibilityHidden(true)
@@ -342,6 +341,31 @@ struct ProUpgradeSheet<Preview: View>: View {
         case .subjectCutoutAndParallax: return "square.3.layers.3d"
         case .backNotes: return "note.text"
         case .smartSetups: return "rectangle.stack.badge.play"
+        }
+    }
+}
+
+// MARK: - Price Loading
+
+/// Purchases wait for the App Store's own price. While it loads, or if it can't be reached,
+/// this says why the button is off and offers another try.
+struct PriceLoadingRow: View {
+    @ObservedObject var store: ArrasProStore
+
+    var body: some View {
+        if store.productsByID.isEmpty && !store.hasReferenceAccess {
+            HStack(spacing: 8) {
+                if store.isLoadingProducts {
+                    ProgressView().controlSize(.small)
+                    Text("Getting the price from the App Store…").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("The App Store can’t be reached, so nothing can be bought right now.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Try Again") { Task { await store.loadProducts() } }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("pro-retry-prices")
+                }
+            }
         }
     }
 }

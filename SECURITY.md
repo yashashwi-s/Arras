@@ -86,7 +86,10 @@ Store builds and stays off until the person turns it on. When it is on, an
 Arras Pro owner's photos, looks, names and notes are stored in that person's
 own private CloudKit database and count against their iCloud storage. The
 developer cannot read private databases, and Arras runs no server of its own
-for sync.
+for sync. After the person signs in to another Apple Account, sync stops until
+they agree to copy this device's photos to it. One small record with a random
+ID marks the current copy of that iCloud data, so devices can tell when it was
+deleted and started again.
 
 Separately, when the Mac App Store edition verifies (through Apple's signed
 `AppTransaction`) that someone bought Arras before it became free, it saves

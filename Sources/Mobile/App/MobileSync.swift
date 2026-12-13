@@ -51,12 +51,19 @@ final class MobileSyncController: ObservableObject {
         await engine.sync(library)
     }
 
+    /// Agrees to copy this library into the iCloud account now signed in.
+    func mergeWithCurrentAccount(_ library: SyncLibrary) async {
+        engine?.approveAccountChange()
+        await syncNow(library, allowed: true)
+    }
+
     var statusText: String {
         switch status {
         case .off: return "Off"
         case .syncing: return "Syncing…"
         case .idle(let date?): return "Up to date · \(date.formatted(.relative(presentation: .named)))"
         case .idle(nil): return "Waiting to sync"
+        case .accountChanged: return "Paused"
         case .unavailable(let reason), .failed(let reason): return reason
         }
     }
@@ -70,6 +77,7 @@ struct MobileSettings: View {
     @ObservedObject var library: MobileLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var paywall = false
+    @State private var merging = false
 
     var body: some View {
         NavigationStack {
@@ -103,13 +111,19 @@ struct MobileSettings: View {
                             .disabled(!store.access.pro)
                         if sync.enabled && store.access.pro {
                             LabeledContent("Status", value: sync.statusText)
-                            Button("Sync Now") { Task { await sync.syncNow(library, allowed: true) } }
-                                .disabled(sync.status == .syncing)
+                            if sync.status == .accountChanged {
+                                Button("Merge with This iCloud Account…") { merging = true }
+                            } else {
+                                Button("Sync Now") { Task { await sync.syncNow(library, allowed: true) } }
+                                    .disabled(sync.status == .syncing)
+                            }
                         }
                     } header: {
                         Text("iCloud")
                     } footer: {
-                        Text(store.access.pro
+                        Text(sync.status == .accountChanged
+                             ? "You’re signed in to a different iCloud account than last time, so nothing is being synced. Merge to copy this library into this account, or turn sync off to keep them apart."
+                             : store.access.pro
                              ? "Photos, frames and notes stay in your own iCloud and appear on your other devices signed in to the same Apple Account."
                              : "Sync is part of \(store.tierName).")
                     }
@@ -123,6 +137,14 @@ struct MobileSettings: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $paywall) { MobilePaywall(store: store) }
+            .onChange(of: sync.enabled) { _, on in
+                if on { Task { await sync.syncNow(library, allowed: store.access.pro) } }
+            }
+            .confirmationDialog("Merge with this iCloud account?", isPresented: $merging, titleVisibility: .visible) {
+                Button("Merge Photos") { Task { await sync.mergeWithCurrentAccount(library) } }
+            } message: {
+                Text("The photos on this \(MobilePrint.thisDevice) are copied to the iCloud account you’re signed in to now, and its photos appear here.")
+            }
         }
     }
 }

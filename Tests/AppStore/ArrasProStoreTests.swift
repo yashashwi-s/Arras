@@ -64,7 +64,7 @@ final class ArrasProStoreTests: XCTestCase {
         XCTAssertNil(store.earlyBuyerMessage)
         XCTAssertFalse(store.cachedHasProAccess)
 
-        let qualified = store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 10), originalAppVersion: "2.6.0")
+        let qualified = store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 18), originalAppVersion: "2.6.0")
         XCTAssertFalse(qualified)
         XCTAssertFalse(store.isEarlyBuyer)
         XCTAssertFalse(store.hasProAccess)
@@ -74,7 +74,7 @@ final class ArrasProStoreTests: XCTestCase {
 
     func testEarlyBuyerDetectionByVersionGrantsProFourCreditsAndQuietMessage() {
         let store = makeStore()
-        XCTAssertTrue(store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 15), originalAppVersion: "2.5.3"))
+        XCTAssertTrue(store.evaluateOriginalPurchase(originalPurchaseDate: utcDate(2026, 12, 19), originalAppVersion: "2.5.3"))
         XCTAssertTrue(store.isEarlyBuyer)
         XCTAssertTrue(store.hasProAccess)
         XCTAssertEqual(store.creditsBalance, 4)
@@ -94,7 +94,7 @@ final class ArrasProStoreTests: XCTestCase {
     func testEarlyBuyerDetectionByPurchaseDateBeforeTransitionCutoff() {
         let store = makeStore()
         let qualified = store.evaluateOriginalPurchase(
-            originalPurchaseDate: utcDate(2026, 12, 9, hour: 23, minute: 59, second: 59),
+            originalPurchaseDate: utcDate(2026, 12, 17, hour: 23, minute: 59, second: 59),
             originalAppVersion: "2.6.0"
         )
         XCTAssertTrue(qualified)
@@ -164,9 +164,19 @@ final class ArrasProStoreTests: XCTestCase {
 
         var clock = utcDate(2026, 12, 25, hour: 23, minute: 59)
         let store = makeStore(now: { clock })
+        XCTAssertFalse(store.isTwentyPercentDiscountActive, "Only people who moved from the direct edition were promised it")
+        defaults.set(true, forKey: MigrationOfferPolicy.movedFromDirectKey)
         XCTAssertTrue(store.isTwentyPercentDiscountActive)
         clock = utcDate(2026, 12, 26)
         XCTAssertFalse(store.isTwentyPercentDiscountActive)
+
+        // The deadline is the same day for people who use another calendar.
+        for identifier in [Calendar.Identifier.buddhist, .islamicUmmAlQura, .japanese] {
+            var other = Calendar(identifier: identifier)
+            other.timeZone = utcCalendar.timeZone
+            XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 25), calendar: other))
+            XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 26), calendar: other))
+        }
     }
 
     func testOfferCodeRedeemOpensMacAppStoreURL() {

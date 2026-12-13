@@ -148,6 +148,8 @@ class PhotoManager: ObservableObject {
     private let runtimeActivity = RuntimeActivityCenter.shared
     private let storageDirectoryOverride: URL?
     @Published private(set) var libraryRecoveryRequired = false
+    /// Set once the whole library has been moved to the Trash on request, just before quitting.
+    var libraryWasRemoved = false
     private var didPreserveCorruptStore = false
     private var setupChangeNeedsSettlement = true
     private static let maxCorruptStoreCopies = 5
@@ -235,6 +237,8 @@ class PhotoManager: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                // The person just moved this library to the Trash; saving would recreate it.
+                guard self?.libraryWasRemoved != true else { return }
                 self?.cancelCollageInteractions(endAppearancePreviews: true)
                 self?.saveAllPositions()
                 self?.persist()

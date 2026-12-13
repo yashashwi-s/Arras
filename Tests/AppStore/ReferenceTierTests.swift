@@ -29,7 +29,9 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertEqual(ArrasTier.access(owned: []), .none)
         XCTAssertEqual(ArrasTier.access(owned: [ArrasTier.proProductID]), .init(pro: true, reference: false))
         XCTAssertEqual(ArrasTier.access(owned: [ArrasTier.proReferenceProductID]), .everything)
-        XCTAssertEqual(ArrasTier.access(owned: [ArrasTier.referenceUpgradeProductID]), .everything)
+        XCTAssertEqual(ArrasTier.access(owned: [ArrasTier.proProductID, ArrasTier.referenceUpgradeProductID]), .everything)
+        XCTAssertEqual(ArrasTier.access(owned: [ArrasTier.referenceUpgradeProductID]), .none,
+                       "The upgrade adds to Pro and unlocks nothing alone")
         XCTAssertEqual(ArrasTier.access(owned: [], isEarlyBuyer: true), .everything, "Past supporters keep everything")
         XCTAssertEqual(ArrasTier.access(owned: [], isLocalBuild: true), .everything)
         XCTAssertEqual(ArrasTier.access(owned: ["com.yashashwi.arras.credits.10"]), .none)
@@ -55,11 +57,13 @@ final class ReferenceTierTests: XCTestCase {
     }
 
     func testReferenceOfferIsUpgradeOnlyForProOwners() {
-        XCTAssertEqual(ArrasTier.referenceOffer(for: .none, ownsProPurchase: false), ArrasTier.proReferenceProductID)
-        XCTAssertEqual(ArrasTier.referenceOffer(for: .init(pro: true, reference: false), ownsProPurchase: true),
+        XCTAssertEqual(ArrasTier.referenceOffer(for: .none, owned: []), ArrasTier.proReferenceProductID)
+        XCTAssertEqual(ArrasTier.referenceOffer(for: .init(pro: true, reference: false), owned: [ArrasTier.proProductID]),
                        ArrasTier.referenceUpgradeProductID)
+        XCTAssertEqual(ArrasTier.referenceOffer(for: .none, owned: [ArrasTier.referenceUpgradeProductID]),
+                       ArrasTier.proProductID, "Someone holding only the upgrade needs Pro, not the full tier")
         // An early buyer already has Reference, so nothing is offered.
-        XCTAssertNil(ArrasTier.referenceOffer(for: .everything, ownsProPurchase: false))
+        XCTAssertNil(ArrasTier.referenceOffer(for: .everything, owned: []))
     }
 
     func testStoreRecordsReferencePurchaseAndPersistsIt() {
@@ -101,6 +105,28 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertFalse(store.hasReferenceAccess)
     }
 
+    func testRefundedProTakesTheUpgradeWithIt() {
+        let store = makeStore()
+        store.recordVerifiedProPurchase()
+        store.recordVerifiedUpgradePurchase()
+        XCTAssertTrue(store.hasReferenceAccess)
+        XCTAssertNil(store.referenceOfferProductID)
+        XCTAssertTrue(makeStore().hasReferenceAccess, "Persists across launches")
+        store.recordVerifiedProPurchase(isActive: false)
+        XCTAssertFalse(store.hasProAccess)
+        XCTAssertFalse(store.hasReferenceAccess)
+        XCTAssertEqual(store.referenceOfferProductID, ArrasTier.proProductID)
+        store.recordVerifiedProPurchase()
+        XCTAssertTrue(store.hasReferenceAccess, "Buying Pro again brings the upgrade back")
+    }
+
+    func testPurchasesWaitForTheAppStorePrice() {
+        let store = makeStore()
+        XCTAssertFalse(store.canBuy(ArrasTier.proProductID))
+        XCTAssertEqual(store.purchaseTitle("Unlock Pro", productID: ArrasTier.proProductID), "Unlock Pro",
+                       "No dollar price is shown before the App Store has answered")
+    }
+
     func testStoreKitConfigurationListsBothReferenceProducts() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/AppStore/ArrasStoreKit.storekit")
@@ -126,13 +152,15 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertLessThan(ArrasTier.referenceIncludedBefore, ArrasTier.priceRiseDate)
 
         let cutoff = ArrasTier.referenceIncludedBefore
-        XCTAssertTrue(ArrasTier.proIncludesReference(originalPurchaseDate: cutoff.addingTimeInterval(-1)))
-        XCTAssertFalse(ArrasTier.proIncludesReference(originalPurchaseDate: cutoff))
+        XCTAssertTrue(ArrasTier.proIncludesReference(originalPurchaseDate: cutoff.addingTimeInterval(-1), isProduction: true))
+        XCTAssertFalse(ArrasTier.proIncludesReference(originalPurchaseDate: cutoff, isProduction: true))
+        XCTAssertFalse(ArrasTier.proIncludesReference(originalPurchaseDate: cutoff.addingTimeInterval(-1), isProduction: false),
+                       "App Review can buy the upgrade on any date")
 
         let legacy = ArrasTier.access(owned: [ArrasTier.proProductID], proIncludesReference: true)
         XCTAssertEqual(legacy, .everything)
         XCTAssertEqual(ArrasTier.padAccess(legacy), .everything, "A legacy Pro owner gets the iPad app too")
-        XCTAssertNil(ArrasTier.referenceOffer(for: legacy, ownsProPurchase: true), "Nothing to upsell")
+        XCTAssertNil(ArrasTier.referenceOffer(for: legacy, owned: [ArrasTier.proProductID]), "Nothing to upsell")
         // The flag means nothing without the Pro purchase itself (for example after a refund).
         XCTAssertEqual(ArrasTier.access(owned: [], proIncludesReference: true), .none)
     }
@@ -142,7 +170,7 @@ final class ReferenceTierTests: XCTestCase {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         XCTAssertEqual(utc.dateComponents([.year, .month, .day, .hour], from: ArrasTier.paidAppCutoff),
-                       DateComponents(year: 2026, month: 12, day: 10, hour: 0))
+                       DateComponents(year: 2026, month: 12, day: 18, hour: 0))
         let before = ArrasTier.paidAppCutoff.addingTimeInterval(-60)
         XCTAssertTrue(ArrasTier.isEarlyBuyer(originalPurchaseDate: before, isProduction: true))
         XCTAssertFalse(ArrasTier.isEarlyBuyer(originalPurchaseDate: before, isProduction: false))
@@ -271,6 +299,17 @@ final class EarlyBuyerBridgeTests: XCTestCase {
         let found = await bridge.check(force: true)
         XCTAssertFalse(found)
     }
+
+    func testRestoreWritesADeletedMarkerAgain() async {
+        let cloud = FakeMarkerStore()
+        let bridge = EarlyBuyerBridge(store: cloud, defaults: defaults)
+        await bridge.publish()
+        cloud.exists = false
+        await bridge.publish()
+        XCTAssertFalse(cloud.exists)
+        await bridge.publish(force: true)
+        XCTAssertTrue(cloud.exists)
+    }
 }
 
 // MARK: - Reference Boards
@@ -312,6 +351,8 @@ final class ReferenceBoardTests: XCTestCase {
         let icon = try image(width: 16, height: 16, type: .png)
         let found = PureRefImport.images(in: junk(40) + png + junk(12) + png + icon + junk(9))
         XCTAssertEqual(found, [png])
+        let jpeg = try image(width: 64, height: 64, type: .jpeg)
+        XCTAssertEqual(PureRefImport.images(in: junk(40) + jpeg), [jpeg], "A picture may be the last thing in the file")
         XCTAssertTrue(PureRefImport.images(in: junk(5000)).isEmpty)
     }
 
@@ -386,6 +427,17 @@ final class ReferenceBoardTests: XCTestCase {
 
         let reloaded = ReferenceBoardLibrary.read(in: manager.storageDir)
         XCTAssertEqual(reloaded.boards.map(\.id), [board.id])
+
+        // Another setup is on the desktop for now; the board comes back with its own setup.
+        let photos = manager.photos
+        let setup = try manager.saveDesktopSetup(named: "Drawing")
+        for photo in photos { manager.removePhoto(photo.id) }
+        XCTAssertTrue(manager.photos.isEmpty)
+        controller.pruneMissing()
+        XCTAssertEqual(controller.board(board.id)?.itemIDs.count, 2)
+        try manager.activateDesktopSetup(setup)
+        let restored = try XCTUnwrap(controller.board(board.id))
+        XCTAssertEqual(controller.items(in: restored).count, 2)
 
         controller.delete(board.id)
         XCTAssertTrue(controller.boards.isEmpty)

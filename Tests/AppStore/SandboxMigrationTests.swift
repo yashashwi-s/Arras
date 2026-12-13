@@ -130,6 +130,21 @@ final class SandboxMigrationTests: XCTestCase {
         XCTAssertThrowsError(try SandboxLibraryImport.commit(staging, to: corrupt))
     }
 
+    func testPhotosSharedWithIPhoneSurviveTheMove() throws {
+        let staging = try SandboxLibraryImport.prepare(from: library("source", items: []), stagingParent: root)
+        let destination = try library("destination", items: [])
+        let inbox = destination.appendingPathComponent("Synced", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let print = SyncedPrint(name: "Beach", origin: "iPhone")
+        let index = SyncIndexFile<SyncedPrint>(url: inbox.appendingPathComponent("index.json"))
+        try index.save([print])
+        try Data("jpeg".utf8).write(to: inbox.appendingPathComponent(print.id.uuidString + ".jpg"))
+        try SandboxLibraryImport.commit(staging, to: destination)
+        XCTAssertEqual(index.load().items.map(\.id), [print.id])
+        XCTAssertEqual(index.load().health, .ready)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inbox.appendingPathComponent(print.id.uuidString + ".jpg").path))
+    }
+
     func testMissingPreparedLibraryDoesNotMoveTheDestination() throws {
         let destination = try library("destination", items: [])
         let original = try Data(contentsOf: destination.appendingPathComponent("photos.json"))

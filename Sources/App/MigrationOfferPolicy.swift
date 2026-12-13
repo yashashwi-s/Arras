@@ -13,6 +13,9 @@ enum MigrationOfferPolicy {
     /// configured in App Store Connect to expire at the end of December 25, 2026).
     static let earlyUserOfferCode = "ARRASEARLY20"
 
+    /// Set in the App Store edition once a direct library has been brought over on this Mac.
+    static let movedFromDirectKey = "arras.migration.movedFromDirect"
+
     /// Local handoff URL handled by the Mac App Store edition to open its import sheet directly.
     static let appStoreMigrateURL = URL(string: "\(Constants.appStoreMigrationURLScheme)://migrate")!
 
@@ -21,7 +24,10 @@ enum MigrationOfferPolicy {
     /// Returns `true` through the end of December 25, 2026 in the given calendar,
     /// and `false` from December 26, 2026 onward.
     static func isDiscountActive(now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        let components = calendar.dateComponents([.year, .month, .day], from: now)
+        // The offer ends on a Gregorian date, whatever calendar the person uses.
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let components = gregorian.dateComponents([.year, .month, .day], from: now)
         guard let year = components.year,
               let month = components.month,
               let day = components.day else {

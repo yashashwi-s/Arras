@@ -36,8 +36,11 @@ struct PrintEntity: AppEntity {
 }
 
 struct PrintQuery: EntityQuery {
+    /// A photo that has been removed still resolves. Leaving it out would clear the widget's
+    /// choice, which means "shuffle", and put other photos where one was picked on purpose.
     func entities(for identifiers: [UUID]) async throws -> [PrintEntity] {
-        all().filter { identifiers.contains($0.id) }
+        let known = Dictionary(all().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return identifiers.map { known[$0] ?? PrintEntity(id: $0, name: "Removed Photo") }
     }
 
     func suggestedEntities() async throws -> [PrintEntity] { all() }
@@ -94,6 +97,8 @@ struct PrintEntry: TimelineEntry {
     let print: MobilePrint?
     var flipped = false
     var isEmptyLibrary = false
+    /// The chosen photo is no longer in the library.
+    var isMissingChoice = false
     /// A bundled example shown in the widget gallery before the library has photos.
     var isSample = false
     /// Shown in the widget gallery, where controls would only be clutter.
@@ -120,7 +125,13 @@ struct PrintProvider: AppIntentTimelineProvider {
 
     func snapshot(for configuration: ChoosePrintIntent, in context: Context) async -> PrintEntry {
         let prints = MobileLibraryStore.readIndex()
-        let chosen = configuration.photo.flatMap { entity in prints.first { $0.id == entity.id } } ?? prints.first
+        let chosen: MobilePrint?
+        if let choice = configuration.photo {
+            chosen = prints.first { $0.id == choice.id }
+            if chosen == nil && !context.isPreview { return PrintEntry(date: .now, print: nil, isMissingChoice: true) }
+        } else {
+            chosen = prints.first
+        }
         // In the gallery an empty library still previews a real print.
         if chosen == nil && context.isPreview { return SamplePrint.entry }
         var result = entry(chosen, at: .now, in: context, emptyLibrary: prints.isEmpty)
@@ -130,11 +141,14 @@ struct PrintProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: ChoosePrintIntent, in context: Context) async -> Timeline<PrintEntry> {
         let prints = MobileLibraryStore.readIndex()
-        guard !prints.isEmpty else {
+        guard !prints.isEmpty || configuration.photo != nil else {
             return Timeline(entries: [PrintEntry(date: .now, print: nil, isEmptyLibrary: true)], policy: .never)
         }
-        if let chosenID = configuration.photo?.id, let chosen = prints.first(where: { $0.id == chosenID }) {
+        if let choice = configuration.photo {
             // The app reloads timelines whenever the library changes, so a fixed photo never polls.
+            guard let chosen = prints.first(where: { $0.id == choice.id }) else {
+                return Timeline(entries: [PrintEntry(date: .now, print: nil, isMissingChoice: true)], policy: .never)
+            }
             return Timeline(entries: [entry(chosen, at: .now, in: context)], policy: .never)
         }
         // Shuffle: a stable hourly rotation, so every widget on the same library agrees.
@@ -267,14 +281,16 @@ struct PrintWidgetView: View {
             }
             .accessibilityElement(children: .combine)
         } else {
-            Text("Add photos in Arras").font(.caption)
+            Text(entry.isMissingChoice ? "Photo removed. Edit this widget to choose another." : "Add photos in Arras")
+                .font(.caption)
         }
     }
 
     private var empty: some View {
         VStack(spacing: 6) {
             Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(.secondary)
-            Text(entry.isEmptyLibrary ? "Add photos in Arras" : " ").font(.caption).foregroundStyle(.secondary)
+            Text(entry.isMissingChoice ? "Photo removed. Edit this widget to choose another."
+                 : entry.isEmptyLibrary ? "Add photos in Arras" : " ").font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
         .padding()

@@ -55,7 +55,11 @@ struct ReferenceBoardLibrary: Codable, Equatable {
     static func read(in directory: URL) -> ReferenceBoardLibrary {
         let url = directory.appendingPathComponent(filename)
         guard let data = try? Data(contentsOf: url) else { return ReferenceBoardLibrary() }
-        return (try? JSONDecoder().decode(ReferenceBoardLibrary.self, from: data)) ?? ReferenceBoardLibrary()
+        if let library = try? JSONDecoder().decode(ReferenceBoardLibrary.self, from: data) { return library }
+        // Keep a file that can't be read; the next save would otherwise replace it.
+        try? data.write(to: directory.appendingPathComponent(
+            "reference-boards.damaged-\(Int(Date().timeIntervalSince1970)).json"), options: .atomic)
+        return ReferenceBoardLibrary()
     }
 
     func write(in directory: URL) throws {
@@ -123,12 +127,14 @@ enum PureRefImport {
     private static func jpegEnd(_ b: [UInt8], from start: Int) -> Int? {
         guard start + 4 <= b.count, b[start] == 0xFF, b[start + 1] == 0xD8, b[start + 2] == 0xFF else { return nil }
         var cursor = start + 2
-        while cursor + 4 <= b.count {
+        while cursor + 2 <= b.count {
             guard b[cursor] == 0xFF else { return nil }
             let marker = b[cursor + 1]
             if marker == 0xFF { cursor += 1; continue }
+            // The end marker has no length after it, so it may be the last two bytes.
             if marker == 0xD9 { return cursor + 2 }
             if marker == 0x01 || (0xD0...0xD7).contains(marker) { cursor += 2; continue }
+            guard cursor + 4 <= b.count else { return nil }
             let length = Int(b[cursor + 2]) << 8 | Int(b[cursor + 3])
             guard length >= 2 else { return nil }
             cursor += 2 + length
@@ -178,8 +184,12 @@ final class ReferenceBoardController: ObservableObject {
         board.itemIDs.compactMap { id in manager.photos.first { $0.id == id } }
     }
 
+    /// Forgets references that are gone for good. A saved setup, the previous desktop and
+    /// recently removed widgets can all bring one back, so those still count.
     func pruneMissing() {
-        if library.prune(keeping: Set(manager.photos.map(\.id))) { save() }
+        guard let setups = try? DesktopSetupLibrary.read(in: manager.storageDir) else { return }
+        let retained = setups.retainedPhotos.map(\.id)
+        if library.prune(keeping: Set(manager.photos.map(\.id)).union(retained)) { save() }
     }
 
     // MARK: Editing
@@ -346,7 +356,7 @@ struct ReferenceBoardBar: View {
                 Text("All References").tag(UUID?.none)
                 if !controller.boards.isEmpty { Divider() }
                 ForEach(controller.boards) { board in
-                    Text("\(board.name) (\(board.itemIDs.count))").tag(UUID?.some(board.id))
+                    Text("\(board.name) (\(controller.items(in: board).count))").tag(UUID?.some(board.id))
                 }
             }
             .labelsHidden().fixedSize()
@@ -440,6 +450,7 @@ struct ReferenceUpgradeSheet: View {
                 ReferenceOfferSummary(store: store).padding(.trailing, 6)
             }
             .frame(height: min(470, Constants.editorHeight(470)))
+            PriceLoadingRow(store: store)
             if let error = store.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
             } else if let status = store.statusMessage {
@@ -461,12 +472,10 @@ struct ReferenceUpgradeSheet: View {
                             busy = false
                         }
                     } label: {
-                        Text(store.referenceOfferIsUpgrade
-                             ? "Upgrade, \(store.referenceOfferDisplayPrice)"
-                             : "Get Pro with Reference, \(store.referenceOfferDisplayPrice)")
+                        Text(store.referenceOfferTitle)
                     }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(busy || store.isPurchasing)
+                    .disabled(busy || store.isPurchasing || !store.canBuy(store.referenceOfferProductID))
                 }
             }
         }
@@ -514,9 +523,12 @@ struct ReferenceOfferSummary: View {
         }
         if store.hasReferenceAccess { return "Reference is unlocked for this Apple Account." }
         if store.referenceOfferIsUpgrade {
-            return "You already own Arras Pro, so adding Reference costs \(store.referenceOfferDisplayPrice). One-time purchase, no subscription."
+            return "You already own Arras Pro, so you only pay to add Reference. The upgrade works together with your Arras Pro purchase. One-time purchase, no subscription."
         }
-        return "\(store.referenceOfferDisplayPrice), one-time purchase, no subscription. Works on Mac, iPhone and iPad with the same Apple Account."
+        if store.referenceOfferProductID == ArrasTier.proProductID {
+            return "You have the Reference upgrade. It works together with Arras Pro, which isn’t on this Apple Account."
+        }
+        return "One-time purchase, no subscription. Works on Mac, iPhone and iPad with the same Apple Account."
     }
 
     private func group(_ title: String, @ViewBuilder _ rows: () -> some View) -> some View {

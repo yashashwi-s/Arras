@@ -9,7 +9,19 @@ private final class FakeTransport: SyncTransport {
     var images: [UUID: Data] = [:]
     var imageUploads = 0
     var failNextFetch = false
-    var remote = SyncRemote(account: "account-a")
+    var remote = SyncRemote(account: "account-a", generation: "zone-1")
+    /// Saves left before the server refuses, like full iCloud storage.
+    var savesLeft = Int.max
+    /// Runs in the middle of every save, like an edit made while the network is busy.
+    var duringSave: (() async -> Void)?
+    var duringDownload: (() async -> Void)?
+
+    /// Arras data deleted in iCloud settings: the next device to look creates an empty zone.
+    func wipe(generation: String) {
+        records = [:]
+        images = [:]
+        remote.generation = generation
+    }
     /// Records whose photo is missing on the server.
     var brokenImages: Set<UUID> = []
     let scratch: URL
@@ -24,6 +36,7 @@ private final class FakeTransport: SyncTransport {
     func openRemote() async throws -> SyncRemote { remote }
 
     func fetchImage(for id: UUID) async throws -> URL {
+        await duringDownload?()
         if brokenImages.contains(id) { throw CKError(.assetFileNotFound) }
         let url = scratch.appendingPathComponent(UUID().uuidString)
         try XCTUnwrap(images[id]).write(to: url)
@@ -31,6 +44,12 @@ private final class FakeTransport: SyncTransport {
     }
 
     func save(_ print: SyncedPrint, imageAt url: URL?) async throws {
+        await duringSave?()
+        guard savesLeft > 0 else { throw CKError(.quotaExceeded) }
+        savesLeft -= 1
+        if url == nil {
+            guard let theirs = records[print.id], theirs.modifiedAt <= print.modifiedAt else { throw SyncConflict() }
+        }
         records[print.id] = print
         if let url { images[print.id] = try Data(contentsOf: url); imageUploads += 1 }
     }
@@ -74,7 +93,17 @@ private final class FakeLibrary: SyncLibrary {
         return true
     }
 
-    func removeSynced(_ id: UUID) { prints[id] = nil; images[id] = nil }
+    var refuseRemovals = false
+    func removeSynced(_ id: UUID) -> Bool {
+        if refuseRemovals { return false }
+        prints[id] = nil
+        images[id] = nil
+        return true
+    }
+
+    var health = SyncLibraryHealth.ready
+    func syncHealth() -> SyncLibraryHealth { health }
+    func syncDidRecover() { health = .ready }
 }
 
 // MARK: - Plan
@@ -215,12 +244,157 @@ final class SyncEngineTests: XCTestCase {
         let kept = phone.add("Kept", at: Date())
         await engine.sync(phone)
         // Arras data deleted in iCloud settings: the zone is gone and gets created again.
-        cloud.records = [:]
-        cloud.images = [:]
-        cloud.remote.isNew = true
+        cloud.wipe(generation: "zone-2")
         await engine.sync(phone)
         XCTAssertNotNil(phone.prints[kept.id])
         XCTAssertNotNil(cloud.images[kept.id], "The photo is uploaded again")
+    }
+
+    /// The 2.6 audit: re-uploading stopped part-way and the next pass emptied both libraries.
+    func testInterruptedReuploadNeverDeletesOnAnyDevice() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let mac = FakeLibrary(scratch: scratch), phone = FakeLibrary(scratch: scratch)
+        let macEngine = engine(cloud, device: "mac"), phoneEngine = engine(cloud, device: "phone")
+        for n in 0..<10 { _ = phone.add("Photo \(n)", at: Date()) }
+        await phoneEngine.sync(phone)
+        await macEngine.sync(mac)
+        XCTAssertEqual(mac.prints.count, 10)
+
+        cloud.wipe(generation: "zone-2")
+        cloud.savesLeft = 3
+        await phoneEngine.sync(phone)
+        XCTAssertEqual(phoneEngine.status, .failed("Your iCloud storage is full. Your photos are still on this device."))
+        await macEngine.sync(mac)
+        await phoneEngine.sync(phone)
+        await macEngine.sync(mac)
+        XCTAssertEqual(phone.prints.count, 10)
+        XCTAssertEqual(mac.prints.count, 10)
+        XCTAssertEqual(phone.images.count, 10)
+
+        cloud.savesLeft = .max
+        await phoneEngine.sync(phone)
+        await macEngine.sync(mac)
+        XCTAssertEqual(cloud.images.count, 10, "Everything is back once there is room")
+        // Deletions work again afterwards.
+        let gone = phone.prints.keys.first!
+        _ = phone.removeSynced(gone)
+        await phoneEngine.sync(phone)
+        await macEngine.sync(mac)
+        XCTAssertNil(mac.prints[gone])
+        XCTAssertEqual(mac.prints.count, 9)
+    }
+
+    func testFullICloudStorageKeepsNewPhotos() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        for n in 0..<5 { _ = phone.add("Photo \(n)", at: Date()) }
+        cloud.savesLeft = 0
+        for _ in 0..<3 { await engine.sync(phone) }
+        XCTAssertEqual(phone.prints.count, 5)
+        XCTAssertTrue(engine.previouslySynced.isEmpty)
+
+        let fromMac = SyncedPrint(name: "From Mac", origin: "Mac")
+        cloud.records[fromMac.id] = fromMac
+        cloud.images[fromMac.id] = Data("From Mac".utf8)
+        await engine.sync(phone)
+        XCTAssertNotNil(phone.prints[fromMac.id], "Photos from other devices still arrive")
+    }
+
+    func testPerRecordFailuresAreNeverReadAsSuccess() {
+        let full: [Int: Result<String, Error>] = [1: .success("saved"), 2: .failure(CKError(.quotaExceeded))]
+        XCTAssertThrowsError(try CloudKitSyncTransport.requireSuccess(full, for: [1, 2])) {
+            XCTAssertEqual(($0 as? CKError)?.code, .quotaExceeded)
+        }
+        XCTAssertNoThrow(try CloudKitSyncTransport.requireSuccess(full, for: [1]))
+        XCTAssertThrowsError(try CloudKitSyncTransport.requireSuccess(full, for: [3]), "No answer is not success")
+    }
+
+    func testLostLocalListMergesAndAnUnreadableOneStopsSync() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        for n in 0..<3 { _ = phone.add("Photo \(n)", at: Date()) }
+        await engine.sync(phone)
+
+        phone.prints = [:]
+        phone.health = .unreadable
+        await engine.sync(phone)
+        XCTAssertEqual(cloud.records.count, 3, "Nothing is deleted while the list can’t be read")
+        if case .failed = engine.status {} else { XCTFail("The person is told") }
+
+        phone.health = .rebuilt
+        await engine.sync(phone)
+        XCTAssertEqual(cloud.records.count, 3)
+        XCTAssertEqual(phone.prints.count, 3, "Photos come back from iCloud")
+        XCTAssertEqual(phone.health, .ready)
+    }
+
+    func testTurningSyncOffStopsARunningPass() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        for n in 0..<4 { _ = phone.add("Photo \(n)", at: Date()) }
+        cloud.duringSave = { @MainActor in engine.reset() }
+        await engine.sync(phone)
+        XCTAssertEqual(cloud.records.count, 1, "The save already on its way finishes, and nothing follows")
+        XCTAssertEqual(engine.status, .off)
+        XCTAssertTrue(engine.previouslySynced.isEmpty, "A stopped pass records nothing")
+    }
+
+    func testEditMadeDuringAPassIsKept() async throws {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        let now = Date()
+        let shared = phone.add("Shared", at: now)
+        await engine.sync(phone)
+        var theirs = shared
+        theirs.note = "From the Mac"
+        theirs.modifiedAt = now.addingTimeInterval(5)
+        cloud.records[shared.id] = theirs
+        // Another photo's download gives the edit below a moment to happen.
+        let other = SyncedPrint(name: "Other", addedAt: now.addingTimeInterval(-60), origin: "Mac")
+        cloud.records[other.id] = other
+        cloud.images[other.id] = Data("Other".utf8)
+        cloud.duringDownload = { @MainActor in
+            var mine = shared
+            mine.note = "Typed just now"
+            mine.modifiedAt = now.addingTimeInterval(10)
+            phone.prints[shared.id] = mine
+        }
+        await engine.sync(phone)
+        XCTAssertEqual(phone.prints[shared.id]?.note, "Typed just now")
+        cloud.duringDownload = nil
+        await engine.sync(phone)
+        XCTAssertEqual(cloud.records[shared.id]?.note, "Typed just now")
+    }
+
+    func testMissingPhotoFileIsDownloadedAgain() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        let print = phone.add("Photo", at: Date())
+        await engine.sync(phone)
+        phone.images[print.id] = nil
+        await engine.sync(phone)
+        XCTAssertEqual(phone.images[print.id], Data("Photo".utf8))
+    }
+
+    func testDeletionThatCouldNotBeSavedIsTriedAgain() async {
+        let cloud = FakeTransport(scratch: scratch)
+        let phone = FakeLibrary(scratch: scratch)
+        let engine = engine(cloud, device: "phone")
+        let print = phone.add("Photo", at: Date())
+        await engine.sync(phone)
+        cloud.records = [:]
+        phone.refuseRemovals = true
+        await engine.sync(phone)
+        XCTAssertTrue(cloud.records.isEmpty, "A photo deleted elsewhere is not uploaded again")
+        phone.refuseRemovals = false
+        await engine.sync(phone)
+        XCTAssertNil(phone.prints[print.id])
+        XCTAssertTrue(cloud.records.isEmpty)
     }
 
     func testDeletingTheLastPrintStillReachesOtherDevices() async {
@@ -238,7 +412,7 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertTrue(mac.prints.isEmpty, "An empty but intact store is still trusted")
     }
 
-    func testAnotherICloudAccountMergesInsteadOfDeleting() async {
+    func testAnotherICloudAccountAsksBeforeMerging() async {
         let cloud = FakeTransport(scratch: scratch)
         let phone = FakeLibrary(scratch: scratch)
         let engine = engine(cloud, device: "phone")
@@ -248,7 +422,17 @@ final class SyncEngineTests: XCTestCase {
         let other = SyncedPrint(name: "Theirs", origin: "iPhone")
         cloud.records = [other.id: other]
         cloud.images = [other.id: Data("Theirs".utf8)]
-        cloud.remote = SyncRemote(account: "account-b")
+        cloud.remote = SyncRemote(account: "account-b", generation: "zone-b")
+        await engine.sync(phone)
+        XCTAssertEqual(engine.status, .accountChanged)
+        XCTAssertNil(cloud.records[mine.id], "Nothing goes to the new account without being asked")
+        XCTAssertNil(phone.prints[other.id])
+        // Turning sync off and on again is not an answer to that question.
+        engine.reset()
+        await engine.sync(phone)
+        XCTAssertEqual(engine.status, .accountChanged)
+
+        engine.approveAccountChange()
         await engine.sync(phone)
         XCTAssertNotNil(phone.prints[mine.id], "Prints from the previous account are kept")
         XCTAssertNotNil(phone.prints[other.id])
@@ -306,6 +490,50 @@ final class SyncEngineTests: XCTestCase {
     }
 }
 
+// MARK: - Index File
+
+final class SyncIndexFileTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("ArrasIndex-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    func testMissingListStaysUntrustedUntilASyncHasMergedIt() throws {
+        let file = SyncIndexFile<SyncedPrint>(url: folder.appendingPathComponent("index.json"))
+        XCTAssertEqual(file.load().health, .rebuilt)
+        try file.save([SyncedPrint(name: "New", origin: "Mac")])
+        XCTAssertEqual(file.load().health, .rebuilt, "Saving does not make up for what was lost")
+        file.clearRebuilt()
+        XCTAssertEqual(file.load().health, .ready)
+        try file.save([])
+        XCTAssertEqual(file.load().health, .ready, "A library emptied on purpose is believed")
+    }
+
+    func testDamagedListKeepsWhatReadsAndACopyOfTheOriginal() throws {
+        let url = folder.appendingPathComponent("index.json")
+        let good = UUID()
+        let json = Data(#"[{"id":"\#(good)","name":"Kept"},{"name":"No identifier"}]"#.utf8)
+        try json.write(to: url)
+        let loaded = SyncIndexFile<SyncedPrint>(url: url).load()
+        XCTAssertEqual(loaded.items.map(\.id), [good])
+        XCTAssertEqual(loaded.health, .rebuilt)
+        let copy = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.contains("damaged") })
+        XCTAssertEqual(try Data(contentsOf: copy), json)
+    }
+
+    func testListThatCannotBeReadIsReportedAsUnreadable() throws {
+        let url = folder.appendingPathComponent("index.json")
+        // A directory in its place exists but has no contents to read.
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        XCTAssertEqual(SyncIndexFile<SyncedPrint>(url: url).load().health, .unreadable)
+    }
+}
+
 // MARK: - Mac Inbox
 
 @MainActor
@@ -358,5 +586,38 @@ final class MacSyncInboxTests: XCTestCase {
         XCTAssertEqual(manager.label(for: added), "Beach")
         XCTAssertEqual(added.backNote?.text, "Low tide")
         XCTAssertEqual(added.backNote?.locationLabel, "Goa")
+    }
+
+    func testFailedSaveIsReportedAndUndone() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ArrasTests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "com.yashashwi.arras.inboxTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let manager = PhotoManager(storageDirectory: root.appendingPathComponent("library"))
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let inbox = MacSyncInbox(manager: manager, defaults: defaults, transport: FakeTransport(scratch: root))
+        let print = SyncedPrint(name: "Beach", origin: "iPhone")
+        func photo() throws -> URL {
+            let url = root.appendingPathComponent(UUID().uuidString)
+            try Data("jpeg".utf8).write(to: url)
+            return url
+        }
+        XCTAssertTrue(inbox.applySynced(print, imageURL: try photo()))
+
+        // The list can't be replaced: a folder that isn't empty sits where it belongs.
+        let list = root.appendingPathComponent("library/Synced/index.json")
+        try FileManager.default.removeItem(at: list)
+        try FileManager.default.createDirectory(at: list.appendingPathComponent("blocked"), withIntermediateDirectories: true)
+        let second = SyncedPrint(name: "Second", origin: "iPhone")
+        XCTAssertFalse(inbox.applySynced(second, imageURL: try photo()))
+        XCTAssertFalse(inbox.removeSynced(print.id))
+        XCTAssertEqual(inbox.prints.map(\.id), [print.id], "Memory matches what a relaunch would show")
+        XCTAssertNotNil(inbox.syncImageURL(for: print.id), "The photo is not deleted before the list is saved")
+        XCTAssertNil(inbox.syncImageURL(for: second.id))
+        XCTAssertNotNil(inbox.lastError)
     }
 }

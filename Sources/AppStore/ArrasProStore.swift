@@ -44,12 +44,13 @@ final class ArrasProStore: ObservableObject {
     nonisolated static let offerCodeRedeemURL = URL(string: "macappstores://apps.apple.com/redeem")!
     nonisolated static let offerCodeRedeemFallbackURL = URL(string: "https://apps.apple.com/redeem")!
 
-    /// UTC instant when Arras transitions to free (2026-12-10T00:00:00Z).
+    /// See `ArrasTier.paidAppCutoff`.
     nonisolated static let freeTransitionCutoffDate = ArrasTier.paidAppCutoff
 
     private enum DefaultsKey {
         static let hasPurchasedPro = "arras.pro.hasPurchasedPro"
         static let hasPurchasedReference = "arras.pro.hasPurchasedReference"
+        static let hasPurchasedUpgrade = "arras.pro.hasPurchasedReferenceUpgrade"
         static let proIncludesReference = "arras.pro.proIncludesReference"
         static let hasSharedSubscription = "arras.pro.hasSharedSubscription"
         static let isEarlyBuyer = "arras.pro.isEarlyBuyer"
@@ -86,8 +87,10 @@ final class ArrasProStore: ObservableObject {
     @Published private(set) var isPurchasing = false
     @Published private(set) var isRestoring = false
     @Published private(set) var hasPurchasedPro: Bool
-    /// Pro with Reference, or the Reference upgrade, verified on this Apple Account.
+    /// Pro with Reference, verified on this Apple Account.
     @Published private(set) var hasPurchasedReference: Bool
+    /// The Reference upgrade, which counts only together with Arras Pro.
+    @Published private(set) var hasPurchasedUpgrade: Bool
     /// The verified Arras Pro purchase predates Reference, so Reference is included.
     @Published private(set) var proIncludesReference: Bool
     @Published private(set) var hasSharedFramesSubscription: Bool
@@ -109,6 +112,8 @@ final class ArrasProStore: ObservableObject {
     private let now: () -> Date
     private let calendar: Calendar
     private let openURL: @MainActor (URL) -> Bool
+    /// Counts applied transactions, so a refresh can tell that it has become out of date.
+    private var transactionCount = 0
     private var transactionListenerTask: Task<Void, Never>?
     private var freeItemsBoundaryTimer: Timer?
     /// Tells the iPhone and iPad app about a verified early purchase (signed builds only).
@@ -139,12 +144,14 @@ final class ArrasProStore: ObservableObject {
         self.openURL = openURL
         self.hasPurchasedPro = defaults.bool(forKey: DefaultsKey.hasPurchasedPro)
         self.hasPurchasedReference = defaults.bool(forKey: DefaultsKey.hasPurchasedReference)
+        self.hasPurchasedUpgrade = defaults.bool(forKey: DefaultsKey.hasPurchasedUpgrade)
         self.proIncludesReference = defaults.bool(forKey: DefaultsKey.proIncludesReference)
         self.hasSharedFramesSubscription = defaults.bool(forKey: DefaultsKey.hasSharedSubscription)
         self.isEarlyBuyer = defaults.bool(forKey: DefaultsKey.isEarlyBuyer)
         self.creditsBalance = max(0, defaults.integer(forKey: DefaultsKey.creditsBalance))
         self.freeItems = defaults.data(forKey: DefaultsKey.freeItems).flatMap(FreeItemsConfig.decode) ?? .seasonDefault
-        let access = ArrasTier.access(owned: Self.ownedProducts(pro: hasPurchasedPro, reference: hasPurchasedReference),
+        let access = ArrasTier.access(owned: Self.ownedProducts(pro: hasPurchasedPro, reference: hasPurchasedReference,
+                                                                upgrade: hasPurchasedUpgrade),
                                       proIncludesReference: proIncludesReference,
                                       isEarlyBuyer: isEarlyBuyer, isLocalBuild: localBuildUnlock)
         self.cachedHasProAccess = access.pro
@@ -213,7 +220,7 @@ final class ArrasProStore: ObservableObject {
     var proProduct: Product? { productsByID[Self.proLifetimeProductID] }
     var proDisplayPrice: String { proProduct?.displayPrice ?? Self.fallbackProPrice }
     var access: ArrasTier.Access {
-        ArrasTier.access(owned: Self.ownedProducts(pro: hasPurchasedPro, reference: hasPurchasedReference),
+        ArrasTier.access(owned: ownedProducts,
                          proIncludesReference: proIncludesReference,
                          isEarlyBuyer: isEarlyBuyer, isLocalBuild: isLocalBuildUnlocked)
     }
@@ -221,26 +228,47 @@ final class ArrasProStore: ObservableObject {
     /// Reference boards and PureRef import on Mac; Reference and every Pro feature on iPad.
     var hasReferenceAccess: Bool { access.reference }
 
-    /// The Reference product to offer: the upgrade for Arras Pro owners, otherwise Pro with
-    /// Reference. Nil once Reference is unlocked.
+    private var ownedProducts: Set<String> {
+        Self.ownedProducts(pro: hasPurchasedPro, reference: hasPurchasedReference, upgrade: hasPurchasedUpgrade)
+    }
+
+    /// The Reference product to offer (`ArrasTier.referenceOffer`). Nil once it is unlocked.
     var referenceOfferProductID: String? {
-        ArrasTier.referenceOffer(for: access, ownsProPurchase: hasPurchasedPro)
+        ArrasTier.referenceOffer(for: access, owned: ownedProducts)
     }
     var referenceOfferIsUpgrade: Bool { referenceOfferProductID == Self.referenceUpgradeProductID }
     var referenceOfferDisplayPrice: String {
         if referenceOfferIsUpgrade {
             return productsByID[Self.referenceUpgradeProductID]?.displayPrice ?? ArrasTier.fallbackUpgradePrice
         }
+        if referenceOfferProductID == Self.proLifetimeProductID { return proDisplayPrice }
         return productsByID[Self.proReferenceProductID]?.displayPrice ?? ArrasTier.fallbackReferencePrice
     }
 
-    nonisolated private static func ownedProducts(pro: Bool, reference: Bool) -> Set<String> {
+    /// The label of a purchase button, with the price only once the App Store has given it.
+    /// The fallback prices are US dollars and may be wrong for the person reading them.
+    func purchaseTitle(_ title: String, productID: String) -> String {
+        productsByID[productID].map { "\(title), \($0.displayPrice)" } ?? title
+    }
+    var referenceOfferTitle: String {
+        guard let id = referenceOfferProductID else { return "" }
+        return purchaseTitle(ArrasTier.referenceOfferTitle(id), productID: id)
+    }
+    func canBuy(_ productID: String?) -> Bool { productID.map { productsByID[$0] != nil } ?? false }
+
+    nonisolated private static func ownedProducts(pro: Bool, reference: Bool, upgrade: Bool) -> Set<String> {
         var owned = Set<String>()
         if pro { owned.insert(proLifetimeProductID) }
         if reference { owned.insert(proReferenceProductID) }
+        if upgrade { owned.insert(referenceUpgradeProductID) }
         return owned
     }
-    var isTwentyPercentDiscountActive: Bool { Self.isTwentyPercentDiscountActive(at: now(), calendar: calendar) }
+    /// Only for people who brought a library over from the direct edition; nobody else was
+    /// promised the code.
+    var isTwentyPercentDiscountActive: Bool {
+        defaults.bool(forKey: MigrationOfferPolicy.movedFromDirectKey)
+            && Self.isTwentyPercentDiscountActive(at: now(), calendar: calendar)
+    }
 
     private func recomputeProAccess() {
         let next = access
@@ -306,6 +334,14 @@ final class ArrasProStore: ObservableObject {
         recomputeProAccess()
     }
 
+    func recordVerifiedUpgradePurchase(isActive: Bool = true) {
+        if hasPurchasedUpgrade != isActive {
+            hasPurchasedUpgrade = isActive
+            defaults.set(isActive, forKey: DefaultsKey.hasPurchasedUpgrade)
+        }
+        recomputeProAccess()
+    }
+
     private func grantStarterCreditsOnce(flagKey: String, peerFlagKey: String, amount: Int) {
         guard !defaults.bool(forKey: flagKey) else { return }
         if !defaults.bool(forKey: peerFlagKey) { addCredits(amount) }
@@ -366,7 +402,8 @@ final class ArrasProStore: ObservableObject {
         do {
             let fetched = try await Product.products(for: Self.allProductIDs)
             productsByID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-            errorMessage = nil
+            // An empty answer is not an error to StoreKit, but there is nothing to buy.
+            errorMessage = fetched.isEmpty ? "Could not load App Store prices right now." : nil
         } catch {
             errorMessage = "Could not load App Store prices right now."
         }
@@ -435,18 +472,24 @@ final class ArrasProStore: ObservableObject {
         do {
             try await AppStore.sync()
             await refreshEntitlements()
+            if isEarlyBuyer { await earlyBuyerBridge.publish(force: true) }
             statusMessage = isEarlyBuyer ? Self.earlyBuyerQuietMessage
-                : hasPurchasedReference ? "Arras Pro with Reference is active on this Mac."
+                : hasPurchasedReference || (hasPurchasedPro && hasPurchasedUpgrade) ? "Arras Pro with Reference is active on this Mac."
                 : proIncludesReference ? "Arras Pro is active on this Mac, with Reference included."
                 : hasPurchasedPro ? "Arras Pro is active on this Mac."
+                : hasPurchasedUpgrade ? "Your Reference upgrade was found. It needs Arras Pro, which isn’t on this Apple Account."
                 : "No previous Pro purchase was found for this Apple Account."
         } catch {
             errorMessage = "Could not restore purchases right now."
         }
     }
 
+    /// Reads everything this Apple Account owns. A purchase that completes while this waits
+    /// is newer than what was read, so the read is repeated rather than applied.
     func refreshEntitlements() async {
+        let started = transactionCount
         var foundPro = false
+        var foundUpgrade = false
         var foundProIncludesReference = false
         var foundReference = false
         var foundShared = false
@@ -455,18 +498,26 @@ final class ArrasProStore: ObservableObject {
             switch tx.productID {
             case Self.proLifetimeProductID:
                 foundPro = true
-                foundProIncludesReference = ArrasTier.proIncludesReference(originalPurchaseDate: tx.originalPurchaseDate)
-            case Self.proReferenceProductID, Self.referenceUpgradeProductID: foundReference = true
+                foundProIncludesReference = Self.includesReference(tx)
+            case Self.proReferenceProductID: foundReference = true
+            case Self.referenceUpgradeProductID: foundUpgrade = true
             case let id where Self.sharedSubscriptionProductIDs.contains(id): foundShared = true
             default: break
             }
         }
-        await checkAppTransaction()
-        if isEarlyBuyer { await earlyBuyerBridge.publish() }
+        guard transactionCount == started else { return await refreshEntitlements() }
         recordVerifiedProPurchase(isActive: foundPro, includesReference: foundProIncludesReference)
         recordVerifiedReferencePurchase(isActive: foundReference)
+        recordVerifiedUpgradePurchase(isActive: foundUpgrade)
         setSharedSubscription(foundShared)
         recomputeProAccess()
+        await checkAppTransaction()
+        if isEarlyBuyer { await earlyBuyerBridge.publish() }
+    }
+
+    nonisolated private static func includesReference(_ tx: Transaction) -> Bool {
+        ArrasTier.proIncludesReference(originalPurchaseDate: tx.originalPurchaseDate,
+                                       isProduction: tx.environment == .production)
     }
 
     @discardableResult
@@ -489,20 +540,22 @@ final class ArrasProStore: ObservableObject {
     }
 
     private func applyVerifiedTransaction(_ tx: Transaction) {
+        transactionCount += 1
         let active = tx.revocationDate == nil
         switch tx.productID {
         case Self.proLifetimeProductID:
             recordVerifiedProPurchase(isActive: active,
-                                      includesReference: ArrasTier.proIncludesReference(originalPurchaseDate: tx.originalPurchaseDate))
-        case Self.proReferenceProductID, Self.referenceUpgradeProductID:
-            // A refunded upgrade must not take away Reference that the full tier still grants.
-            if active { recordVerifiedReferencePurchase(isActive: true) }
-            else { Task { await self.refreshEntitlements() } }
+                                      includesReference: Self.includesReference(tx))
+        case Self.proReferenceProductID: recordVerifiedReferencePurchase(isActive: active)
+        case Self.referenceUpgradeProductID: recordVerifiedUpgradePurchase(isActive: active)
         case Self.credits10ProductID where active: addCredits(10)
         case Self.credits25ProductID where active: addCredits(25)
         case let id where Self.sharedSubscriptionProductIDs.contains(id): setSharedSubscription(active)
         default: break
         }
+        // A revocation can leave access that another purchase still grants (a family member's
+        // copy of the same product, for example); StoreKit has the full answer.
+        if !active { Task { await self.refreshEntitlements() } }
     }
 
     private func successMessage(for productID: String) -> String {

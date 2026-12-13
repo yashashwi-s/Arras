@@ -220,7 +220,7 @@ struct PreferencesView: View {
             if proStore.isEarlyBuyer {
                 Text(ArrasProStore.earlyBuyerQuietMessage)
                     .font(.subheadline.weight(.medium))
-            } else if proStore.hasPurchasedReference {
+            } else if proStore.hasPurchasedReference || (proStore.hasPurchasedPro && proStore.hasPurchasedUpgrade) {
                 Text("Arras Pro with Reference is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
             } else if proStore.proIncludesReference {
@@ -230,16 +230,16 @@ struct PreferencesView: View {
             } else if proStore.hasPurchasedPro {
                 Text("Arras Pro is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
-                caption("Add the Reference study tools, boards and Arras on iPad for \(proStore.referenceOfferDisplayPrice).")
+                caption("Add the Reference study tools, boards and Arras on iPad.")
                 Button("Add Reference…") { showingReferenceSheet = true }
                     .controlSize(.small)
             } else if proStore.isLocalBuildUnlocked {
                 Text("Arras Pro is unlocked in this local build.")
                     .font(.subheadline.weight(.medium))
             } else {
-                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase (\(proStore.proDisplayPrice)).")
+                caption("Seasonal decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers & 3D depth, back-of-photo notes, and smart setup switching. One-time purchase.")
                 HStack(spacing: 8) {
-                    Button("Unlock Pro, \(proStore.proDisplayPrice)") {
+                    Button(proStore.purchaseTitle("Unlock Pro", productID: ArrasProStore.proLifetimeProductID)) {
                         showingProSheet = true
                     }
                     .controlSize(.small)
@@ -247,7 +247,10 @@ struct PreferencesView: View {
                         Task { await proStore.restorePurchases() }
                     }
                     .controlSize(.small)
+                    .disabled(proStore.isRestoring || proStore.isPurchasing)
+                    if proStore.isRestoring { ProgressView().controlSize(.small) }
                 }
+                if let message = proStore.errorMessage ?? proStore.statusMessage { caption(message) }
                 if proStore.isTwentyPercentDiscountActive {
                     Button("Redeem Offer Code…") {
                         _ = proStore.presentOfferCodeRedeemSheet()

@@ -349,7 +349,7 @@ struct WorkspaceEditor: View {
                 mediaAction("Send to iPhone & iPad", "iphone.and.arrow.forward",
                             "Adds this photo and its note to Arras on your other devices.") {
                     let inbox = MacSyncInbox.shared(for: manager)
-                    if inbox.send(item) { Task { await inbox.syncNow(allowed: true) } }
+                    inbox.sendAndSync(item)
                 }
             }
             #endif

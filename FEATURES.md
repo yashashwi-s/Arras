@@ -146,7 +146,8 @@ already yours for life at no extra cost (quietly acknowledged in the app).
 Arras Pro on or after 18 December 2026 are offered it as a Reference Upgrade
 instead: US$4.99, then US$6.99 from 25 December 2026. Arras Pro bought before
 18 December 2026 includes Reference at no cost, and past paid buyers of the
-Mac app already have everything. The Pro sheet offers it beside Pro, and
+Mac app already have everything. The upgrade works only together with Arras
+Pro. The Pro sheet offers Pro with Reference beside Pro, and
 **Settings → Arras Pro** offers the upgrade to Pro owners or says that
 Reference is included.
 The original study tools (grid, grayscale, notan, squint, mirror, palette,
@@ -309,14 +310,19 @@ others with the same Apple Account). It needs iOS or iPadOS 17 or later.
   iCloud database; the iPhone and iPad app finds it when it opens (at most
   once a day until found) and whenever **Restore Purchases** is chosen. Both
   devices need the same iCloud account. Someone who downloaded the paid app
-  before 10 December 2026 on any device is also recognized from the App
+  before 18 December 2026 on any device is also recognized from the App
   Store's own original-purchase date, with no iCloud needed.
 - **iCloud sync** of photos, looks, names, notes and crops between iPhone, iPad and
   the Mac, through the person's private CloudKit database. It stays off until
   **Sync with iCloud** is turned on (Settings on iPhone and iPad, the
   **Add → From iPhone & iPad…** inbox on the Mac). Photos from iPhone and iPad
   arrive in that Mac inbox, never straight onto the desktop, and the widget
-  editor's Photo tab offers **Send to iPhone & iPad** for still photos. Sync
+  editor's Photo tab offers **Send to iPhone & iPad** for still photos (and
+  offers to turn sync on first). After signing in to another Apple Account,
+  sync pauses and asks before adding this device's photos to the new account's
+  iCloud. Removing a synced photo says that it is removed from every device.
+  With full iCloud storage, photos from other devices still arrive, nothing is
+  removed, and Arras says why its own photos wait. Sync
   is part of Arras Pro (Pro with Reference on iPad). Local ad-hoc and
   simulator builds leave it out (see
   [ARCHITECTURE.md](ARCHITECTURE.md#icloud-sync-appstorearrassyncswift-appstoremacsyncinboxswift)).

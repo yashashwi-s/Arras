@@ -18,6 +18,7 @@ final class MobileStore: ObservableObject {
     @Published private(set) var proIncludesReference: Bool
     /// This Apple Account bought Arras for Mac before it became free; see `EarlyBuyerBridge`.
     @Published private(set) var isEarlyBuyer: Bool
+    @Published private(set) var isLoadingProducts = false
     @Published private(set) var isPurchasing = false
     @Published private(set) var isRestoring = false
     @Published var message: String?
@@ -27,6 +28,9 @@ final class MobileStore: ObservableObject {
     private let earlyBuyer: EarlyBuyerBridge
     private static let ownedKey = "arras.mobile.ownedProducts"
     private static let proIncludesReferenceKey = "arras.mobile.proIncludesReference"
+    private static let earlyBuyerKey = "arras.mobile.isEarlyBuyer"
+    /// Counts applied transactions, so a refresh can tell that it has become out of date.
+    private var transactionCount = 0
 
     let isPad: Bool
     /// The purchase that unlocks the paid features on this device.
@@ -38,7 +42,7 @@ final class MobileStore: ObservableObject {
         self.isPad = isPad
         let bridge = earlyBuyer ?? EarlyBuyerBridge(defaults: defaults)
         self.earlyBuyer = bridge
-        isEarlyBuyer = bridge.hasFoundMarker
+        isEarlyBuyer = bridge.hasFoundMarker || defaults.bool(forKey: Self.earlyBuyerKey)
         // The last verified set, so features don't flicker off while StoreKit answers.
         owned = Set(defaults.stringArray(forKey: Self.ownedKey) ?? [])
         proIncludesReference = defaults.bool(forKey: Self.proIncludesReferenceKey)
@@ -68,16 +72,11 @@ final class MobileStore: ObservableObject {
     }
 
     var ownsProPurchase: Bool { owned.contains(ArrasTier.proProductID) }
-    var referenceOfferID: String? { ArrasTier.referenceOffer(for: purchasedAccess, ownsProPurchase: ownsProPurchase) }
+    var referenceOfferID: String? { ArrasTier.referenceOffer(for: purchasedAccess, owned: owned) }
 
-    func price(_ id: String) -> String {
-        if let product = productsByID[id] { return product.displayPrice }
-        switch id {
-        case ArrasTier.proReferenceProductID: return ArrasTier.fallbackReferencePrice
-        case ArrasTier.referenceUpgradeProductID: return ArrasTier.fallbackUpgradePrice
-        default: return ArrasTier.fallbackProPrice
-        }
-    }
+    /// The App Store's own price, or nil until it has answered. Purchases wait for it, so
+    /// nobody sees a price in a currency they won't be charged in.
+    func price(_ id: String) -> String? { productsByID[id]?.displayPrice }
 
     // MARK: StoreKit
 
@@ -86,6 +85,7 @@ final class MobileStore: ObservableObject {
         updates = Task { [weak self] in
             for await update in Transaction.updates {
                 guard case .verified(let tx) = update else { continue }
+                self?.apply(tx)
                 await tx.finish()
                 await self?.refresh()
             }
@@ -94,11 +94,31 @@ final class MobileStore: ObservableObject {
     }
 
     func loadProducts() async {
+        guard !isLoadingProducts else { return }
+        isLoadingProducts = true
+        defer { isLoadingProducts = false }
         guard let products = try? await Product.products(for: ArrasTier.allProductIDs) else { return }
         productsByID = Dictionary(products.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
+    /// Unlocks a verified purchase straight away; `refresh` then confirms the full picture.
+    private func apply(_ tx: StoreKit.Transaction) {
+        guard ArrasTier.allProductIDs.contains(tx.productID) else { return }
+        transactionCount += 1
+        guard tx.revocationDate == nil else { return }
+        owned.insert(tx.productID)
+        if tx.productID == ArrasTier.proProductID { proIncludesReference = Self.includesReference(tx) }
+    }
+
+    private static func includesReference(_ tx: StoreKit.Transaction) -> Bool {
+        ArrasTier.proIncludesReference(originalPurchaseDate: tx.originalPurchaseDate,
+                                       isProduction: tx.environment == .production)
+    }
+
+    /// Reads everything this Apple Account owns. A purchase that completes while this waits
+    /// is newer than what was read, so the read is repeated rather than applied.
     func refresh(forceEarlyBuyerCheck: Bool = false) async {
+        let started = transactionCount
         var found = Set<String>()
         var includesReference = false
         for await result in Transaction.currentEntitlements {
@@ -106,19 +126,24 @@ final class MobileStore: ObservableObject {
                   ArrasTier.allProductIDs.contains(tx.productID) else { continue }
             found.insert(tx.productID)
             if tx.productID == ArrasTier.proProductID {
-                includesReference = ArrasTier.proIncludesReference(originalPurchaseDate: tx.originalPurchaseDate)
+                includesReference = Self.includesReference(tx)
             }
         }
         #if DEBUG
         if defaults.string(forKey: "ArrasMobileAccess") != nil { return }
         #endif
-        let paidOnMac = await Self.appTransactionShowsEarlyPurchase()
-        let markerFound = paidOnMac ? true : await earlyBuyer.check(force: forceEarlyBuyerCheck)
-        isEarlyBuyer = paidOnMac || markerFound
+        guard transactionCount == started else { return await refresh(forceEarlyBuyerCheck: forceEarlyBuyerCheck) }
         owned = found
         proIncludesReference = includesReference
         defaults.set(Array(found).sorted(), forKey: Self.ownedKey)
         defaults.set(includesReference, forKey: Self.proIncludesReferenceKey)
+
+        // Kept once proven: a later launch may be offline or unable to reach iCloud.
+        guard !isEarlyBuyer else { return }
+        let paidOnMac = await Self.appTransactionShowsEarlyPurchase()
+        guard paidOnMac ? true : await earlyBuyer.check(force: forceEarlyBuyerCheck) else { return }
+        isEarlyBuyer = true
+        defaults.set(true, forKey: Self.earlyBuyerKey)
     }
 
     /// Anchors StoreKit's confirmation to the active scene where the API exists, so an
@@ -152,6 +177,7 @@ final class MobileStore: ObservableObject {
         do {
             switch try await Self.purchase(product) {
             case .success(.verified(let tx)):
+                apply(tx)
                 await tx.finish()
                 await refresh()
                 return .purchased
@@ -229,7 +255,7 @@ struct MobilePaywall: View {
                     Button("Restore Purchases") { Task { await store.restore() } }
                         .disabled(store.isRestoring || store.isPurchasing)
                 } footer: {
-                    Text(store.message ?? "One-time purchase. No subscription. Works on every device with the same Apple Account.")
+                    Text(store.message ?? scope)
                 }
             }
             .navigationTitle("Upgrade").navigationBarTitleDisplayMode(.inline)
@@ -244,7 +270,7 @@ struct MobilePaywall: View {
         Section("Included") {
             feature("square.on.square", "Dark, Brass and Walnut frames", "Pro looks for photos and widgets.")
             feature("play.rectangle", "Photo Frame", "A full-screen slideshow with a clock, for a docked iPhone.")
-            feature("icloud", "iCloud sync", "Photos, looks and notes on iPhone, iPad and Mac, in your private iCloud.")
+            feature("icloud", "iCloud sync", "Photos, looks and notes on iPhone and Mac, in your private iCloud.")
             feature("desktopcomputer", "Arras Pro on Mac", "Decorations, Film Lab, hanging frames and more in Arras for Mac.")
         }
     }
@@ -264,6 +290,13 @@ struct MobilePaywall: View {
         }
     }
 
+    private var scope: String {
+        switch shownPage {
+        case .pro: return "One-time purchase. No subscription. Works on iPhone and Mac with the same Apple Account. Paid features on iPad need Pro with Reference."
+        case .reference: return "One-time purchase. No subscription. Works on iPhone, iPad and Mac with the same Apple Account."
+        }
+    }
+
     @ViewBuilder
     private var purchaseRows: some View {
         let access = store.purchasedAccess
@@ -276,7 +309,7 @@ struct MobilePaywall: View {
             }
         case .reference:
             if let id = store.referenceOfferID {
-                buy(id, id == ArrasTier.referenceUpgradeProductID ? "Add Reference" : "Get Pro with Reference", prominent: true)
+                buy(id, ArrasTier.referenceOfferTitle(id), prominent: true)
             } else {
                 Label(store.proIncludesReference ? "Included with your Arras Pro" : "Unlocked for this Apple Account",
                       systemImage: "checkmark.seal.fill")
@@ -289,13 +322,17 @@ struct MobilePaywall: View {
         case .pro:
             return store.access.pro ? "Arras Pro is unlocked." : "Every frame, Photo Frame and iCloud sync."
         case .reference:
+            if store.referenceOfferID == ArrasTier.proProductID {
+                return "You have the Reference upgrade. It works together with Arras Pro, which isn’t on this Apple Account."
+            }
             if store.isPad && store.ownsProPurchase && store.referenceOfferID != nil {
-                return "You own Arras Pro. On iPad, paid features need Reference too; add it for \(store.price(ArrasTier.referenceUpgradeProductID))."
+                return "You own Arras Pro. On iPad, paid features need Reference too, so you only pay to add it. The upgrade works together with your Arras Pro purchase."
             }
             return "For artists: everything in Arras Pro, plus Reference on iPad and boards on Mac."
         }
     }
 
+    @ViewBuilder
     private func buy(_ id: String, _ title: String, prominent: Bool) -> some View {
         Button {
             Task { if await store.purchase(id) == .purchased { dismiss() } }
@@ -303,10 +340,16 @@ struct MobilePaywall: View {
             HStack {
                 Text(title).fontWeight(prominent ? .semibold : .regular)
                 Spacer()
-                if store.isPurchasing { ProgressView() } else { Text(store.price(id)).monospacedDigit() }
+                if store.isPurchasing || (store.isLoadingProducts && store.price(id) == nil) { ProgressView() }
+                else if let price = store.price(id) { Text(price).monospacedDigit() }
             }
         }
-        .disabled(store.isPurchasing)
+        .disabled(store.isPurchasing || store.price(id) == nil)
+        if store.price(id) == nil && !store.isLoadingProducts {
+            Text("The App Store can’t be reached, so nothing can be bought right now.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Try Again") { Task { await store.loadProducts() } }
+        }
     }
 
     private func feature(_ icon: String, _ title: String, _ detail: String) -> some View {

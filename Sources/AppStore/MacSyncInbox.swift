@@ -23,6 +23,8 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
     private let defaults: UserDefaults
     private let engine: SyncEngine?
     private var statusTask: Task<Void, Never>?
+    private let index: SyncIndexFile<SyncedPrint>
+    private var health: SyncLibraryHealth
     private static let enabledKey = "arras.sync.enabled"
 
     init(manager: PhotoManager, defaults: UserDefaults = .standard,
@@ -31,7 +33,10 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
         self.defaults = defaults
         engine = transport.map { SyncEngine(transport: $0, defaults: defaults) }
         enabled = defaults.bool(forKey: Self.enabledKey)
-        prints = Self.readIndex(in: Self.folder(for: manager))
+        index = SyncIndexFile(url: Self.folder(for: manager).appendingPathComponent("index.json"))
+        let loaded = index.load()
+        health = loaded.health
+        prints = loaded.items
         statusTask = Task { [weak self] in
             guard let engine = self?.engine else { return }
             for await status in engine.$status.values { self?.status = status }
@@ -60,16 +65,21 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
         return url
     }
 
-    private static func readIndex(in folder: URL) -> [SyncedPrint] {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent("index.json")) else { return [] }
-        return (try? JSONDecoder().decode([SyncedPrint].self, from: data)) ?? []
-    }
-
-    private func writeIndex() {
+    /// Saves `updated` first and shows it only once it is on disk, so memory never claims
+    /// something a relaunch would lose.
+    private func commit(_ updated: [SyncedPrint]) -> Bool {
+        guard syncHealth() != .unreadable else {
+            lastError = "Arras couldn’t read the list of photos from your iPhone and iPad. Reopen Arras to try again."
+            return false
+        }
         do {
-            try JSONEncoder().encode(prints).write(to: folder.appendingPathComponent("index.json"), options: .atomic)
+            _ = folder // Recreated if it went away while the app was open.
+            try index.save(updated)
+            prints = updated
+            return true
         } catch {
-            lastError = "The iPhone inbox couldn’t be saved: \(error.localizedDescription)"
+            lastError = "Photos from your iPhone and iPad couldn’t be saved: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -85,6 +95,27 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
         await engine.sync(self)
     }
 
+    /// Agrees to copy this Mac's shared photos into the iCloud account now signed in.
+    func mergeWithCurrentAccount() async {
+        engine?.approveAccountChange()
+        await syncNow(allowed: true)
+    }
+
+    func syncHealth() -> SyncLibraryHealth {
+        if health == .unreadable {
+            let loaded = index.load()
+            health = loaded.health
+            if health != .unreadable { prints = loaded.items }
+        }
+        return health
+    }
+
+    func syncDidRecover() {
+        guard health == .rebuilt else { return }
+        health = .ready
+        index.clearRebuilt()
+    }
+
     func syncSnapshot() -> [SyncedPrint] { prints }
 
     func syncImageURL(for id: UUID) -> URL? {
@@ -94,24 +125,29 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
 
     @discardableResult
     func applySynced(_ print: SyncedPrint, imageURL incoming: URL?) -> Bool {
-        let known = prints.contains { $0.id == print.id }
+        let position = prints.firstIndex { $0.id == print.id }
+        let destination = imageURL(for: print.id)
         if let incoming {
-            let destination = imageURL(for: print.id)
             try? FileManager.default.removeItem(at: destination)
             do { try FileManager.default.moveItem(at: incoming, to: destination) } catch { return false }
-        } else if !known {
+        } else if position == nil {
             return false
         }
-        if let index = prints.firstIndex(where: { $0.id == print.id }) { prints[index] = print }
-        else { prints.insert(print, at: 0) }
-        writeIndex()
+        var updated = prints
+        if let position { updated[position] = print } else { updated.insert(print, at: 0) }
+        guard commit(updated) else {
+            if position == nil { try? FileManager.default.removeItem(at: destination) }
+            return false
+        }
         return true
     }
 
-    func removeSynced(_ id: UUID) {
-        prints.removeAll { $0.id == id }
+    @discardableResult
+    func removeSynced(_ id: UUID) -> Bool {
+        guard commit(prints.filter { $0.id != id }) else { return false }
+        // Only after the list is saved: a listed photo must always have its file.
         try? FileManager.default.removeItem(at: imageURL(for: id))
-        writeIndex()
+        return true
     }
 
     // MARK: Actions
@@ -127,10 +163,38 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
                                 location: [note?.locationLabel, note?.dateLabel].compactMap { $0 }.filter { !$0.isEmpty }
                                     .joined(separator: ", "),
                                 origin: "Mac")
-        do { try jpeg.write(to: imageURL(for: print.id), options: .atomic) } catch { return false }
-        prints.insert(print, at: 0)
-        writeIndex()
+        let file = imageURL(for: print.id)
+        do { try jpeg.write(to: file, options: .atomic) } catch {
+            lastError = "That photo couldn’t be copied: \(error.localizedDescription)"
+            return false
+        }
+        guard commit([print] + prints) else {
+            try? FileManager.default.removeItem(at: file)
+            return false
+        }
         return true
+    }
+
+    /// Sends a widget's photo and says so when it can't go anywhere yet.
+    func sendAndSync(_ item: PhotoItem) {
+        guard send(item) else {
+            AppDialog.inform(title: "Couldn’t Send This Photo",
+                             message: lastError ?? "Only still photos can be sent to iPhone and iPad.")
+            lastError = nil
+            return
+        }
+        guard enabled else {
+            let alert = AppDialog.make(
+                title: "Turn On iCloud Sync?",
+                message: "The photo is ready to send. Arras uses your private iCloud to bring it to Arras on your iPhone and iPad.",
+                actions: [.init(title: "Turn On Sync"), .init(title: "Not Now", role: .cancel)])
+            if alert.runModal() == .alertFirstButtonReturn {
+                enabled = true
+                Task { await syncNow(allowed: true) }
+            }
+            return
+        }
+        Task { await syncNow(allowed: true) }
     }
 
     /// Adds an inbox photo to the desktop as a widget, carrying its name and note across.
@@ -148,8 +212,11 @@ final class MacSyncInbox: ObservableObject, SyncLibrary {
         }
     }
 
-    /// Removes the photo from the inbox; the next sync removes it from every device.
-    func removeEverywhere(_ id: UUID) { removeSynced(id) }
+    /// Removes the photo from the inbox and, right away when possible, from every device.
+    func removeEverywhere(_ id: UUID) {
+        guard removeSynced(id) else { return }
+        Task { await syncNow(allowed: true) }
+    }
 
     private static func jpeg(_ image: NSImage, maxPixel: CGFloat = 2048) -> Data? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
@@ -181,6 +248,7 @@ struct MacSyncInboxView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: SyncedPrint?
     @State private var upgrading = false
+    @State private var merging = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -192,7 +260,8 @@ struct MacSyncInboxView: View {
                 }
             }
             if !store.hasProAccess {
-                Text("Sync between Mac, iPhone and iPad is part of Arras Pro.").foregroundStyle(.secondary)
+                Text("Sync between Mac and iPhone is part of Arras Pro. Syncing with iPad needs Arras Pro with Reference.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Unlock Pro…") { upgrading = true }
             } else if !inbox.enabled {
                 Text("Turn on sync to see photos from Arras on your iPhone and iPad, and to send widgets to them.")
@@ -208,10 +277,17 @@ struct MacSyncInboxView: View {
                     }
                 }
             }
+            if let error = inbox.lastError {
+                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Text(statusText).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                if inbox.enabled && store.hasProAccess {
+                if inbox.enabled && store.hasProAccess && inbox.status == .accountChanged {
+                    Button("Merge Photos…") { merging = true }
+                } else if inbox.enabled && store.hasProAccess {
                     Button("Sync Now") { Task { await inbox.syncNow(allowed: true) } }
                         .disabled(inbox.status == .syncing)
                 }
@@ -220,6 +296,14 @@ struct MacSyncInboxView: View {
         }
         .padding(20).frame(width: 520, height: 420)
         .task { await inbox.syncNow(allowed: store.hasProAccess) }
+        .onChange(of: inbox.enabled) { _, on in
+            if on { Task { await inbox.syncNow(allowed: store.hasProAccess) } }
+        }
+        .confirmationDialog("Merge with this iCloud account?", isPresented: $merging) {
+            Button("Merge Photos") { Task { await inbox.mergeWithCurrentAccount() } }
+        } message: {
+            Text("The photos shared from this Mac are copied to the iCloud account you’re signed in to now, and its photos appear here. To keep them apart, turn off Sync with iCloud instead.")
+        }
         .confirmationDialog("Remove from all devices?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { print in
             Button("Remove \(print.name)", role: .destructive) { inbox.removeEverywhere(print.id) }
@@ -235,6 +319,7 @@ struct MacSyncInboxView: View {
         case .syncing: return "Syncing…"
         case .idle(let date?): return "Up to date · \(date.formatted(.relative(presentation: .named)))"
         case .idle(nil): return "Waiting to sync"
+        case .accountChanged: return "Paused: this Mac is signed in to a different iCloud account."
         case .unavailable(let reason), .failed(let reason): return reason
         }
     }

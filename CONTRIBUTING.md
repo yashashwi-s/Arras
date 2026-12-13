@@ -1510,3 +1510,20 @@ replaces it.
 Build 2217 (12 December 2026): on iPad, the Frame tab, the VoiceOver hint on
 locked looks and the upgrade text now name Arras Pro with Reference as the
 purchase they need. The iPhone text is unchanged in meaning.
+
+Build 2218 (13 December 2026) replaces 2217 in App Review after an audit of
+sync and purchases. Reproduced on the old code first: an interrupted pass
+shrank a 10-photo library to 3, a full iCloud account (whose per-record
+failures CloudKit reports without throwing) ended with 0, and an unreadable
+local list emptied iCloud. Fixed with a shared zone generation, per-record
+result checks, a protected local index, an account-change prompt, conflict
+checks and downloads before uploads (`ArrasSyncTests`). Also: the Reference
+Upgrade needs Arras Pro, sandbox purchases never inherit Reference, the paid
+app cutoff moved to 18 December 2026, prices show only once loaded, and a widget
+whose photo was removed says so. `ArrasAppStoreTests` passed 280 of 280;
+`ArrasMobile` and `Arras` built. A temporary live test against the CloudKit
+Development environment (a separate zone, deleted afterwards) passed:
+generation, save and fetch with the photo, three conflict cases, double
+delete and zone recreation. The iPhone simulator showed the unreachable-store
+message with **Try Again** and no price. Not checked: a real full iCloud
+account, two physical devices, and the iPad paywall.

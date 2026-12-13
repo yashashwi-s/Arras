@@ -37,9 +37,16 @@ final class MobileLibrary: ObservableObject {
     @Published var saveFailed = false
     /// Called after an edit made on this device, so sync can follow it.
     var onLocalChange: (() -> Void)?
+    private let index = SyncIndexFile<MobilePrint>(url: MobileLibraryStore.indexURL)
+    private var health: SyncLibraryHealth = .unreadable
 
-    init() {
-        prints = MobileLibraryStore.readIndex().map { print in
+    init() { load() }
+
+    private func load() {
+        let loaded = index.load()
+        health = loaded.health
+        guard health != .unreadable else { return }
+        prints = loaded.items.map { print in
             var loaded = print
             let url = MobileLibraryStore.directory.appendingPathComponent(print.imageFile)
             loaded.image = UIImage(contentsOfFile: url.path) ?? UIImage()
@@ -58,9 +65,7 @@ final class MobileLibrary: ObservableObject {
             added.append(print)
         }
         guard !added.isEmpty else { return [] }
-        prints.insert(contentsOf: added, at: 0)
-        persist()
-        return added
+        return insert(added) ? added : []
     }
 
     /// Four prints that each show something different: an instant print with a note on the
@@ -77,8 +82,13 @@ final class MobileLibrary: ObservableObject {
             print.origin = MobilePrint.thisDevice
             return print
         }
-        prints.insert(contentsOf: added, at: 0)
-        persist()
+        _ = insert(added)
+    }
+
+    private func insert(_ added: [MobilePrint]) -> Bool {
+        if commit(added + prints) { return true }
+        added.forEach { MobileLibraryStore.removeImage($0.imageFile) }
+        return false
     }
 
     struct Example {
@@ -116,28 +126,49 @@ final class MobileLibrary: ObservableObject {
         updated.image = prints[index].image
         guard updated != prints[index] else { return }
         updated.modifiedAt = Date()
-        prints[index] = updated
-        persist()
+        var changed = prints
+        changed[index] = updated
+        commit(changed)
     }
 
     func remove(_ id: UUID) {
         guard let index = prints.firstIndex(where: { $0.id == id }) else { return }
-        let removed = prints.remove(at: index)
-        persist()
+        var changed = prints
+        let removed = changed.remove(at: index)
+        guard commit(changed) else { return }
+        // Only after the list is saved: a listed photo must always have its file.
         MobileLibraryStore.removeImage(removed.imageFile)
     }
 
-    private func persist(local: Bool = true) {
+    /// Saves `updated` first and shows it only once it is on disk, so memory never claims
+    /// something a relaunch would lose. A list that can't be read is never written over.
+    @discardableResult
+    private func commit(_ updated: [MobilePrint], local: Bool = true) -> Bool {
+        guard health != .unreadable else { saveFailed = true; return false }
         do {
-            try MobileLibraryStore.writeIndex(prints)
+            try index.save(updated)
+            prints = updated
             WidgetCenter.shared.reloadAllTimelines()
             if local { onLocalChange?() }
+            return true
         } catch {
             saveFailed = true
+            return false
         }
     }
 
     // MARK: Sync
+
+    func syncHealth() -> SyncLibraryHealth {
+        if health == .unreadable { load() }
+        return health
+    }
+
+    func syncDidRecover() {
+        guard health == .rebuilt else { return }
+        health = .ready
+        index.clearRebuilt()
+    }
 
     func syncSnapshot() -> [SyncedPrint] {
         prints.map { p in
@@ -156,20 +187,23 @@ final class MobileLibrary: ObservableObject {
 
     @discardableResult
     func applySynced(_ synced: SyncedPrint, imageURL: URL?) -> Bool {
+        defer { if let imageURL { try? FileManager.default.removeItem(at: imageURL) } }
         let index = prints.firstIndex { $0.id == synced.id }
         var print: MobilePrint
+        var replacedFile: String?
+        let stored = imageURL.flatMap { try? Data(contentsOf: $0) }.flatMap { MobileLibraryStore.storeImage($0) }
         if let index {
             print = prints[index]
-        } else {
-            guard let imageURL, let data = try? Data(contentsOf: imageURL),
-                  let stored = MobileLibraryStore.storeImage(data) else {
-                if let imageURL { try? FileManager.default.removeItem(at: imageURL) }
-                return false
+            if let stored {
+                replacedFile = print.imageFile
+                print.imageFile = stored.file
+                print.image = stored.image
             }
+        } else {
+            guard let stored else { return false }
             print = MobilePrint(name: synced.name, imageFile: stored.file, image: stored.image)
             print.id = synced.id
         }
-        if let imageURL { try? FileManager.default.removeItem(at: imageURL) }
         print.name = synced.name
         print.look = MobilePrint.Look(rawValue: synced.look) ?? .plain
         print.note = synced.note
@@ -183,20 +217,28 @@ final class MobileLibrary: ObservableObject {
         print.addedAt = synced.addedAt
         print.modifiedAt = synced.modifiedAt
         print.origin = synced.origin
-        if let index { prints[index] = print } else {
+        var changed = prints
+        if let index { changed[index] = print } else {
             // Newest first, like photos added on this device.
-            let position = prints.firstIndex { $0.addedAt < synced.addedAt } ?? prints.endIndex
-            prints.insert(print, at: position)
+            let position = changed.firstIndex { $0.addedAt < synced.addedAt } ?? changed.endIndex
+            changed.insert(print, at: position)
         }
-        persist(local: false)
+        guard commit(changed, local: false) else {
+            if let stored { MobileLibraryStore.removeImage(stored.file) }
+            return false
+        }
+        if let replacedFile { MobileLibraryStore.removeImage(replacedFile) }
         return true
     }
 
-    func removeSynced(_ id: UUID) {
-        guard let index = prints.firstIndex(where: { $0.id == id }) else { return }
-        let removed = prints.remove(at: index)
-        persist(local: false)
+    @discardableResult
+    func removeSynced(_ id: UUID) -> Bool {
+        guard let index = prints.firstIndex(where: { $0.id == id }) else { return true }
+        var changed = prints
+        let removed = changed.remove(at: index)
+        guard commit(changed, local: false) else { return false }
         MobileLibraryStore.removeImage(removed.imageFile)
+        return true
     }
 }
 
@@ -252,7 +294,9 @@ private struct MobileWorkspace: View {
         ), presenting: removing) { print in
             Button("Remove \(print.name)", role: .destructive) { library.remove(print.id) }
         } message: { _ in
-            Text("It’s also removed from any Arras widget showing it.")
+            Text(sync.enabled && store.access.pro
+                 ? "It’s also removed from your widgets and from Arras on your other devices. This can’t be undone."
+                 : "It’s also removed from your widgets. This can’t be undone.")
         }
         .onChange(of: picking) { _, items in importPicked(items) }
         // A tap on a widget opens its photo on the crop that widget uses.
@@ -261,7 +305,7 @@ private struct MobileWorkspace: View {
         .alert("Arras couldn’t save your library", isPresented: $library.saveFailed) {
             Button("OK") {}
         } message: {
-            Text("Check that your iPhone has free space, then try again.")
+            Text("Nothing was changed. Check that this \(MobilePrint.thisDevice) has free space, then try again.")
         }
     }
 
@@ -282,11 +326,13 @@ private struct MobileWorkspace: View {
         importing = true
         Task { @MainActor in
             defer { importing = false; picking = [] }
-            var payloads: [Data] = []
-            for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self) { payloads.append(data) }
+            // One at a time, so a dozen full-size originals are never in memory together.
+            // Last first: each goes to the front, which leaves them in the order picked.
+            var added: [MobilePrint] = []
+            for item in items.reversed() {
+                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                added = library.add([data]) + added
             }
-            let added = library.add(payloads)
             chosenID = added.first?.id ?? chosenID
             if added.count != items.count { failed = true }
             else if let first = added.first, added.count == 1 { editing = EditRequest(print: first) }

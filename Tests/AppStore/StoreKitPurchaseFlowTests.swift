@@ -62,7 +62,7 @@ final class StoreKitPurchaseFlowTests: XCTestCase {
         XCTAssertTrue(store.hasPurchasedPro)
         XCTAssertTrue(store.hasProAccess)
         // StoreKit Test stamps the purchase with today's date.
-        let included = ArrasTier.proIncludesReference(originalPurchaseDate: Date())
+        let included = ArrasTier.proIncludesReference(originalPurchaseDate: Date(), isProduction: false)
         XCTAssertEqual(store.proIncludesReference, included)
         XCTAssertEqual(store.hasReferenceAccess, included)
         XCTAssertEqual(store.referenceOfferIsUpgrade, !included)
@@ -74,7 +74,8 @@ final class StoreKitPurchaseFlowTests: XCTestCase {
         XCTAssertEqual(outcome1, .purchased)
         let outcome2 = await store.purchaseProduct(id: ArrasTier.referenceUpgradeProductID)
         XCTAssertEqual(outcome2, .purchased)
-        XCTAssertTrue(store.hasPurchasedReference)
+        XCTAssertTrue(store.hasPurchasedUpgrade)
+        XCTAssertTrue(store.hasReferenceAccess)
         XCTAssertTrue(store.hasReferenceAccess)
         XCTAssertNil(store.referenceOfferProductID)
     }

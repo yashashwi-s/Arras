@@ -173,7 +173,9 @@ enum EditionMigrationCoordinator {
     }
 
     static func broadcastMigrationCompleted(totalItems: Int, skippedItems: Int = 0, sourcePath: String,
-                                            center: DistributedNotificationCenter = .default()) {
+                                            center: DistributedNotificationCenter = .default(),
+                                            defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: MigrationOfferPolicy.movedFromDirectKey)
         center.postNotificationName(migrationCompletedNotification,
                                     object: encodeCompletedPayload(totalItems: totalItems, skippedItems: skippedItems, sourcePath: sourcePath),
                                     userInfo: nil, deliverImmediately: true)

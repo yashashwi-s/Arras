@@ -333,6 +333,8 @@ struct DirectPostMigrationRemovalSheet: View {
     var bundleURL: URL = Bundle.main.bundleURL
     var disableLaunchAtLogin: () -> Void
     var onRemoved: (() -> Void)? = nil
+    /// Runs once the library itself is in the Trash, so quitting doesn't save it back.
+    var onLibraryTrashed: () -> Void = {}
     var onKeep: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -353,6 +355,7 @@ struct DirectPostMigrationRemovalSheet: View {
          onRemoved: (() -> Void)? = nil, onKeep: (() -> Void)? = nil) {
         self.init(totalItems: totalItems, skippedItems: skippedItems, libraryDirectory: manager.storageDir, bundleURL: bundleURL,
                   disableLaunchAtLogin: { manager.setLaunchAtLogin(false) }, onRemoved: onRemoved, onKeep: onKeep)
+        onLibraryTrashed = { manager.libraryWasRemoved = true }
     }
 
     var body: some View {
@@ -403,6 +406,7 @@ struct DirectPostMigrationRemovalSheet: View {
                 bundleURL: bundleURL, libraryDirectory: libraryDirectory,
                 deleteLibraryData: deleteLibraryData && skippedItems == 0, disableLaunchAtLogin: disableLaunchAtLogin
             )
+            if deleteLibraryData && skippedItems == 0 { onLibraryTrashed() }
             dismiss()
             if let onRemoved { onRemoved() } else { NSApp.terminate(nil) }
         } catch {
