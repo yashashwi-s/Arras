@@ -18,7 +18,7 @@
       "internalID" : "6824271901",
       "localizations" : [
         {
-          "description" : "Unlock Desktop Decorations, Film Lab, Hanging Frames, Frame Materials, and Googly Eyes styles.",
+          "description" : "Pro features on Mac and iPhone.",
           "displayName" : "Arras Pro",
           "locale" : "en_US"
         }
@@ -33,7 +33,7 @@
       "internalID" : "6824271904",
       "localizations" : [
         {
-          "description" : "Everything in Arras Pro, plus Reference boards, PureRef import and Arras on iPad.",
+          "description" : "Everything, with Reference on Mac and iPad.",
           "displayName" : "Arras Pro with Reference",
           "locale" : "en_US"
         }
@@ -48,7 +48,7 @@
       "internalID" : "6824271905",
       "localizations" : [
         {
-          "description" : "Adds Reference boards, PureRef import and Arras on iPad to Arras Pro.",
+          "description" : "Adds Reference to Arras Pro.",
           "displayName" : "Reference Upgrade",
           "locale" : "en_US"
         }

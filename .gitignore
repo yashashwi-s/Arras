@@ -49,3 +49,12 @@ __pycache__/
 # Local previews, verification captures and scratch checkouts
 /output/
 *.xcresult/
+
+# App Store Connect API keys, signing exports and local environment files
+*.p8
+AuthKey_*.p8
+*.pem
+.env
+.env.*
+*.keychain
+*.keychain-db

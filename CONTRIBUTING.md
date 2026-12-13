@@ -1527,3 +1527,9 @@ generation, save and fetch with the photo, three conflict cases, double
 delete and zone recreation. The iPhone simulator showed the unreachable-store
 message with **Try Again** and no price. Not checked: a real full iCloud
 account, two physical devices, and the iPad paywall.
+
+Repository checks (13 December 2026): CI now also builds `ArrasMobile` (with
+its widget extension) for the iOS Simulator and the direct `Arras` target, and
+GitHub Actions are pinned to commit SHAs that Dependabot keeps current. Both
+builds, `ArrasAppStoreTests` (280 of 280) and the Python validator tests
+(50) passed locally; the workflow itself runs only after the branch is pushed.

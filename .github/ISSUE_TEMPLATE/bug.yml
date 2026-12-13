@@ -27,20 +27,31 @@ body:
       placeholder: e.g. 2.x.y
     validations:
       required: true
-  - type: input
-    id: macos-version
+  - type: dropdown
+    id: platform
     attributes:
-      label: macOS version
-      placeholder: macOS 26.0
+      label: Device
+      options:
+        - Mac (App Store edition)
+        - Mac (direct download)
+        - iPhone
+        - iPad
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: macOS, iOS or iPadOS version
+      placeholder: macOS 26.0 or iOS 26.0
     validations:
       required: true
   - type: textarea
     id: setup
     attributes:
-      label: Mac and display setup
-      description: Include Mac model/chip and display arrangement, scaling, or Spaces details that may matter.
+      label: Device and display setup
+      description: Optional. On a Mac, include the model or chip and any display arrangement, scaling or Spaces details that may matter. On iPhone or iPad, include the model and widget size.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: evidence
     attributes:

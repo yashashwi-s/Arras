@@ -137,7 +137,7 @@ already yours for life at no extra cost (quietly acknowledged in the app).
   configured in System Settings → Focus → Focus Filters → Arras.
 - **Universal Purchase:** Arras Pro covers the Mac and Arras for iPhone (Pro
   looks, Photo Frame and iCloud sync); on iPad, paid features need Arras Pro with
-  Reference (see [iPhone and iPad](#iphone-and-ipad-app-store-26)).
+  Reference (see [iPhone and iPad](#iphone-and-ipad-app-store)).
 
 ### Arras Pro with Reference (optional one-time unlock)
 
