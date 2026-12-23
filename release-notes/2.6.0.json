@@ -1,16 +1,14 @@
 {
   "version": "2.6.0",
-  "title": "Arras moves to the Mac App Store, now free, and arrives on iPhone and iPad",
-  "summary": "Arras is now free on the Mac App Store with Googly Eyes and optional Arras Pro ($9.99 once), and comes to iPhone and iPad in the same listing with widgets and iCloud sync. This is the final direct-download release, with one-click migration to the App Store edition.",
+  "title": "Arras moves to the Mac App Store, now free",
+  "summary": "Arras is now free on the Mac App Store, with Googly Eyes and optional Arras Pro. This is the final direct-download release: it moves your widgets to the App Store edition in one click and keeps working if you stay.",
   "details": [
     "Mac App Store edition (free): includes all existing photo, GIF, Live Photo and video widgets, editable collages, slideshows, linked folders and Photos albums, frames, layers, snapping and backups.",
     "New free Googly Eyes in the Mac App Store edition detects human faces and pets on-device with Apple Vision and follows the pointer.",
-    "Optional Arras Pro ($9.99 once) adds 12 seasonal Desktop Decorations (including new fireflies, New Year confetti, Christmas baubles and Ramadan lanterns), Film Lab (6 stocks, 3 develop speeds and drag-shake), Hanging Frames (5 hardware styles with swing), 6 Frame Materials and Googly Eyes styles. Snow, two frames, Classic Instant film and washi tape are free this winter. Prior paid App Store buyers receive Pro for life.",
-    "New Arras Pro with Reference ($14.99 once, or a $4.99 upgrade for Arras Pro owners) adds a floating Study Window, value studies, a color picker, proportion measuring and drawing classes, Reference boards that float a whole set of references above other apps, PureRef picture import, and every paid feature on iPad (basic iPad widgets are free). Arras Pro bought before 18 December 2026 includes it, and prior paid App Store buyers receive it too.",
-    "New Arras for iPhone and iPad (same listing, one purchase for every device): a framed photo library, Home Screen, StandBy and Lock Screen widgets that turn over to show a note, Photo Frame playback and Reference on iPad.",
-    "New optional iCloud sync of photos, looks and notes between iPhone, iPad and the Mac through your private iCloud database; photos arrive in a Mac inbox and widgets can be sent to iPhone and iPad.",
+    "Optional Arras Pro ($9.99 once through 4 January 2027, then $12.99) adds 12 seasonal Desktop Decorations (including new fireflies, New Year confetti, Christmas baubles and Ramadan lanterns), Film Lab (6 stocks, 3 develop speeds and drag-shake), Hanging Frames (5 hardware styles with swing), 6 Frame Materials and Googly Eyes styles. Snow, two frames, Classic Instant film and washi tape are free this winter. Prior paid App Store buyers receive Pro for life.",
+    "New Arras Pro with Reference ($14.99 once through 4 January 2027, then $19.99, or an upgrade for Arras Pro owners) adds a floating Study Window, value studies, a color picker, proportion measuring and drawing classes, Reference boards that float a whole set of references above other apps, and PureRef picture import. Arras Pro bought before 18 December 2026 includes it, and prior paid App Store buyers receive it too.",
     "A redesigned Arras window edits each widget in place, and clicking the menu bar icon opens Quick Controls with a live desktop map, setup switching and per-widget controls; right-click opens the full menu.",
-    "Two-way edition migration hands your widgets, collages and slideshows straight to the App Store edition, without an Open panel, skips and lists any unreadable items, prompts to reconnect linked folders and Photos albums, and asks before removing the old app.",
-    "Final direct-download edition: updates the menu bar icon to the Arras logo, adds a one-time farewell sheet and permanent Move to App Store menu item, receives no further updates, and keeps working without locks."
+    "One-click move: Move to App Store… hands your widgets, collages and slideshows straight to the App Store edition, without an Open panel, lists any items it couldn't read, prompts you to reconnect linked folders and Photos albums, and asks before removing the old app.",
+    "Final direct-download edition: adds the Arras menu bar icon, a one-time farewell sheet and a permanent Move to App Store menu item. It removes the earlier usage statistics and only counts, without an ID, that someone chose to move and that the move finished. It gets no further updates and keeps working without locks."
   ]
 }

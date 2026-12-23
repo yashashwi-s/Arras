@@ -1535,6 +1535,27 @@ text when someone chooses **Share > Save Image**. The key belongs in
 code changed. `ArrasAppStoreTests` passed 280 of 280, and the key was read back
 from the archived app. Not checked: saving an image on a device.
 
+Final direct 2.6.0 checks (23 December 2026): launch prices now run through
+4 January 2027 and rise on 5 January, in App Store Connect and in this source;
+the notes above keep the earlier dates. Store build 2218 was submitted before
+that change, so its own 20% note still ends on 25 December. The move counter
+sends each event once per copy, keeps an unconfirmed count and tries again at
+the next launch; a harness against the website's real route and a temporary
+Redis counted an offline click once after a relaunch and ignored repeats.
+`ArrasAppStoreTests` passed 282 of 282 and `./build.sh` validated the universal
+app. Before publishing the direct release, in this order: the Mac listing is
+live and free, the `ARRASEARLY20` offer code exists and its redeem link works on
+a Mac (Apple documents the link for iPhone and iPad), the website with
+`/api/migration/v1` is deployed and counts, and a real move from the direct app
+to the App Store app succeeds. The final screens were
+rendered from this source for 4 and 5 January. Pushing the tag alone publishes
+nothing, because no `xcode-27` runner is registered: publish the locally
+notarized packages as described in
+[Publishing from a local signed build](#publishing-from-a-local-signed-build)
+and cancel the queued workflow run. Not checked yet: the real move and the
+redeem link. People who join an App Store library
+that already has widgets are not counted as finished until 2.6.1.
+
 Repository checks (13 December 2026): CI now also builds `ArrasMobile` (with
 its widget extension) for the iOS Simulator and the direct `Arras` target, and
 GitHub Actions are pinned to commit SHAs that Dependabot keeps current. Both

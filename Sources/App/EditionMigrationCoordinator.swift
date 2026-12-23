@@ -56,6 +56,24 @@ enum EditionMigrationCoordinator {
     // MARK: - Discovery & URL Routing
 
     static func isAppStoreEditionInstalled() -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Constants.appStoreBundleIdentifier) }
+    /// The first App Store version that accepts a library handed to it. Older ones open and ignore it.
+    static let firstHandoffVersion = "2.6.0"
+
+    static func canReceiveLibrary(appStoreVersion version: String?) -> Bool {
+        guard let version else { return false }
+        return version.compare(firstHandoffVersion, options: .numeric) != .orderedAscending
+    }
+
+    /// Reads the version from disk: `Bundle` keeps the old values after the App Store
+    /// updates an app in place while this one is running.
+    static func appStoreEditionReadyForHandoff(at appURL: URL?) -> URL? {
+        guard let appURL,
+              let data = try? Data(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              canReceiveLibrary(appStoreVersion: info["CFBundleShortVersionString"] as? String) else { return nil }
+        return appURL
+    }
+
     static func isDirectEditionInstalled() -> URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Constants.directBundleIdentifier) }
 
     /// Best-effort path to the unsandboxed Direct library using the real home directory outside the sandbox container.
@@ -179,6 +197,29 @@ enum EditionMigrationCoordinator {
         center.postNotificationName(migrationCompletedNotification,
                                     object: encodeCompletedPayload(totalItems: totalItems, skippedItems: skippedItems, sourcePath: sourcePath),
                                     userInfo: nil, deliverImmediately: true)
+    }
+
+    enum DirectMovePlan: Equatable, Sendable {
+        case handOffToAppStoreApp(appURL: URL, hasLibraryManifest: Bool)
+        case openAppStoreListing(url: URL, shouldArmPendingHandoff: Bool)
+    }
+
+    /// Pure decision rule for moving from Direct to the Mac App Store edition.
+    /// Fresh/empty Direct installs without `photos.json` open the App Store listing cleanly
+    /// instead of failing with `sourceLibraryMissing`, and never arm a folder handoff for a
+    /// nonexistent manifest.
+    static func planDirectMoveToAppStore(
+        libraryDirectory: URL,
+        appStoreAppURL: URL?
+    ) -> DirectMovePlan {
+        let hasManifest = FileManager.default.fileExists(
+            atPath: libraryDirectory.appendingPathComponent("photos.json").path
+        )
+        if let appStoreAppURL {
+            return .handOffToAppStoreApp(appURL: appStoreAppURL, hasLibraryManifest: hasManifest)
+        }
+        return .openAppStoreListing(url: MigrationOfferPolicy.migrationDestinationURL,
+                                    shouldArmPendingHandoff: hasManifest)
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -326,28 +367,37 @@ extension EditionMigrationCoordinator {
         _ = try await NSWorkspace.shared.open([libraryDirectory], withApplicationAt: appURL, configuration: configuration)
     }
 
-    /// Hands the library to the installed Store app, or opens its App Store listing and
-    /// remembers to hand the library over as soon as the newly installed app first launches.
+    /// Hands the library to the installed Store app, or opens its App Store listing (also when
+    /// the installed one is too old to receive it and needs its update first) and remembers to hand the library over as soon as the newly installed app first launches.
+    /// On fresh/empty Direct installs without `photos.json`, opens the Store app or listing
+    /// cleanly without failing.
     @MainActor
     static func performDirectMoveToAppStore(
-        libraryDirectory: URL, now: Date = Date(), calendar: Calendar = .current,
+        libraryDirectory: URL,
         defaults: UserDefaults = .standard,
-        isAppStoreInstalled: () -> URL? = { isAppStoreEditionInstalled() },
+        installedAppStoreEdition: () -> URL? = { appStoreEditionReadyForHandoff(at: isAppStoreEditionInstalled()) },
         handOff: (URL, URL) async throws -> Void = { try await handOffLibrary($0, to: $1) },
         openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     ) async throws -> DirectMoveOutcome {
-        if let appURL = isAppStoreInstalled() {
-            try await handOff(libraryDirectory, appURL)
+        switch planDirectMoveToAppStore(
+            libraryDirectory: libraryDirectory,
+            appStoreAppURL: installedAppStoreEdition()
+        ) {
+        case .handOffToAppStoreApp(let appURL, let hasManifest):
+            if hasManifest {
+                try await handOff(libraryDirectory, appURL)
+            } else {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: configuration)
+            }
             setPendingAppStoreHandoff(false, defaults: defaults)
             return .handedOffToAppStoreApp
+        case .openAppStoreListing(let destinationURL, let shouldArmPendingHandoff):
+            setPendingAppStoreHandoff(shouldArmPendingHandoff, defaults: defaults)
+            _ = openURL(destinationURL)
+            return .openedAppStoreListing(url: destinationURL)
         }
-        guard FileManager.default.fileExists(atPath: libraryDirectory.appendingPathComponent("photos.json").path) else {
-            throw MigrationError.sourceLibraryMissing
-        }
-        setPendingAppStoreHandoff(true, defaults: defaults)
-        let destinationURL = MigrationOfferPolicy.migrationDestinationURL(now: now, calendar: calendar)
-        _ = openURL(destinationURL)
-        return .openedAppStoreListing(url: destinationURL)
     }
 }
 
@@ -376,16 +426,19 @@ final class DirectAppStoreLaunchWatcher {
     func handOffIfPending() {
         guard EditionMigrationCoordinator.hasPendingAppStoreHandoff(),
               !EditionMigrationCoordinator.didCompleteMigrationToAppStore(),
-              let appURL = EditionMigrationCoordinator.isAppStoreEditionInstalled() else { return }
+              let appURL = EditionMigrationCoordinator.appStoreEditionReadyForHandoff(
+                at: EditionMigrationCoordinator.isAppStoreEditionInstalled()) else { return }
         handOff(to: appURL)
     }
 
     private func storeAppLaunched(bundleID: String?, bundleURL: URL?) {
-        guard let bundleID, let bundleURL,
+        // An older Store app leaves the handoff pending until it has been updated.
+        guard let bundleID,
               EditionMigrationCoordinator.appStoreBundleIdentifiers.contains(bundleID),
               EditionMigrationCoordinator.hasPendingAppStoreHandoff(),
-              !EditionMigrationCoordinator.didCompleteMigrationToAppStore() else { return }
-        handOff(to: bundleURL)
+              !EditionMigrationCoordinator.didCompleteMigrationToAppStore(),
+              let appURL = EditionMigrationCoordinator.appStoreEditionReadyForHandoff(at: bundleURL) else { return }
+        handOff(to: appURL)
     }
 
     private func handOff(to appURL: URL) {

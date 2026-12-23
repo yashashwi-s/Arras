@@ -2,16 +2,19 @@ import Foundation
 
 // MARK: - Migration Offer Policy
 
-/// Governs the Direct-to-Mac-App-Store transition copy, the December 25, 2026
+/// Governs the Direct-to-Mac-App-Store transition copy, the January 4, 2027
 /// 20%-discount cutoff, and destination URLs across both distributions.
 enum MigrationOfferPolicy {
-    static let discountCutoffComponents = (year: 2026, month: 12, day: 25)
+    static let discountCutoffComponents = (year: 2027, month: 1, day: 4)
+    /// The cutoff as shown to people. Keep in step with `discountCutoffComponents`.
+    static let discountDeadlineText = "January 4"
     static let moveMenuItemTitle = "Move to App Store…"
-    static let waitingForInstallMessage = "Get Arras from the App Store page that just opened. When it first opens, your widgets are sent to it automatically. Keep this app running until then."
+    static let waitingForInstallMessage = "Get or update Arras on the App Store page that just opened. When you open it, your widgets are sent to it automatically. Keep this app running until then."
 
     /// Single Mac App Store offer code for early direct-edition users (20% off Arras Pro,
-    /// configured in App Store Connect to expire at the end of December 25, 2026).
+    /// configured in App Store Connect to expire at the end of January 4, 2027).
     static let earlyUserOfferCode = "ARRASEARLY20"
+    static let appStoreAdamID = "6824271927"
 
     /// Set in the App Store edition once a direct library has been brought over on this Mac.
     static let movedFromDirectKey = "arras.migration.movedFromDirect"
@@ -21,8 +24,8 @@ enum MigrationOfferPolicy {
 
     // MARK: - Discount Cutoff
 
-    /// Returns `true` through the end of December 25, 2026 in the given calendar,
-    /// and `false` from December 26, 2026 onward.
+    /// Returns `true` through the end of January 4, 2027 in the given calendar,
+    /// and `false` from January 5, 2027 onward.
     static func isDiscountActive(now: Date = Date(), calendar: Calendar = .current) -> Bool {
         // The offer ends on a Gregorian date, whatever calendar the person uses.
         var gregorian = Calendar(identifier: .gregorian)
@@ -40,18 +43,19 @@ enum MigrationOfferPolicy {
         )
     }
 
-    /// Returns the offer code strictly while the discount is active, and `nil` from December 26, 2026 onward.
+    /// Returns the offer code strictly while the discount is active, and `nil` from January 5, 2027 onward.
     static func activeOfferCode(now: Date = Date(), calendar: Calendar = .current) -> String? {
         isDiscountActive(now: now, calendar: calendar) ? earlyUserOfferCode : nil
     }
 
-    /// Opens the Mac App Store code redemption page, pre-filling the offer code while active.
+    /// Opens the App Store offer-code page, pre-filling the offer code while active. A custom
+    /// code can't be typed into the App Store's own redeem screen, so it needs this link.
     static func offerRedeemURL(now: Date = Date(), calendar: Calendar = .current) -> URL {
         if let code = activeOfferCode(now: now, calendar: calendar),
-           let url = URL(string: "macappstores://apps.apple.com/redeem?code=\(code)") {
+           let url = URL(string: "https://apps.apple.com/redeem?ctx=offercodes&id=\(appStoreAdamID)&code=\(code)") {
             return url
         }
-        return URL(string: "macappstores://apps.apple.com/redeem")!
+        return URL(string: "https://apps.apple.com/redeem?ctx=offercodes&id=\(appStoreAdamID)")!
     }
 
     // MARK: - Direct Farewell Copy
@@ -64,7 +68,7 @@ enum MigrationOfferPolicy {
         guard isDiscountActive(now: now, calendar: calendar) else {
             return base
         }
-        return base + "\nThank you for using Arras early: 20% off Arras Pro, until December 25 only."
+        return base + "\nThank you for using Arras early: 20% off Arras Pro, until \(discountDeadlineText) only."
     }
 
     static func farewellPrimaryButtonTitle(now: Date = Date(), calendar: Calendar = .current) -> String {
@@ -73,13 +77,9 @@ enum MigrationOfferPolicy {
             : "Move to App Store version"
     }
 
-    /// Returns the custom App Store product page while the early-user discount is active,
-    /// and the clean App Store listing URL once the offer expires on December 26, 2026.
-    static func migrationDestinationURL(now: Date = Date(), calendar: Calendar = .current) -> URL {
-        isDiscountActive(now: now, calendar: calendar)
-            ? Constants.appStoreMoveCPPURL
-            : Constants.appStoreBaseURL
-    }
+    /// The listing opened by every move. Its campaign token (`ct=direct-move`) lets App
+    /// Analytics count downloads that came from the direct edition, also after the offer ends.
+    static let migrationDestinationURL = Constants.appStoreMoveCPPURL
 
     // MARK: - Migration Prompts
 

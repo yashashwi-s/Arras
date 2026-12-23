@@ -68,35 +68,44 @@ automated workflow and the verified local publication path.
 ## Local data and permissions
 
 Arras has no account, advertising SDK, or external crash-reporting service.
-The primary **Mac App Store edition** collects no data (**Data Not Collected**)
-and excludes the direct edition's telemetry engine from compilation. The final
-direct-download edition (2.6.0) retains the limited statistics described below,
-including weekly configuration reports to the first-party endpoint; DEBUG builds
-default to local payload inspection. Photos and layout data stay local on your
+The primary **App Store edition** (Mac, iPhone, and iPad) collects no data
+(**Data Not Collected**) and excludes the direct edition's migration counter
+and updater from compilation. Arras 2.6.0 removed the historical 2.5.x weekly
+usage and configuration telemetry engine (`Telemetry.swift`,
+`TelemetryRuntime.swift`, and `https://tryarras.tech/api/telemetry/v1`). Only
+the final direct-download edition (2.6.0) sends anonymous move counts
+(`MigrationTelemetry.swift` → `https://tryarras.tech/api/migration/v1`, no
+installation ID or user data) when moving to the Mac App Store; unit and UI
+test launches suppress it. Photos and layout data stay local on your
 Mac (inside the App Store app container, or under
 `~/Library/Application Support/PhotoWidget/` in the direct edition). Imported
 media is copied there and may be downsampled or re-encoded; exported `.arras`
 files contain those stored copies. The iPhone and iPad edition keeps its
-library on the device, in an App Group container shared only with its own
-widgets. Its network use is the App Store (StoreKit purchases) and, in the
-cases below, the person's own iCloud.
+library on the device, in an App Group container (`group.com.yashashwi.arras`)
+shared only with its own widgets. Its network use is the App Store (StoreKit
+purchases) and, in the cases below, the person's own private iCloud container
+(`iCloud.com.yashashwi.arras`).
 
-iCloud sync between iPhone, iPad and the Mac is compiled only into signed App
-Store builds and stays off until the person turns it on. When it is on, an
-Arras Pro owner's photos, looks, names and notes are stored in that person's
-own private CloudKit database and count against their iCloud storage. The
-developer cannot read private databases, and Arras runs no server of its own
-for sync. After the person signs in to another Apple Account, sync stops until
-they agree to copy this device's photos to it. One small record with a random
-ID marks the current copy of that iCloud data, so devices can tell when it was
-deleted and started again.
+Opt-in iCloud Sync between iPhone, iPad and the Mac is compiled only into signed
+App Store builds (`ARRAS_CLOUD_SYNC`) and stays off until the person turns it
+on. When it is on, an Arras Pro owner's photos, looks, names, notes and crops
+are stored in that person's own private CloudKit database
+(`iCloud.com.yashashwi.arras`, `Arras` zone) and count against their iCloud
+storage. The developer cannot read private databases, and Arras runs no server
+of its own for sync. After the person signs in to another Apple Account, sync
+stops until they agree to copy this device's photos to it. One small
+`Entitlement` record (`zone-generation`) with a random ID marks the current copy
+of that iCloud data, so devices can tell when it was deleted and started again.
 
-Separately, when the Mac App Store edition verifies (through Apple's signed
+Separately, `EarlyBuyerBridge` carries prior paid Mac purchases to iPhone and
+iPad: when the Mac App Store edition verifies (through Apple's signed
 `AppTransaction`) that someone bought Arras before it became free, it saves
-one `Entitlement` record (a date and the word "Mac") in that person's private
-iCloud database, and the iPhone and iPad app reads it to unlock the same
-purchases. It contains no library data and is written whether or not sync is
-on. Only apps signed by the developer's team can write to the container.
+one `Entitlement` record (`early-buyer`, containing a `grantedAt` timestamp and
+`source = "Mac"`) in that person's private CloudKit database
+(`iCloud.com.yashashwi.arras`), and the iPhone and iPad app checks for it at
+most once every 24 hours until found or on Restore Purchases. It contains no
+library data and runs whether or not iCloud Sync is on. Only apps signed by the
+developer's team can write to the container.
 
 Neither is collected by the developer, so the App Store **Data Not Collected**
 privacy answers still apply: Apple's definition excludes data that stays in a
@@ -127,8 +136,10 @@ browser calls.
 
 The final direct-download `Arras` target (2.6.0) is deliberately not App
 Sandbox-enabled so earlier direct copies can update to 2.6.0 in place. It uses
-the hardened runtime. The telemetry and updater details below describe only that
-direct distribution.
+the hardened runtime. The migration counter and updater details below describe
+only that final direct distribution; the 2.5.x weekly telemetry reference later
+in this document is retained solely as historical documentation for 2.5.0–2.5.3
+direct builds.
 
 ### Mac App Store edition (primary distribution, live in 2.6.0)
 
@@ -141,15 +152,24 @@ updates.
   detection for Googly Eyes, Core Image Film Lab processing, procedural Frame
   Materials, Hanging Frames, and Desktop Decorations all run locally on-device.
   No photos or widget metadata are uploaded in 2.6.0.
-- **Privacy manifest and App Privacy label:** `Sources/AppStore/PrivacyInfo.xcprivacy`
-  declares `NSPrivacyTracking: false`, `NSPrivacyCollectedDataTypes: []`, and
-  required API reasons for UserDefaults (`CA92.1`) and file timestamps
-  (`C617.1`, `3B52.1`). Its App Store Connect privacy label is **Data Not
-  Collected**. Telemetry, the direct updater, self-installer, and automatic
-  legacy storage migration are excluded from compilation.
-- **In-app purchases:** Optional **Arras Pro** (`com.yashashwi.arras.pro.lifetime`)
-  and prior-buyer verification (`AppTransaction.shared`) use StoreKit 2 directly
-  with Apple.
+- **Privacy manifests and App Privacy label:** `Sources/AppStore/PrivacyInfo.xcprivacy`
+  (Mac) declares `NSPrivacyTracking: false`, `NSPrivacyCollectedDataTypes: []`,
+  and required API reasons for UserDefaults (`CA92.1`) and file timestamps
+  (`C617.1`, `3B52.1`). `Sources/Mobile/App/PrivacyInfo.xcprivacy`
+  (iPhone/iPad app) declares `CA92.1`, and
+  `Sources/MobileWidgets/PrivacyInfo.xcprivacy` (iOS/iPadOS widget extension)
+  declares `1C8F.1` (App Group `UserDefaults`), both with
+  `NSPrivacyTracking: false` and `NSPrivacyCollectedDataTypes: []`. The App
+  Store Connect privacy label is **Data Not Collected**. The direct migration
+  counter (`MigrationTelemetry.swift`), direct updater (`Updater.swift`,
+  `DownloadTask.swift`, `InstallLocation.swift`), and automatic legacy storage
+  migration (`StorageMigration.swift`) are excluded from `ArrasAppStore`
+  compilation.
+- **In-app purchases:** Optional **Arras Pro**
+  (`com.yashashwi.arras.pro.lifetime`), **Arras Pro with Reference**
+  (`com.yashashwi.arras.pro.reference`), **Reference Upgrade**
+  (`com.yashashwi.arras.pro.reference.upgrade`), and prior-buyer verification
+  (`AppTransaction.shared`) use StoreKit 2 directly with Apple.
 - **Migration from the direct edition:** The Store edition reads
   `~/Library/Application Support/PhotoWidget` only when it is handed to it: either
   the direct edition's **Move to App Store…** opens that folder with the Store app
@@ -171,7 +191,7 @@ updates.
   selection overlay closes. Release entitlements reject temporary filesystem and
   Debug/runtime exceptions.
 - **Planned later-release features (not live in 2.6.0):** Shared Frames (opt-in server-relayed shared frames with sender approval,
-  reporting, and blocking) are **not live in 2.6.0**. Before either ships in a
+  reporting, and blocking) are **not live in 2.6.0**. Before it ships in a
   later release, App Store Connect privacy responses, `PrivacyInfo.xcprivacy`,
   and this document will be updated to disclose the exact data flow.
 
@@ -181,17 +201,31 @@ Normal widget display, editing, Googly Eyes, Film Lab, Hanging Frames, Frame
 Materials, Desktop Decorations, backups, and local imports require no Arras
 server.
 
-In the **Mac App Store edition (2.6.0)**:
+In the **App Store edition (Mac, iPhone and iPad, 2.6.0)**:
 
-- Updates and StoreKit 2 purchases (`Arras Pro`, restore purchases, and
-  prior-buyer verification) communicate directly with Apple.
+- Updates and StoreKit 2 purchases (`Arras Pro`, `Arras Pro with Reference`,
+  `Reference Upgrade`, restore purchases, and prior-buyer `AppTransaction`
+  verification) communicate directly with Apple.
+- **Opt-in iCloud Sync (`iCloud.com.yashashwi.arras`):** Off by default and
+  compiled only into signed App Store builds (`ARRAS_CLOUD_SYNC`). When turned
+  on by the user, Arras syncs photos, looks, names, notes, and crops directly
+  through Apple's CloudKit service in the user's private `Arras` zone. Arras
+  operates no sync server and the developer cannot read private CloudKit data.
+- **`EarlyBuyerBridge` (private CloudKit `Entitlement`):** In signed App Store
+  builds, once the Mac confirms a prior paid download via `AppTransaction`, it
+  saves one `Entitlement` record (`early-buyer`, storing a timestamp and
+  `"Mac"`, with no library data) to the user's private CloudKit database
+  (`iCloud.com.yashashwi.arras`), and iPhone/iPad checks for that record at most
+  once every 24 hours until found or on Restore Purchases — even when iCloud
+  Sync is turned off.
 - Photos library picks and linked Photos albums may fetch iCloud assets through
   Apple's Photos framework.
-- Opening Preferences can read the public repository star count from
+- Opening Preferences on Mac can read the public repository star count from
   `https://api.github.com/repos/yashashwi-s/Arras` (cached in memory for an hour,
   no cookies, credentials, disk cache, or installation UUID; redirects refused,
   64 KiB cap, 3 s / 5 s timeouts).
-- The list of Pro items that are free for a limited time is read from
+- **`FreeItemsRemote` (`free-items.json`):** On Mac, the list of Pro items that
+  are free for a limited time is read from
   `https://raw.githubusercontent.com/yashashwi-s/Arras/main/free-items.json` at
   launch, every six hours and on wake (ephemeral session: no cookies,
   credentials, URL cache or identifiers; redirects refused, 32 KiB cap, 5 s /
@@ -200,11 +234,32 @@ In the **Mac App Store edition (2.6.0)**:
   and the file can only open items to everyone, never lock or charge for
   anything. The last valid copy is kept in preferences; without it the list
   bundled with the app applies.
-- No Arras telemetry or direct updater requests exist in the Store binary.
+- No Arras telemetry, migration counter, or direct updater requests exist in any
+  App Store binary.
 
 In the **final direct-download edition (2.6.0)** only:
 
-Update checks fetch:
+- **Anonymous move counter (`MigrationTelemetry.swift`):** General usage and
+  configuration telemetry was removed in 2.6.0. To see how many people move to
+  the App Store, the final direct build sends HTTPS POST counts to
+  `https://tryarras.tech/api/migration/v1` (`ArrasMigrationCounterURL` in
+  `project.yml`; excluded from `ArrasAppStore` at compile time and suppressed in
+  unit and UI tests). Each payload holds only `event`, `source` and `version`
+  (`"2.6.0"`):
+  - `move_clicked`, with `source` `farewell`, `banner` or `menu`, the first time
+    someone chooses to move; and
+  - `migration_completed`, with `source` `handoff`, when the App Store edition
+    confirms that the library arrived.
+
+  Each copy of Arras counts at most once for each event. A count that could not
+  be delivered is kept as a small local flag and tried again at the next launch,
+  up to 20 times. No installation ID, OS or hardware details, photos, filenames,
+  paths or layouts are sent. The client uses an ephemeral `URLSession` (no
+  cookies or cache, redirects refused, 5 s timeouts). The server rejects
+  unexpected fields or versions, limits requests per IP address with a hash that
+  expires after two minutes, keeps daily counts for 400 days and running totals
+  without expiry, and can be switched off.
+- **Direct updater (`appcast.json`):** Update checks fetch:
 
 `https://raw.githubusercontent.com/yashashwi-s/Arras/main/appcast.json`
 
@@ -257,7 +312,15 @@ promised.
 
 ## Limited statistics — 2.5.0
 
-**Arras 2.5.0 enables limited statistics, with weekly configuration reports.**
+> **Historical (2.5.0–2.5.3 direct builds only — removed in 2.6.0):** General
+> usage and configuration telemetry (`Telemetry.swift`, `TelemetryRuntime.swift`,
+> and `https://tryarras.tech/api/telemetry/v1`) was removed in Arras 2.6.0. The
+> App Store edition has never included it, and the final 2.6.0 direct build
+> replaces it with the anonymous move counter documented under
+> [Network behavior](#network-behavior). The sections below are retained solely
+> as historical documentation for installed 2.5.0–2.5.3 direct builds.
+
+**Arras 2.5.0–2.5.3 enabled limited statistics, with weekly configuration reports.**
 The endpoint is `https://tryarras.tech/api/telemetry/v1`. The former
 `https://arras.yashashwi.me/api/telemetry/v1` remains a direct compatible API
 route, without a redirect, for existing clients.
@@ -292,8 +355,15 @@ submission. The 2.5.0 Developer ID distribution is described above. Direct distr
 
 ## Telemetry protocol and activation
 
-Use the local dashboard for current service status; this document defines the
-2.5.0 protocol and operating rules.
+> **Historical (2.5.0–2.5.3 direct builds only — removed in 2.6.0):**
+> `Telemetry.swift` and `TelemetryRuntime.swift` were deleted in Arras 2.6.0.
+> This section preserves the retired 2.5.x protocol and operating rules for
+> already-installed 2.5.0–2.5.3 direct copies. For 2.6.0 direct-only migration
+> counting (`MigrationTelemetry.swift` → `https://tryarras.tech/api/migration/v1`),
+> see [Network behavior](#network-behavior).
+
+Use the local dashboard for historical 2.5.x service status; this document
+records the retired 2.5.0–2.5.3 protocol and operating rules.
 
 When enabled, Arras sends limited usage and configuration statistics to understand
 which features are used and improve the app. It does not collect your photos,

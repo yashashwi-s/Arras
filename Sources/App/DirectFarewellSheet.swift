@@ -42,19 +42,21 @@ private struct DirectMigrationSheetLayout<Body: View, Footer: View>: View {
 /// Prominent top banner shown in the final Direct (GitHub 2.6.0) Settings window.
 struct DirectMigrationBannerView: View {
     @ObservedObject var manager: PhotoManager
-    var now: Date = Date()
+    var now: () -> Date = Date.init
     var calendar: Calendar = .current
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var calendarDayRevision = 0
     @State private var isMoving = false
     @State private var copiedOfferCode = false
     @State private var errorMessage: String?
     @State private var waitingForInstall = false
 
     var body: some View {
-        let discountActive = MigrationOfferPolicy.isDiscountActive(now: now, calendar: calendar)
-        let offerCode = MigrationOfferPolicy.activeOfferCode(now: now, calendar: calendar)
-        let destinationURL = MigrationOfferPolicy.migrationDestinationURL(now: now, calendar: calendar)
+        let _ = calendarDayRevision
+        let currentDate = now()
+        let discountActive = MigrationOfferPolicy.isDiscountActive(now: currentDate, calendar: calendar)
+        let offerCode = MigrationOfferPolicy.activeOfferCode(now: currentDate, calendar: calendar)
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
@@ -69,7 +71,7 @@ struct DirectMigrationBannerView: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("direct-banner-title")
 
-                    Text("Arras is now free on the Mac App Store. This GitHub version won’t receive new features or updates — please move to the App Store edition for new features, updates, and your widgets in one click.")
+                    Text("Arras is now free on the Mac App Store. This GitHub version won’t get new features or updates. Move to the App Store edition to keep getting them. Your widgets come with you in one click.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -79,7 +81,7 @@ struct DirectMigrationBannerView: View {
 
             if discountActive, let offerCode {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Arras Pro ($9.99 once) adds seasonal decorations, Film Lab, hanging frames, frame materials, cutout stickers, 3D depth, and back-of-photo notes. Early users get 20% off ($7.99) until December 25 only.")
+                    Text("Arras Pro is a one-time purchase that adds seasonal decorations, Film Lab, hanging frames, frame materials, cutout stickers, 3D depth, and back-of-photo notes. Early users get 20% off until \(MigrationOfferPolicy.discountDeadlineText) only.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -103,13 +105,14 @@ struct DirectMigrationBannerView: View {
 
                         Spacer(minLength: 8)
 
-                        Button("Open 20% Off Link") {
+                        Button("Redeem 20% Off…") {
                             MigrationTelemetry.recordMoveClicked(source: .banner)
-                            NSWorkspace.shared.open(destinationURL)
+                            NSWorkspace.shared.open(MigrationOfferPolicy.offerRedeemURL(now: now(), calendar: calendar))
                         }
                         .buttonStyle(.link)
                         .font(.caption.weight(.medium))
                         .accessibilityIdentifier("direct-banner-discount-link")
+                        .accessibilityHint("Opens the App Store with the offer code filled in")
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -121,7 +124,7 @@ struct DirectMigrationBannerView: View {
                 Button(action: startMove) {
                     HStack(spacing: 6) {
                         if isMoving { ProgressView().controlSize(.small) }
-                        Text(isMoving ? "Opening…" : MigrationOfferPolicy.farewellPrimaryButtonTitle(now: now, calendar: calendar))
+                        Text(isMoving ? "Opening…" : MigrationOfferPolicy.farewellPrimaryButtonTitle(now: currentDate, calendar: calendar))
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -132,7 +135,7 @@ struct DirectMigrationBannerView: View {
                 if !discountActive {
                     Button("Open App Store Page") {
                         MigrationTelemetry.recordMoveClicked(source: .banner)
-                        NSWorkspace.shared.open(destinationURL)
+                        NSWorkspace.shared.open(MigrationOfferPolicy.migrationDestinationURL)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
@@ -167,6 +170,9 @@ struct DirectMigrationBannerView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isMoving)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: waitingForInstall)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            calendarDayRevision &+= 1
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("direct-migration-banner")
     }
@@ -176,13 +182,13 @@ struct DirectMigrationBannerView: View {
         isMoving = true
         errorMessage = nil
         MigrationTelemetry.recordMoveClicked(source: .banner)
-        let (sourceDirectory, evaluationDate, evaluationCalendar) = (manager.storageDir, now, calendar)
+        let sourceDirectory = manager.storageDir
 
         Task { @MainActor in
             defer { isMoving = false }
             do {
                 let outcome = try await EditionMigrationCoordinator.performDirectMoveToAppStore(
-                    libraryDirectory: sourceDirectory, now: evaluationDate, calendar: evaluationCalendar
+                    libraryDirectory: sourceDirectory
                 )
                 waitingForInstall = outcome != .handedOffToAppStoreApp
                 EditionMigrationCoordinator.markDirectFarewellShown()
@@ -199,41 +205,44 @@ struct DirectMigrationBannerView: View {
 struct DirectFarewellSheet: View {
     let libraryDirectory: URL
     var source: MigrationTelemetry.Source = .farewell
-    var now: Date = Date()
+    var now: () -> Date = Date.init
     var calendar: Calendar = .current
     var onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var calendarDayRevision = 0
     @State private var isMoving = false
     @State private var errorMessage: String?
     @State private var copiedOfferCode = false
     @State private var waitingForInstall = false
 
-    init(libraryDirectory: URL, source: MigrationTelemetry.Source = .farewell, now: Date = Date(), calendar: Calendar = .current,
+    init(libraryDirectory: URL, source: MigrationTelemetry.Source = .farewell, now: @escaping () -> Date = Date.init, calendar: Calendar = .current,
          onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
         self.libraryDirectory = libraryDirectory; self.source = source; self.now = now; self.calendar = calendar
         self.onMoveCompleted = onMoveCompleted; self.onDismiss = onDismiss
     }
 
     @MainActor
-    init(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, now: Date = Date(), calendar: Calendar = .current,
+    init(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, now: @escaping () -> Date = Date.init, calendar: Calendar = .current,
          onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
         self.init(libraryDirectory: manager.storageDir, source: source, now: now, calendar: calendar,
                   onMoveCompleted: onMoveCompleted, onDismiss: onDismiss)
     }
 
     var body: some View {
+        let _ = calendarDayRevision
+        let currentDate = now()
         DirectMigrationSheetLayout(
             title: "Move to the Mac App Store", contentSpacing: 10,
             errorMessage: errorMessage, errorID: "direct-farewell-error"
         ) {
-            Text(MigrationOfferPolicy.farewellBody(now: now, calendar: calendar))
+            Text(MigrationOfferPolicy.farewellBody(now: currentDate, calendar: calendar))
                 .font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("direct-farewell-body")
 
-            if let offerCode = MigrationOfferPolicy.activeOfferCode(now: now, calendar: calendar) {
+            if let offerCode = MigrationOfferPolicy.activeOfferCode(now: currentDate, calendar: calendar) {
                 HStack(spacing: 8) {
                     Text("Offer code:").font(.caption).foregroundStyle(.secondary)
                     Text(offerCode).font(.system(.caption, design: .monospaced).weight(.semibold))
@@ -245,6 +254,13 @@ struct DirectFarewellSheet: View {
                     }
                     .controlSize(.small).accessibilityIdentifier("direct-farewell-copy-code-button")
                     Spacer(minLength: 0)
+                    Button("Redeem…") {
+                        MigrationTelemetry.recordMoveClicked(source: source)
+                        NSWorkspace.shared.open(MigrationOfferPolicy.offerRedeemURL(now: now(), calendar: calendar))
+                    }
+                    .buttonStyle(.link).font(.caption.weight(.medium))
+                    .accessibilityIdentifier("direct-farewell-redeem-button")
+                    .accessibilityHint("Opens the App Store with the offer code filled in")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
@@ -279,7 +295,7 @@ struct DirectFarewellSheet: View {
                 Button(action: startMove) {
                     HStack(spacing: 6) {
                         if isMoving { ProgressView().controlSize(.small) }
-                        Text(isMoving ? "Opening…" : MigrationOfferPolicy.farewellPrimaryButtonTitle(now: now, calendar: calendar))
+                        Text(isMoving ? "Opening…" : MigrationOfferPolicy.farewellPrimaryButtonTitle(now: currentDate, calendar: calendar))
                     }
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(isMoving)
@@ -289,6 +305,9 @@ struct DirectFarewellSheet: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isMoving)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: waitingForInstall)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            calendarDayRevision &+= 1
+        }
         .accessibilityIdentifier("direct-farewell-sheet")
     }
 
@@ -297,13 +316,13 @@ struct DirectFarewellSheet: View {
         isMoving = true
         errorMessage = nil
         MigrationTelemetry.recordMoveClicked(source: source)
-        let (sourceDirectory, evaluationDate, evaluationCalendar) = (libraryDirectory, now, calendar)
+        let sourceDirectory = libraryDirectory
 
         Task { @MainActor in
             defer { isMoving = false }
             do {
                 let outcome = try await EditionMigrationCoordinator.performDirectMoveToAppStore(
-                    libraryDirectory: sourceDirectory, now: evaluationDate, calendar: evaluationCalendar
+                    libraryDirectory: sourceDirectory
                 )
                 EditionMigrationCoordinator.markDirectFarewellShown()
                 onMoveCompleted?(outcome)
@@ -422,7 +441,7 @@ struct DirectPostMigrationRemovalSheet: View {
 enum DirectMigrationPresenter {
     private static let modal = MigrationModalPresenter()
 
-    static func presentFarewell(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, parentWindow: NSWindow? = nil, now: Date = Date(),
+    static func presentFarewell(manager: PhotoManager, source: MigrationTelemetry.Source = .farewell, parentWindow: NSWindow? = nil, now: @escaping () -> Date = Date.init,
                                 onMoveCompleted: ((EditionMigrationCoordinator.DirectMoveOutcome) -> Void)? = nil) {
         present("Move to the Mac App Store", on: parentWindow) {
             DirectFarewellSheet(manager: manager, source: source, now: now, onMoveCompleted: onMoveCompleted, onDismiss: dismissCurrent)

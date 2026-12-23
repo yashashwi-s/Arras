@@ -41,8 +41,7 @@ final class ArrasProStore: ObservableObject {
     nonisolated static let livingPortraitCreditCost = CreditsToolKind.livingPortrait.creditCost
     nonisolated static var fallbackProPrice: String { ArrasTier.fallbackProPrice }
     nonisolated static let earlyBuyerQuietMessage = "Thanks for buying Arras early. Pro is yours."
-    nonisolated static let offerCodeRedeemURL = URL(string: "macappstores://apps.apple.com/redeem")!
-    nonisolated static let offerCodeRedeemFallbackURL = URL(string: "https://apps.apple.com/redeem")!
+    nonisolated static let offerCodeRedeemURL = URL(string: "https://apps.apple.com/redeem?ctx=offercodes&id=\(MigrationOfferPolicy.appStoreAdamID)")!
 
     /// See `ArrasTier.paidAppCutoff`.
     nonisolated static let freeTransitionCutoffDate = ArrasTier.paidAppCutoff
@@ -523,8 +522,8 @@ final class ArrasProStore: ObservableObject {
     @discardableResult
     func presentOfferCodeRedeemSheet() -> Bool {
         let primaryURL = MigrationOfferPolicy.offerRedeemURL(now: now(), calendar: calendar)
-        if openURL(primaryURL) || openURL(Self.offerCodeRedeemFallbackURL) { return true }
-        errorMessage = "Open the Mac App Store and choose Redeem Gift Card from your account menu."
+        if openURL(primaryURL) { return true }
+        errorMessage = "Couldn’t open the App Store page for offer codes. Please try again."
         return false
     }
 

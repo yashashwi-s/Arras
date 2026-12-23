@@ -37,7 +37,7 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertEqual(ArrasTier.access(owned: ["com.yashashwi.arras.credits.10"]), .none)
     }
 
-    func testFallbackPricesRiseOnChristmas() {
+    func testFallbackPricesRiseAfterTheLaunchOffer() {
         let before = ArrasTier.priceRiseDate.addingTimeInterval(-1)
         XCTAssertEqual(ArrasTier.fallbackProPrice(at: before), "$9.99")
         XCTAssertEqual(ArrasTier.fallbackReferencePrice(at: before), "$14.99")
@@ -48,7 +48,7 @@ final class ReferenceTierTests: XCTestCase {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         XCTAssertEqual(utc.dateComponents([.year, .month, .day, .hour], from: ArrasTier.priceRiseDate),
-                       DateComponents(year: 2026, month: 12, day: 25, hour: 0))
+                       DateComponents(year: 2027, month: 1, day: 5, hour: 0))
     }
 
     func testIPadNeedsReferenceForProFeatures() {

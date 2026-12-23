@@ -142,9 +142,9 @@ already yours for life at no extra cost (quietly acknowledged in the app).
 ### Arras Pro with Reference (optional one-time unlock)
 
 **Arras Pro with Reference** is a US$14.99 one-time purchase (US$19.99 from
-25 December 2026) that includes everything in Arras Pro. People who bought
+5 January 2027) that includes everything in Arras Pro. People who bought
 Arras Pro on or after 18 December 2026 are offered it as a Reference Upgrade
-instead: US$4.99, then US$6.99 from 25 December 2026. Arras Pro bought before
+instead: US$4.99, then US$6.99 from 5 January 2027. Arras Pro bought before
 18 December 2026 includes Reference at no cost, and past paid buyers of the
 Mac app already have everything. The upgrade works only together with Arras
 Pro. The Pro sheet offers Pro with Reference beside Pro, and
@@ -212,9 +212,9 @@ edition. Version **2.6.0** is the **final direct-download release**:
 - Updates the menu bar icon to the Arras three-tile logo template icon.
 - Shows a one-time farewell sheet explaining that Arras moved to the Mac App
   Store for free, this version will not receive further updates, and widgets
-  move in one click. Through **December 25, 2026 only**, the sheet notes 20% off
-  Arras Pro until December 25; from December 26, 2026 onward, that offer copy is
-  removed automatically.
+  move in one click. Through **January 4, 2027 only**, the sheet notes 20% off
+  Arras Pro and links to the offer code; from January 5, 2027 onward, that offer
+  is removed automatically.
 - Adds a permanent **Move to App Store…** item in the menu bar.
 - Receives no new desktop features and no further updates. Existing direct
   copies keep working indefinitely and are never locked.
@@ -623,10 +623,11 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   Vision face/pet detection for Googly Eyes, Film Lab rendering, and Desktop
   Decorations run locally on-device. StoreKit 2 purchases communicate directly
   with Apple.
-- **Final direct-download edition:** Retains limited weekly configuration
-  statistics linked by a random installation UUID, disclosed in Privacy and
-  [SECURITY.md](SECURITY.md#limited-statistics--250). Photos, filenames, paths,
-  layouts, and personal content are never collected.
+- **Final direct-download edition:** General usage statistics were removed in
+  2.6.0. It counts once when someone chooses to move to the App Store and once
+  when the move is finished, with no installation ID, as disclosed in Privacy and
+  [SECURITY.md](SECURITY.md#network-behavior). Photos, filenames, paths, layouts
+  and personal content are never collected.
 - Media and layout state remain in local Application Support unless the user
   exports or copies them.
 - Screen-capture exclusion is an optional compatibility request. Modern recorders
@@ -709,7 +710,5 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   values remain readable for compatibility and do not affect visibility.
 
 Release history is recorded in [CHANGELOG.md](CHANGELOG.md).
-[SECURITY.md](SECURITY.md) documents App Store privacy, permissions, and
-historical direct-edition statistics; the
-[protocol reference](SECURITY.md#telemetry-protocol-and-activation) owns the
-direct edition's telemetry schema and operating controls.
+[SECURITY.md](SECURITY.md) documents App Store privacy, permissions, the final
+direct edition's move counter and the retired 2.5.x statistics.

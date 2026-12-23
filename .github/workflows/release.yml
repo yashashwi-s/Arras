@@ -1,9 +1,17 @@
 name: Release
 
+# v2.6.0 is the final direct-download GitHub Release. Future App Store-only tags
+# (v2.6.1+) must not automatically publish direct DMGs or mutate appcast.json.
 on:
   push:
     tags:
-      - 'v*'
+      - 'v2.6.0'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to publish as a direct-edition GitHub Release (requires explicit authorization)'
+        required: true
+        type: string
 
 concurrency:
   group: arras-release
@@ -14,12 +22,41 @@ permissions:
 
 jobs:
   release:
+    # Only allow automatic direct-edition publishing for the final direct tag (v2.6.0),
+    # or an explicitly authorized workflow_dispatch run.
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/tags/v2.6.0'
     # The settings-window appearance is linked-SDK dependent. Use the SDK that
     # produces the UI shipped in the reference build instead of macos-15's
     # legacy SwiftUI tab presentation.
     runs-on: xcode-27
     steps:
+      - name: Resolve and guard direct release tag
+        id: release_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+            if [ "$TAG" != "v2.6.0" ]; then
+              echo "Refusing automatic direct-edition release for $TAG: v2.6.0 is the final direct release." >&2
+              exit 1
+            fi
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.release_tag.outputs.tag }}
 
       - name: Verify SDK
         run: |
@@ -36,10 +73,12 @@ jobs:
         run: git diff -I 'buildArchitectures = "Automatic"' --exit-code -- Arras.xcodeproj
 
       - name: Verify Tag and Test
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
           VERSION="$(xcodebuild -project Arras.xcodeproj -scheme Arras -showBuildSettings | awk '/MARKETING_VERSION/ { print $3; exit }')"
-          test "v${VERSION}" = "$GITHUB_REF_NAME"
+          test "v${VERSION}" = "$RELEASE_TAG"
           python3 scripts/validate_product_metadata.py
           python3 scripts/validate_release_notes.py \
             --version "$VERSION" \
@@ -92,9 +131,11 @@ jobs:
             --require-release-metadata
 
       - name: Prepare GitHub Release Body
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           python3 scripts/validate_release_notes.py \
             --version "$VERSION" \
             --print-markdown > release-body.md
@@ -102,7 +143,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          name: Arras ${{ github.ref_name }}
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          name: Arras ${{ steps.release_tag.outputs.tag }}
           draft: false
           prerelease: false
           body_path: release-body.md
@@ -116,9 +158,11 @@ jobs:
       # based on origin/main so generated-project changes in this checkout can
       # never be accidentally committed or collide with the appcast commit.
       - name: Stamp appcast with the published checksum
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           SHA="$(shasum -a 256 dist/notarized/Arras.app.zip | awk '{print $1}')"
           echo "Publishing $VERSION with sha256 $SHA"
 
@@ -144,7 +188,7 @@ jobs:
             APPCAST_WORKTREE="${RUNNER_TEMP}/arras-appcast-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}"
             git worktree add --detach "$APPCAST_WORKTREE" origin/main
 
-            python3 - "$APPCAST_WORKTREE" "$VERSION" "$SHA" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$NOTES_FILE" <<'PY'
+            python3 - "$APPCAST_WORKTREE" "$VERSION" "$SHA" "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$NOTES_FILE" <<'PY'
           import json
           import pathlib
           import re
@@ -201,7 +245,7 @@ jobs:
               exit 0
             fi
 
-            git -C "$APPCAST_WORKTREE" commit -m "chore: appcast checksum for ${GITHUB_REF_NAME} [skip ci]"
+            git -C "$APPCAST_WORKTREE" commit -m "chore: appcast checksum for ${RELEASE_TAG} [skip ci]"
             if git -C "$APPCAST_WORKTREE" push origin HEAD:refs/heads/main; then
               git worktree remove --force "$APPCAST_WORKTREE"
               exit 0

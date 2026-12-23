@@ -108,9 +108,9 @@ Arras Pro includes Universal Purchase for Mac and iPhone. Anyone who bought Arra
 | --- | --- | --- | --- | --- |
 | Arras Pro | `com.yashashwi.arras.pro.lifetime` | Non-Consumable | $9.99 | One-time unlock. No free trial. Grandfathered free for prior paid App Store buyers. |
 | Arras Pro with Reference | `com.yashashwi.arras.pro.reference` | Non-Consumable | $14.99 | Everything in Pro, plus the Study Window, value studies, color picker, proportion units, drawing classes, Reference boards and PureRef import on Mac, and every paid feature on iPad. Family Sharing on. |
-| Reference Upgrade | `com.yashashwi.arras.pro.reference.upgrade` | Non-Consumable | $4.99 ($6.99 from 25 Dec 2026) | Adds Reference to Arras Pro bought on or after 18 December 2026. The app shows it only to those Arras Pro owners. Family Sharing on. |
+| Reference Upgrade | `com.yashashwi.arras.pro.reference.upgrade` | Non-Consumable | $4.99 ($6.99 from 5 Jan 2027) | Adds Reference to Arras Pro bought on or after 18 December 2026. The app shows it only to those Arras Pro owners. Family Sharing on. |
 
-Prices from 25 December 2026 (United States): Arras Pro $9.99 then $12.99,
+Prices from 5 January 2027 (United States): Arras Pro $9.99 then $12.99,
 Arras Pro with Reference $14.99 then $19.99, Reference Upgrade $4.99 then
 $6.99. The app shows StoreKit's localized price; its USD fallback text, used only when the App Store cannot be
 reached, already switches on that date (`ArrasTier.priceRiseDate`).

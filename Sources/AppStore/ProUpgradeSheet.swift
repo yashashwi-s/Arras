@@ -216,7 +216,7 @@ struct ProUpgradeSheet<Preview: View>: View {
 
                 if store.isTwentyPercentDiscountActive, let code = MigrationOfferPolicy.activeOfferCode() {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("20% off with code \(code) until December 25 only.")
+                        Text("20% off with code \(code) until \(MigrationOfferPolicy.discountDeadlineText) only.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("pro-offer-deadline-note")

@@ -157,38 +157,39 @@ final class ArrasProStoreTests: XCTestCase {
 
     func testTwentyPercentDiscountDeadlineCutoff() {
         XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 9, hour: 12), calendar: utcCalendar))
-        XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 25), calendar: utcCalendar))
-        XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 25, hour: 23, minute: 59, second: 59), calendar: utcCalendar))
-        XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 26), calendar: utcCalendar))
-        XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 1), calendar: utcCalendar))
+        XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 31, hour: 23), calendar: utcCalendar))
+        XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 4), calendar: utcCalendar))
+        XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 4, hour: 23, minute: 59, second: 59), calendar: utcCalendar))
+        XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 5), calendar: utcCalendar))
+        XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 2, 1), calendar: utcCalendar))
 
-        var clock = utcDate(2026, 12, 25, hour: 23, minute: 59)
+        var clock = utcDate(2027, 1, 4, hour: 23, minute: 59)
         let store = makeStore(now: { clock })
         XCTAssertFalse(store.isTwentyPercentDiscountActive, "Only people who moved from the direct edition were promised it")
         defaults.set(true, forKey: MigrationOfferPolicy.movedFromDirectKey)
         XCTAssertTrue(store.isTwentyPercentDiscountActive)
-        clock = utcDate(2026, 12, 26)
+        clock = utcDate(2027, 1, 5)
         XCTAssertFalse(store.isTwentyPercentDiscountActive)
 
         // The deadline is the same day for people who use another calendar.
         for identifier in [Calendar.Identifier.buddhist, .islamicUmmAlQura, .japanese] {
             var other = Calendar(identifier: identifier)
             other.timeZone = utcCalendar.timeZone
-            XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 25), calendar: other))
-            XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2026, 12, 26), calendar: other))
+            XCTAssertTrue(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 4), calendar: other))
+            XCTAssertFalse(ArrasProStore.isTwentyPercentDiscountActive(at: utcDate(2027, 1, 5), calendar: other))
         }
     }
 
-    func testOfferCodeRedeemOpensMacAppStoreURL() {
+    func testOfferCodeRedeemOpensOfferCodePage() {
         var openedURLs: [URL] = []
         var now = utcDate(2026, 12, 20)
         let store = makeStore(now: { now }, openURL: { openedURLs.append($0); return true })
 
         XCTAssertTrue(store.presentOfferCodeRedeemSheet())
-        XCTAssertEqual(openedURLs.first?.absoluteString, "macappstores://apps.apple.com/redeem?code=\(MigrationOfferPolicy.earlyUserOfferCode)")
+        XCTAssertEqual(openedURLs.first?.absoluteString, "https://apps.apple.com/redeem?ctx=offercodes&id=6824271927&code=\(MigrationOfferPolicy.earlyUserOfferCode)")
 
         openedURLs.removeAll()
-        now = utcDate(2026, 12, 26)
+        now = utcDate(2027, 1, 5)
         XCTAssertTrue(store.presentOfferCodeRedeemSheet())
         XCTAssertEqual(openedURLs, [ArrasProStore.offerCodeRedeemURL])
     }

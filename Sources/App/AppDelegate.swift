@@ -180,6 +180,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
                 )
             }
             storeLaunchWatcher = DirectAppStoreLaunchWatcher(libraryDirectory: manager.storageDir)
+            MigrationTelemetry.deliverPendingAtLaunch()
             DispatchQueue.main.async { [weak self] in
                 self?.finishDirectStartup(updateReceipt: updateReceipt, relocatedRecovery: relocatedRecovery)
                 guard let self else { return }

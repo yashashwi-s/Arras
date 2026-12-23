@@ -67,8 +67,8 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 
 - Add **Arras Pro with Reference** (US$14.99 one-time, or the Reference Upgrade
   for Arras Pro owners at US$4.99). Arras Pro bought before 18 December 2026
-  includes Reference, and past paid buyers already have it. From 25 December
-  2026 the prices become US$12.99 (Pro), US$19.99 (Pro with Reference) and
+  includes Reference, and past paid buyers already have it. From 5 January
+  2027 the prices become US$12.99 (Pro), US$19.99 (Pro with Reference) and
   US$6.99 (upgrade). The upgrade works together with Arras Pro. Prices show only
   after the App Store has loaded them, with **Try Again** when it can't.
 - Anchor App Store purchase confirmations to the visible Arras window, which
@@ -217,17 +217,20 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 
 - Update the menu bar icon to the Arras logo template icon.
 - Add a one-time farewell sheet announcing the free Mac App Store edition and
-  one-click migration (displaying the 20% off Arras Pro offer through December
-  25, 2026 only, and removing the offer line completely from December 26 onward).
+  one-click migration (with a link to the 20% off Arras Pro offer through January 4,
+  2027 only; the offer disappears by itself on January 5).
 - Add a permanent **Move to App Store…** menu bar command that hands the library
   to the App Store edition (or opens the store page and hands it over on first
   launch), hides direct windows once the import is confirmed, and asks before
   moving the old app (and optionally old library) to the Trash. **Keep it**
   quits the old app.
 - Remove the general usage and configuration telemetry engine (`Telemetry.swift`,
-  `TelemetryRuntime.swift`). Only the final direct-download build sends a single
-  anonymous counter ping (no installation ID or user data) when moving to the
-  Mac App Store or completing a migration.
+  `TelemetryRuntime.swift`). The final direct-download build only counts, at
+  most once each per copy and without an installation ID, that someone chose to
+  move to the Mac App Store and that the move finished.
+- **Move to App Store…** works when Arras has no widgets yet, and opens the App
+  Store to update first when the installed App Store version is too old to
+  receive a library.
 - No new desktop features and no further updates; existing copies keep working
   indefinitely and are never locked.
 

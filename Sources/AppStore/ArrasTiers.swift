@@ -16,9 +16,9 @@ enum ArrasTier {
     static let allProductIDs: Set<String> = [proProductID, proReferenceProductID, referenceUpgradeProductID]
 
     /// Prices shown only when the App Store can't be reached. The real, localized price
-    /// always comes from StoreKit. All three rise on 25 December 2026, matching the
+    /// always comes from StoreKit. All three rise on 5 January 2027, matching the
     /// schedules in App Store Connect.
-    static let priceRiseDate = Date(timeIntervalSince1970: 1_798_156_800) // 2026-12-25T00:00:00Z
+    static let priceRiseDate = Date(timeIntervalSince1970: 1_799_107_200) // 2027-01-05T00:00:00Z
     static func fallbackProPrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$9.99" : "$12.99" }
     static func fallbackReferencePrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$14.99" : "$19.99" }
     static func fallbackUpgradePrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$4.99" : "$6.99" }

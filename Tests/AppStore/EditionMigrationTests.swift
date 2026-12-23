@@ -36,19 +36,18 @@ final class EditionMigrationTests: XCTestCase {
 
     // MARK: - Discount Cutoff & Farewell Copy
 
-    func testDiscountCutoffAndFarewellCopyBeforeAndAfterDecember25() {
-        let beforeCutoff = makeDate(2026, 12, 25, hour: 23, minute: 59, second: 59)
-        let afterCutoff = makeDate(2026, 12, 26, hour: 0, minute: 0, second: 0)
+    func testDiscountCutoffAndFarewellCopyBeforeAndAfterJanuary4() {
+        let beforeCutoff = makeDate(2027, 1, 4, hour: 23, minute: 59, second: 59)
+        let afterCutoff = makeDate(2027, 1, 5, hour: 0, minute: 0, second: 0)
 
         XCTAssertTrue(MigrationOfferPolicy.isDiscountActive(now: beforeCutoff, calendar: calendar))
         XCTAssertFalse(MigrationOfferPolicy.isDiscountActive(now: afterCutoff, calendar: calendar))
 
         XCTAssertEqual(
             MigrationOfferPolicy.farewellBody(now: beforeCutoff, calendar: calendar),
-            "Arras has moved to the Mac App Store, and it's free there.\nThis version won't get any more updates. Your widgets come with you in one click.\nThank you for using Arras early: 20% off Arras Pro, until December 25 only."
+            "Arras has moved to the Mac App Store, and it's free there.\nThis version won't get any more updates. Your widgets come with you in one click.\nThank you for using Arras early: 20% off Arras Pro, until January 4 only."
         )
         XCTAssertEqual(MigrationOfferPolicy.farewellPrimaryButtonTitle(now: beforeCutoff, calendar: calendar), "Move & get 20% off")
-        XCTAssertEqual(MigrationOfferPolicy.migrationDestinationURL(now: beforeCutoff, calendar: calendar), Constants.appStoreMoveCPPURL)
         XCTAssertEqual(MigrationOfferPolicy.activeOfferCode(now: beforeCutoff, calendar: calendar), "ARRASEARLY20")
         XCTAssertTrue(MigrationOfferPolicy.offerRedeemURL(now: beforeCutoff, calendar: calendar).absoluteString.contains("ARRASEARLY20"))
 
@@ -60,10 +59,17 @@ final class EditionMigrationTests: XCTestCase {
         )
         XCTAssertEqual(expiredButton, "Move to App Store version")
         XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("20%"))
-        XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("December 25"))
+        XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("January 4"))
         XCTAssertFalse(expiredBody.localizedCaseInsensitiveContains("discount"))
         XCTAssertFalse(expiredButton.localizedCaseInsensitiveContains("20%"))
-        XCTAssertEqual(MigrationOfferPolicy.migrationDestinationURL(now: afterCutoff, calendar: calendar), Constants.appStoreBaseURL)
+        // Moves stay countable in App Analytics, also after the offer has ended.
+        XCTAssertTrue(MigrationOfferPolicy.migrationDestinationURL.absoluteString.contains("ct=direct-move"))
+        // The date people read has to be the date the offer really ends.
+        let cutoff = MigrationOfferPolicy.discountCutoffComponents
+        let shown = DateFormatter()
+        shown.locale = Locale(identifier: "en_US_POSIX"); shown.timeZone = calendar.timeZone; shown.dateFormat = "MMMM d"
+        XCTAssertEqual(MigrationOfferPolicy.discountDeadlineText,
+                       shown.string(from: makeDate(cutoff.year, cutoff.month, cutoff.day, hour: 12)))
         XCTAssertNil(MigrationOfferPolicy.activeOfferCode(now: afterCutoff, calendar: calendar))
         XCTAssertFalse(MigrationOfferPolicy.offerRedeemURL(now: afterCutoff, calendar: calendar).absoluteString.contains("ARRASEARLY20"))
 
@@ -354,5 +360,46 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertTrue(EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(defaults: defaults))
         EditionMigrationCoordinator.markFirstLaunchMigrationDismissed(defaults: defaults)
         XCTAssertFalse(EditionMigrationCoordinator.shouldOfferFirstLaunchMigration(defaults: defaults))
+    }
+
+    // MARK: - Planning a Move From the Direct Edition
+
+    func testDirectMovePlanHandlesEmptyAndPopulatedLibraries() throws {
+        let listing = MigrationOfferPolicy.migrationDestinationURL
+        let storeApp = URL(fileURLWithPath: "/Applications/Arras.app")
+        let empty = root.appendingPathComponent("empty-direct-library", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let populated = try writeLibrary("populated-direct-library", items: [PhotoItem(filename: "a.png")])
+        typealias Plan = EditionMigrationCoordinator.DirectMovePlan
+        func plan(_ library: URL, _ app: URL?) -> Plan {
+            EditionMigrationCoordinator.planDirectMoveToAppStore(libraryDirectory: library, appStoreAppURL: app)
+        }
+
+        XCTAssertEqual(plan(empty, nil), .openAppStoreListing(url: listing, shouldArmPendingHandoff: false))
+        XCTAssertEqual(plan(empty, storeApp), .handOffToAppStoreApp(appURL: storeApp, hasLibraryManifest: false))
+        XCTAssertEqual(plan(populated, nil), .openAppStoreListing(url: listing, shouldArmPendingHandoff: true))
+        XCTAssertEqual(plan(populated, storeApp), .handOffToAppStoreApp(appURL: storeApp, hasLibraryManifest: true))
+    }
+
+    func testOnlyAppStoreVersionsThatAcceptALibraryReceiveOne() throws {
+        for (version, ready) in [("2.5.3", false), ("2.5.10", false), ("2.6.0", true), ("2.6.1", true), ("2.10.0", true), ("3.0", true)] {
+            XCTAssertEqual(EditionMigrationCoordinator.canReceiveLibrary(appStoreVersion: version), ready, version)
+        }
+        XCTAssertFalse(EditionMigrationCoordinator.canReceiveLibrary(appStoreVersion: nil))
+        XCTAssertNil(EditionMigrationCoordinator.appStoreEditionReadyForHandoff(at: nil))
+
+        // The App Store updates an app in place, so the version has to be read again each time.
+        let app = root.appendingPathComponent("Arras.app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        func install(_ version: String) throws {
+            let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+            try info.write(to: contents.appendingPathComponent("Info.plist"), options: .atomic)
+        }
+        XCTAssertNil(EditionMigrationCoordinator.appStoreEditionReadyForHandoff(at: app))
+        try install("2.5.3")
+        XCTAssertNil(EditionMigrationCoordinator.appStoreEditionReadyForHandoff(at: app))
+        try install("2.6.0")
+        XCTAssertEqual(EditionMigrationCoordinator.appStoreEditionReadyForHandoff(at: app), app)
     }
 }

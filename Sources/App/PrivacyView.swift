@@ -100,7 +100,7 @@ struct PrivacyView: View {
         #if ARRAS_APP_STORE
         return "This App Store build does not collect or send usage statistics. Photos, filenames, paths, captions and personal content stay local."
         #else
-        return "General usage statistics have been removed in this final direct-download release. Only clicking Move to App Store or completing a migration sends a single anonymous count (no installation ID). Photos, filenames, paths, captions and personal content stay local."
+        return "General usage statistics have been removed in this final direct-download release. Arras counts once when you choose Move to App Store and once when your widgets have moved. Each count holds only that event, where you chose it and the app version, with no installation ID. Photos, filenames, paths, captions and personal content stay local."
         #endif
     }
 
