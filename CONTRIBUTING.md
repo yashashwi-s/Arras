@@ -1528,6 +1528,13 @@ delete and zone recreation. The iPhone simulator showed the unreachable-store
 message with **Try Again** and no price. Not checked: a real full iCloud
 account, two physical devices, and the iPad paywall.
 
+Build 2219 (23 December 2026) is iPhone and iPad only; the Mac stays on 2218. It
+adds `NSPhotoLibraryAddUsageDescription`, because iOS ends the app without that
+text when someone chooses **Share > Save Image**. The key belongs in
+`project.yml`, since XcodeGen writes the mobile `Info.plist` from it. No other
+code changed. `ArrasAppStoreTests` passed 280 of 280, and the key was read back
+from the archived app. Not checked: saving an image on a device.
+
 Repository checks (13 December 2026): CI now also builds `ArrasMobile` (with
 its widget extension) for the iOS Simulator and the direct `Arras` target, and
 GitHub Actions are pinned to commit SHAs that Dependabot keeps current. Both

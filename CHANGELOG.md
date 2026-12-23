@@ -60,6 +60,8 @@ Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
   photo at random.
 - Moving an existing library into the App Store edition keeps photos that had
   arrived from iPhone and iPad.
+- On iPhone and iPad, **Save Image** in the share sheet saves the framed photo
+  instead of closing the app.
 
 ### Arras Pro with Reference (App Store edition)
 

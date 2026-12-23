@@ -1337,7 +1337,7 @@
 				CODE_SIGN_ENTITLEMENTS = Sources/Mobile/ArrasMobile.cloud.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2218;
+				CURRENT_PROJECT_VERSION = 2219;
 				DEVELOPMENT_TEAM = K28DKAV937;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/Mobile/App/Info.plist;
@@ -1368,7 +1368,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Sources/MobileWidgets/ArrasMobileWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2218;
+				CURRENT_PROJECT_VERSION = 2219;
 				DEVELOPMENT_TEAM = K28DKAV937;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/MobileWidgets/Info.plist;
@@ -1411,7 +1411,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Sources/MobileWidgets/ArrasMobileWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2218;
+				CURRENT_PROJECT_VERSION = 2219;
 				DEVELOPMENT_TEAM = K28DKAV937;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/MobileWidgets/Info.plist;
@@ -1437,7 +1437,7 @@
 				CODE_SIGN_ENTITLEMENTS = Sources/Mobile/ArrasMobile.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2218;
+				CURRENT_PROJECT_VERSION = 2219;
 				DEVELOPMENT_TEAM = K28DKAV937;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/Mobile/App/Info.plist;
