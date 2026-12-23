@@ -30,7 +30,7 @@ collects no data (**Data Not Collected**).
   collages, slideshows, linked Finder folders and Photos albums, visual frames,
   layers, snapping, Reference Tools, Saved Setups, `.arras` backups, and new
   **Googly Eyes** (classic style for people and pets, detected on-device).
-- **Arras Pro (optional, US$9.99 once):** Adds 12 seasonal
+- **Arras Pro (optional, US$9.99 once, US$12.99 from 5 January 2027):** Adds 12 seasonal
   Desktop Decorations (snow that settles on frames, string lights, Diwali diyas,
   Holi color dust, cobwebs, spring petals, autumn leaves, monsoon rain,
   fireflies, New Year confetti, Christmas baubles, Ramadan lanterns),

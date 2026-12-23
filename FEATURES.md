@@ -135,9 +135,10 @@ already yours for life at no extra cost (quietly acknowledged in the app).
 - **Smart Setup Switching:** Automatically switch Saved Setups for macOS Light
   and Dark appearance, daytime and evening schedules, or macOS Focus Filters
   configured in System Settings → Focus → Focus Filters → Arras.
-- **Universal Purchase:** Arras Pro covers the Mac and Arras for iPhone (Pro
-  looks, Photo Frame and iCloud sync); on iPad, paid features need Arras Pro with
-  Reference (see [iPhone and iPad](#iphone-and-ipad-app-store)).
+- **Universal Purchase (when the iPhone and iPad app is available):** Arras Pro
+  will also cover Arras for iPhone (Pro looks, Photo Frame and iCloud sync); on
+  iPad, paid features will need Arras Pro with Reference (see
+  [iPhone and iPad](#iphone-and-ipad-app-store)).
 
 ### Arras Pro with Reference (optional one-time unlock)
 
@@ -202,7 +203,8 @@ free direct edition does not show them.
 - **PureRef import:** Arras reads the PNG and JPEG pictures stored inside a
   `.pur` file. PureRef's layout, text notes and drawings are not imported.
   If a file holds no readable pictures, Arras says so and makes no board.
-- **Arras on iPad:** Reference and every Pro feature in the iPad app.
+- **Arras on iPad (not available yet):** Reference and every Pro feature in the
+  iPad app.
 
 ## Moving from the direct edition
 
@@ -252,7 +254,10 @@ previous widgets to add. Your current widgets stay as they are.
 
 ## iPhone and iPad (App Store)
 
-Arras for iPhone and iPad ships in the same App Store listing as the Mac App
+**Not available yet:** Arras for iPhone and iPad is waiting for App Review and
+cannot be downloaded. This section describes the submitted version.
+
+Arras for iPhone and iPad will ship in the same App Store listing as the Mac App
 Store edition (one bundle identifier, so a purchase on any device unlocks the
 others with the same Apple Account). It needs iOS or iPadOS 17 or later.
 

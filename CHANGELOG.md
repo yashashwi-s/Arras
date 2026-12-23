@@ -12,7 +12,9 @@ Planned for later Mac App Store releases (not live in 2.6.0):
 Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 2.6.0 is the final direct-download release on GitHub Releases.
 
-### Arras for iPhone and iPad, and iCloud sync (App Store)
+### Arras for iPhone and iPad, and iCloud sync (App Store, not available yet)
+
+These apps are waiting for App Review. The Mac release does not depend on them.
 
 - Add **Arras for iPhone and iPad** in the same App Store listing (universal
   purchase): an on-device framed photo library, the Arras Photo widget for

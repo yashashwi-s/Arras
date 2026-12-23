@@ -68,7 +68,8 @@ automated workflow and the verified local publication path.
 ## Local data and permissions
 
 Arras has no account, advertising SDK, or external crash-reporting service.
-The primary **App Store edition** (Mac, iPhone, and iPad) collects no data
+The primary **App Store edition** (Mac, with iPhone and iPad waiting for App
+Review) collects no data
 (**Data Not Collected**) and excludes the direct edition's migration counter
 and updater from compilation. Arras 2.6.0 removed the historical 2.5.x weekly
 usage and configuration telemetry engine (`Telemetry.swift`,

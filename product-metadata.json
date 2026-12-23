@@ -7,8 +7,8 @@
     "name": "Yashashwi Singhania",
     "url": "https://yashashwi.me/"
   },
-  "category": "Framed photo widgets for Mac, iPhone and iPad",
-  "shortDescription": "Arras puts framed photo widgets on Mac, iPhone and iPad. Make desktop collages, crop Home Screen widgets and study references as you draw.",
+  "category": "Framed photo widgets for Mac",
+  "shortDescription": "Arras puts framed photo widgets on your Mac desktop without cropping them. Make collages, play slideshows and study references as you draw.",
   "repositoryDescription": "Native Mac desktop photo widgets, editable collages, slideshows & floating reference images without cropping. Free & open source.",
   "bundleIdentifier": "com.yashashwi.tableau",
   "historicalNames": [
@@ -47,7 +47,7 @@
   "telemetry": false,
   "featureContractPath": "FEATURES.md",
   "telemetryStatus": "App Store edition collects no data; general usage telemetry is removed in 2.6.0",
-  "telemetryDisclosure": "The Mac App Store edition collects no data. General usage and configuration telemetry is removed in 2.6.0; only the final direct-download release sends two anonymous counts, at most once each per copy: one when someone chooses to move to the Mac App Store and one when the move finishes (no installation ID or user data).",
+  "telemetryDisclosure": "The Mac App Store edition collects no data. General usage and configuration telemetry is removed in 2.6.0; only the final direct-download release sends anonymous migration events: one count when Move to App Store is first chosen and one when a move completes, each with only the event, its source and the app version (no installation ID or user data). Daily counts are kept for 400 days and running totals without expiry.",
   "appStore": {
     "status": "live",
     "primaryDistribution": true,
@@ -65,19 +65,19 @@
         "name": "Arras Pro",
         "priceUSD": "9.99",
         "type": "one-time",
-        "priceFromDec25USD": "12.99"
+        "priceAfterLaunchUSD": "12.99"
       },
       "reference": {
         "name": "Arras Pro with Reference",
         "priceUSD": "14.99",
         "type": "one-time",
-        "priceFromDec25USD": "19.99"
+        "priceAfterLaunchUSD": "19.99"
       },
       "upgrade": {
         "name": "Reference Upgrade",
         "priceUSD": "4.99",
         "type": "one-time",
-        "priceFromDec25USD": "6.99"
+        "priceAfterLaunchUSD": "6.99"
       }
     },
     "sandboxed": true,
