@@ -139,13 +139,19 @@ final class WindowCoverageMonitor {
     }
 
     func refresh() {
-        let targets = windows.allObjects.filter { $0.isVisible && $0.hasDynamicContent }
-        guard !targets.isEmpty else { return }
         // Other blockers already stop all expensive work. Avoid querying WindowServer while
         // sleeping or conserving energy; refresh on the next tick when those conditions end.
-        guard RuntimeActivityPolicy.decision(for: RuntimeActivityInput(
+        // Pointer-driven effects outlive the power-saving blockers, so their widgets still
+        // need to learn when another app covers or uncovers them.
+        let decision = RuntimeActivityPolicy.decision(for: RuntimeActivityInput(
             environment: RuntimeActivityCenter.shared.environment
-        )).allowsExpensiveAnimation else { return }
+        ))
+        guard decision.allowsInteractiveEffects else { return }
+        let targets = windows.allObjects.filter {
+            $0.isVisible && $0.hasDynamicContent
+                && (decision.allowsExpensiveAnimation || $0.hasPointerDrivenEffect)
+        }
+        guard !targets.isEmpty else { return }
         // Keep desktop entries: excluding them also removes Arras desktop-level widgets.
         // The policy filters background layers only among potential covering windows.
         guard let info = CGWindowListCopyWindowInfo(

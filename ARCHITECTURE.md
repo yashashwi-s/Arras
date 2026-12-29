@@ -414,10 +414,13 @@ conferencing/fullscreen detection remains a separate heuristic.
 - Googly Eyes pointer tracking, 3D Depth Parallax, and Film Lab development all
   enroll in `RuntimeActivityPolicy` and `WindowCoverageMonitor`. They use the
   window's `effectsActivityDecision`: fully occluded, at least 85% hidden by app
-  windows (`WindowCoveragePolicy.mostlyHiddenFraction`), Low Power Mode,
-  unplugged battery at 20% or below, `.serious`/`.critical` thermal pressure,
-  sleep, or Reduce Motion pause the pointer observer, blink scheduler, and film
-  ticks immediately. A partly visible widget keeps its interactive effects,
+  windows (`WindowCoveragePolicy.mostlyHiddenFraction`),
+  `.serious`/`.critical` thermal pressure, sleep, or Reduce Motion pause the
+  pointer observer, blink scheduler, and film ticks immediately. Low Power Mode
+  and unplugged battery at 20% or below pause film ticks but not Googly Eyes or
+  3D Depth (`allowsInteractiveEffects`): they only work while the pointer moves,
+  and frozen eyes were reported as a bug in 2.6.0. A partly visible widget keeps
+  its interactive effects,
   because the pointer can still reach the visible part. Sleepy blink uses a
   single shared tolerant timer firing one-shot blinks (no infinite Core
   Animation loops). Film Lab ticks only for visible, unpaused prints
