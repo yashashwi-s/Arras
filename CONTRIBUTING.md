@@ -1552,9 +1552,17 @@ rendered from this source for 4 and 5 January. Pushing the tag alone publishes
 nothing, because no `xcode-27` runner is registered: publish the locally
 notarized packages as described in
 [Publishing from a local signed build](#publishing-from-a-local-signed-build)
-and cancel the queued workflow run. Not checked yet: the real move and the
-redeem link. People who join an App Store library
+and cancel the queued workflow run. People who join an App Store library
 that already has widgets are not counted as finished until 2.6.1.
+
+Launch day checks (29 December 2026): Mac 2.6.0 is live and free. The redeem
+link opens the App Store app on macOS 27.2 and shows Arras Pro at the reduced
+price. The first real move stopped after the Store app was installed: macOS never
+posts `didLaunchApplicationNotification` for an `LSUIElement` app, so the direct
+app missed its launch. `DirectAppStoreLaunchWatcher` now observes
+`NSWorkspace.runningApplications`; a small `LSUIElement` probe app confirmed that
+only the second signal arrives. Repeat the move with the final notarized
+package before publishing it.
 
 Repository checks (13 December 2026): CI now also builds `ArrasMobile` (with
 its widget extension) for the iOS Simulator and the direct `Arras` target, and

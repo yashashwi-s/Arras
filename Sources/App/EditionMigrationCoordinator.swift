@@ -407,17 +407,18 @@ extension EditionMigrationCoordinator {
 /// it the library, so a person who installs it from the listing never sees an Open panel.
 @MainActor
 final class DirectAppStoreLaunchWatcher {
-    private var token: NSObjectProtocol?
+    private var observation: NSKeyValueObservation?
     private let libraryDirectory: URL
 
+    /// `didLaunchApplicationNotification` is never posted for LSUIElement apps, and the Store
+    /// app is one, so this observes the list of running apps instead.
     init(libraryDirectory: URL) {
         self.libraryDirectory = libraryDirectory
-        token = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundleID = app?.bundleIdentifier, bundleURL = app?.bundleURL
-            Task { @MainActor in self?.storeAppLaunched(bundleID: bundleID, bundleURL: bundleURL) }
+        observation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) { [weak self] _, change in
+            let launched = (change.newValue ?? []).map { ($0.bundleIdentifier, $0.bundleURL) }
+            Task { @MainActor in
+                for (bundleID, bundleURL) in launched { self?.storeAppLaunched(bundleID: bundleID, bundleURL: bundleURL) }
+            }
         }
     }
 
@@ -451,8 +452,7 @@ final class DirectAppStoreLaunchWatcher {
         }
     }
 
-    func stop() { if let token { NSWorkspace.shared.notificationCenter.removeObserver(token); self.token = nil } }
-    deinit { if let token { NSWorkspace.shared.notificationCenter.removeObserver(token) } }
+    func stop() { observation?.invalidate(); observation = nil }
 }
 
 // MARK: - Direct Edition Completion Observer
