@@ -64,7 +64,14 @@ jobs:
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # Pinned: other versions order the generated project differently, and a later
+        # step compares it with the committed one. Change both together.
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode Project
         run: xcodegen generate
