@@ -1,8 +1,8 @@
 {
-  "latestVersion": "2.5.3",
-  "downloadURL": "https://github.com/yashashwi-s/Arras/releases/download/v2.5.3/Arras.app.zip?source=arras-updater&version=2.5.3",
-  "sha256": "ad08b5b8a42e4f0883528aaee79cc4485cbfc460c43f7c2526ca4d8be10a89db",
-  "releaseNotes": "Safer updates and quick support links: Update announcements require HTTPS links, rollback keeps backups safe if Arras moves during an update, and the status menu adds quick Support and Rate links.",
+  "latestVersion": "2.6.0",
+  "downloadURL": "https://github.com/yashashwi-s/Arras/releases/download/v2.6.0/Arras.app.zip?source=arras-updater&version=2.6.0",
+  "sha256": "48ae447910569d2f52ed91d1ccfce4b8c8d88157f744b4afd52716d27af7ca47",
+  "releaseNotes": "Arras moves to the Mac App Store, now free: Arras is now free on the Mac App Store, with Googly Eyes and optional Arras Pro. This is the final direct-download release: it moves your widgets to the App Store edition in one click and keeps working if you stay.",
   "minimumOSVersion": "14.0",
   "announcement": null
 }
