@@ -1561,8 +1561,17 @@ price. The first real move stopped after the Store app was installed: macOS neve
 posts `didLaunchApplicationNotification` for an `LSUIElement` app, so the direct
 app missed its launch. `DirectAppStoreLaunchWatcher` now observes
 `NSWorkspace.runningApplications`; a small `LSUIElement` probe app confirmed that
-only the second signal arrives. Repeat the move with the final notarized
-package before publishing it.
+only the second signal arrives. The repeated move then offered 1 widget from a
+library of 2: macOS had rewritten `~/Library/Application Support/PhotoWidget` to
+the Store app's own container, so it was reading itself. The 13 December check
+missed this because it used a folder under `/private/tmp`. A sandboxed probe app
+showed that the rewrite happens only when the receiver's container has the same
+relative path, so the direct edition now hands over a copy named
+`Arras Move to App Store`. Always check a move with the real library location and
+different widget counts in the two apps. Still open in the Store app: when it
+already has widgets (or recoverable removed ones), a handed-over library shows
+**Bring them over**, which then reports that the library isn't empty;
+**Import Existing Arras Library…** in Preferences works.
 
 Repository checks (13 December 2026): CI now also builds `ArrasMobile` (with
 its widget extension) for the iOS Simulator and the direct `Arras` target, and

@@ -147,12 +147,46 @@ enum EditionMigrationCoordinator {
         )
     }
 
+    // MARK: - Handoff Copy
+
+    /// Where the direct edition puts the copy it hands to the Store app.
+    ///
+    /// macOS rewrites a delivered path under the home folder to the receiving sandboxed app's
+    /// own container whenever the same relative path exists there. The Store app always has
+    /// its own `Library/Application Support/PhotoWidget`, so handing over the real library
+    /// made it read itself. A folder name the Store app never creates arrives unchanged.
+    static func handoffCopyURL(for libraryDirectory: URL) -> URL {
+        libraryDirectory.standardizedFileURL.deletingLastPathComponent()
+            .appendingPathComponent("Arras Move to App Store", isDirectory: true)
+            .appendingPathComponent("PhotoWidget", isDirectory: true)
+    }
+
+    /// Replaces any earlier copy. On APFS this clones the files, so it is quick and takes no
+    /// extra space. The original library is only read.
+    static func makeHandoffCopy(of libraryDirectory: URL) throws -> URL {
+        let copy = handoffCopyURL(for: libraryDirectory)
+        removeHandoffCopy(for: libraryDirectory)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            try FileManager.default.copyItem(at: libraryDirectory.resolvingSymlinksInPath(), to: copy)
+        } catch {
+            removeHandoffCopy(for: libraryDirectory)
+            throw error
+        }
+        return copy
+    }
+
+    static func removeHandoffCopy(for libraryDirectory: URL) {
+        try? FileManager.default.removeItem(at: handoffCopyURL(for: libraryDirectory).deletingLastPathComponent())
+    }
+
     // MARK: - Distributed Notifications
 
     /// Encodes counts in `object` because App Sandbox strips `userInfo` on distributed
     /// notifications: `totalItems=N;skipped=M;source=/path`. The source path comes last
     /// because a path may itself contain `;`. Every running direct edition hears the
-    /// notification, so each one acts only when `source` names its own library folder.
+    /// notification, so each one acts only when `source` names its own library folder or the
+    /// copy it handed over.
     static func encodeCompletedPayload(totalItems: Int, skippedItems: Int = 0, sourcePath: String? = nil) -> String {
         var payload = "\(totalItemsPayloadPrefix)\(max(0, totalItems))"
         if skippedItems > 0 { payload += ";\(skippedItemsPayloadKey)\(skippedItems)" }
@@ -170,6 +204,12 @@ enum EditionMigrationCoordinator {
     static func isSameLibrary(_ path: String, as directory: URL) -> Bool {
         func canonical(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
         return canonical(URL(fileURLWithPath: path, isDirectory: true)) == canonical(directory)
+    }
+
+    /// True for the library itself (chosen in the Store app's Open panel) and for the copy
+    /// this app handed over.
+    static func isLibraryOrHandoffCopy(_ path: String, of directory: URL) -> Bool {
+        isSameLibrary(path, as: directory) || isSameLibrary(path, as: handoffCopyURL(for: directory))
     }
 
     static func parseCompletedTotalItems(from notification: Notification) -> Int? {
@@ -327,6 +367,16 @@ extension EditionMigrationCoordinator {
         [Constants.appStoreBundleIdentifier, "\(Constants.appStoreBundleIdentifier).development"]
     }
 
+    /// A move the person never finished leaves its copy behind. The Store app may still be
+    /// showing the confirmation step for it, so it is only cleared while that app is closed.
+    @MainActor
+    static func removeAbandonedHandoffCopy(for libraryDirectory: URL) {
+        guard appStoreBundleIdentifiers.allSatisfy({
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+        }) else { return }
+        removeHandoffCopy(for: libraryDirectory)
+    }
+
     static func didCompleteMigrationToAppStore(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: completedToAppStoreKey) }
     static func migratedItemCount(defaults: UserDefaults = .standard) -> Int { max(0, defaults.integer(forKey: completedToAppStoreCountKey)) }
     static func skippedItemCount(defaults: UserDefaults = .standard) -> Int { max(0, defaults.integer(forKey: completedToAppStoreSkippedKey)) }
@@ -353,8 +403,8 @@ extension EditionMigrationCoordinator {
         if deleteLibraryData, fm.fileExists(atPath: libraryDirectory.path) { try fm.trashItem(at: libraryDirectory, resultingItemURL: nil) }
     }
 
-    /// Opens the library folder with the Store app, which shows its import sheet on the
-    /// confirmation step. Nothing is copied or changed here.
+    /// Opens a copy of the library folder with the Store app, which shows its import sheet on
+    /// the confirmation step. See `handoffCopyURL(for:)` for why it is never the original.
     @MainActor
     static func handOffLibrary(_ libraryDirectory: URL, to appURL: URL) async throws {
         var isDirectory: ObjCBool = false
@@ -364,7 +414,8 @@ extension EditionMigrationCoordinator {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.promptsUserIfNeeded = false
-        _ = try await NSWorkspace.shared.open([libraryDirectory], withApplicationAt: appURL, configuration: configuration)
+        let copy = try await Task.detached(priority: .userInitiated) { try makeHandoffCopy(of: libraryDirectory) }.value
+        _ = try await NSWorkspace.shared.open([copy], withApplicationAt: appURL, configuration: configuration)
     }
 
     /// Hands the library to the installed Store app, or opens its App Store listing (also when
@@ -474,7 +525,7 @@ final class DirectMigrationObserver {
                 // Another library was imported (a test library, a second Mac account's copy):
                 // this app's widgets did not move, so it must not hide them or offer removal.
                 guard let manager, let sourcePath,
-                      EditionMigrationCoordinator.isSameLibrary(sourcePath, as: manager.storageDir) else { return }
+                      EditionMigrationCoordinator.isLibraryOrHandoffCopy(sourcePath, of: manager.storageDir) else { return }
                 if shouldRequireHost {
                     guard EditionMigrationCoordinator.appStoreBundleIdentifiers.contains(where: {
                         !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
@@ -482,6 +533,7 @@ final class DirectMigrationObserver {
                 }
                 let totalItems = payloadCount ?? EditionMigrationCoordinator.summarize(items: manager.photos).totalItems
                 EditionMigrationCoordinator.markCompletedMigrationToAppStore(totalItems: totalItems, skippedItems: skipped)
+                EditionMigrationCoordinator.removeHandoffCopy(for: manager.storageDir)
                 manager.setLaunchAtLogin(false)
                 manager.hideAllDesktopWindowsForMigration()
                 onMigrationCompleted(totalItems, skipped)

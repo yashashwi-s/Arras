@@ -179,6 +179,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDele
                     parentWindow: self.settingsWindow
                 )
             }
+            EditionMigrationCoordinator.removeAbandonedHandoffCopy(for: manager.storageDir)
             storeLaunchWatcher = DirectAppStoreLaunchWatcher(libraryDirectory: manager.storageDir)
             MigrationTelemetry.deliverPendingAtLaunch()
             DispatchQueue.main.async { [weak self] in

@@ -173,8 +173,9 @@ updates.
   (`AppTransaction.shared`) use StoreKit 2 directly with Apple.
 - **Migration from the direct edition:** The Store edition reads
   `~/Library/Application Support/PhotoWidget` only when it is handed to it: either
-  the direct edition's **Move to App Store…** opens that folder with the Store app
-  (Launch Services grants that running app read access to that folder), or the
+  the direct edition's **Move to App Store…** opens a temporary copy of it, kept
+  beside it in Application Support until the move finishes, with the Store app
+  (Launch Services grants that running app read access to that copy), or the
   person selects it in an Open panel. Either way the Store edition copies only
   after the person confirms, and never modifies the previous library. No backup
   is written to Documents. Migration validates every item, skips and lists

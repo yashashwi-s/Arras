@@ -381,6 +381,35 @@ final class EditionMigrationTests: XCTestCase {
         XCTAssertEqual(plan(populated, storeApp), .handOffToAppStoreApp(appURL: storeApp, hasLibraryManifest: true))
     }
 
+    /// macOS redirects `Library/Application Support/PhotoWidget` to the Store app's own
+    /// container, so the direct edition must hand over a copy under another name.
+    func testHandoffUsesACopyOutsideTheStoreAppsOwnLibraryPath() throws {
+        let library = try writeLibrary("Application Support/PhotoWidget", items: [PhotoItem(filename: "a.png"), PhotoItem(filename: "b.png")])
+        let original = try Data(contentsOf: library.appendingPathComponent("photos.json"))
+        let expected = root.appendingPathComponent("Application Support/Arras Move to App Store/PhotoWidget", isDirectory: true)
+
+        let copy = try EditionMigrationCoordinator.makeHandoffCopy(of: library)
+        XCTAssertEqual(copy.path, expected.path)
+        XCTAssertFalse(EditionMigrationCoordinator.isSameLibrary(copy.path, as: library))
+        XCTAssertTrue(EditionMigrationCoordinator.isHandedOffLibraryFolder(copy))
+        XCTAssertEqual(EditionMigrationCoordinator.inspectLibrary(at: copy)?.widgetCount, 2)
+
+        // The completion notice names whichever folder was imported; both mean this library.
+        XCTAssertTrue(EditionMigrationCoordinator.isLibraryOrHandoffCopy(copy.path, of: library))
+        XCTAssertTrue(EditionMigrationCoordinator.isLibraryOrHandoffCopy(library.path, of: library))
+        XCTAssertFalse(EditionMigrationCoordinator.isLibraryOrHandoffCopy(root.appendingPathComponent("Other/PhotoWidget").path, of: library))
+
+        // A later move replaces the earlier copy instead of failing or merging with it.
+        try Data().write(to: copy.appendingPathComponent("stale.png"))
+        _ = try EditionMigrationCoordinator.makeHandoffCopy(of: library)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.appendingPathComponent("stale.png").path))
+
+        EditionMigrationCoordinator.removeHandoffCopy(for: library)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expected.deletingLastPathComponent().path))
+        XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("photos.json")), original)
+        XCTAssertThrowsError(try EditionMigrationCoordinator.makeHandoffCopy(of: root.appendingPathComponent("missing")))
+    }
+
     func testOnlyAppStoreVersionsThatAcceptALibraryReceiveOne() throws {
         for (version, ready) in [("2.5.3", false), ("2.5.10", false), ("2.6.0", true), ("2.6.1", true), ("2.10.0", true), ("3.0", true)] {
             XCTAssertEqual(EditionMigrationCoordinator.canReceiveLibrary(appStoreVersion: version), ready, version)

@@ -23,7 +23,7 @@ Source files below live in `Sources/App/`.
 | Linked sources | `LiveFolderSpace.swift` and `PhotosLibraryCollection.swift` reconcile bounded managed snapshots. `PhotosLibraryModels.swift` retains compatible metadata and snapshot policy independently of PhotoKit acquisition and observers. |
 | Placement and runtime | `WidgetSelection.swift`, `WidgetInteraction.swift`, `SnapEngine.swift`, `SnapGuideOverlay.swift` and `DisplayManager.swift` own selection, layout and display placement. `RuntimeActivity.swift`, `WindowCoverage.swift` and `PresenceManager.swift` own energy, occlusion and presence policy. |
 | Archives and removal | `LayoutArchive.swift`, `LayoutArchiveImportFlow.swift`, `ArchiveMedia.swift`, `ArchiveZip.swift` and `BackupFormat.swift` own manifests, integrity, staging and portable import/export. `RemovalConfirmation.swift` owns removal confirmation. |
-| Edition migration | `MigrationOfferPolicy.swift` owns the January 4, 2027 discount cutoff, the offer-code link and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, hands the direct library folder to the Store app (`NSWorkspace.open(_:withApplicationAt:)`, or on the Store app's first launch through `DirectAppStoreLaunchWatcher`; Store versions before 2.6.0 can't receive it, so Move opens the listing for them), coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
+| Edition migration | `MigrationOfferPolicy.swift` owns the January 4, 2027 discount cutoff, the offer-code link and migration copy. `EditionMigrationCoordinator.swift` inspects libraries, hands a copy of the direct library folder to the Store app (`handoffCopyURL(for:)`, `NSWorkspace.open(_:withApplicationAt:)`, or on the Store app's first launch through `DirectAppStoreLaunchWatcher`; Store versions before 2.6.0 can't receive it, so Move opens the listing for them), coordinates completion notifications and handles safe Trash removal. `DirectFarewellSheet.swift` (`!ARRAS_APP_STORE`) owns the final direct edition's one-time farewell and post-migration removal sheets. |
 | Main window and commands | `MainWindowView.swift` owns the sidebar and shared `SettingsNavigation`. `ContentView.swift` owns the Desktop list and grid; `WorkspaceEditor.swift` edits one widget in place and embeds `FrameInspector` controls (`FrameInspectorEmbed`) rather than presenting them as sheets. `QuickControls.swift` and `DesktopMap.swift` own the menu bar popover and its display map; a map drag moves the real window through the same collage-aware path as a desktop drag. `ReferenceDesk.swift` and `StudyCanvas.swift` own Reference study tools, which never modify library images. `StudyMath` (values in CIE L*, palette clustering, 3 × 3 colour sampling, canvas-to-image mapping, measuring, grid lines) and `DrawingPlanner` are pure and tested; overlays are drawn in image space so they follow zoom and mirroring. Reference views read `PhotoManager.studyImage(for:maxPixel:)`, which shares the thumbnail cache but keeps the photo's own proportions; square `thumbnail(for:)` images are letterboxed and must not feed study tools. The direct edition passes `fullTools: false` with no upgrade action, which hides the Reference-tier tools rather than showing them locked. `PhotoRowView.swift`, `PhotoToolsView.swift`, `PreferencesView.swift` and `PrivacyView.swift` (a Settings topic) compose the remaining views. `HotKeyManager.swift`, `ArrasIntents.swift` and `MenuBarCustomization.swift` expose external commands. |
 | Updates (direct only) | `Updater.swift` owns checks, notifications, download validation, installation and rollback for the final direct-download edition. `UpdateStatusView.swift` presents live status. |
 | Move counter (direct only) | `MigrationTelemetry.swift` sends anonymous `move_clicked` and `migration_completed` counts (`event`, `source` and `version` only) at most once each per copy, and retries undelivered ones at launch. Excluded from `ArrasAppStore`; [SECURITY.md](SECURITY.md#network-behavior) owns the payload. The 2.5.x telemetry engine was removed in 2.6.0. |
@@ -546,14 +546,21 @@ retain the `Arras` Swift module.
 The Store library is container-local. `SandboxLibraryImport` and
 `EditionMigrationSheet` stage referenced media and fonts from the direct library
 (`~/Library/Application Support/PhotoWidget`) once it has been handed over:
-either the direct edition opens that folder with the Store app, and
+either the direct edition opens a copy of that folder with the Store app, and
 `application(_:open:)` receives it with a Launch Services sandbox extension, or
-the person selects it in an Open panel. The sheet opens on a confirmation step;
+the person selects it in an Open panel. The copy
+(`~/Library/Application Support/Arras Move to App Store/PhotoWidget`, an APFS
+clone) is required: macOS rewrites a delivered home-folder path to the receiving
+app's own container when the same relative path exists there, and the Store app
+always has its own `Library/Application Support/PhotoWidget`, so the original
+folder would arrive as the Store library itself. The direct edition removes the
+copy when the move finishes, or at its next launch while the Store app is closed. The sheet opens on a confirmation step;
 nothing is copied before the person confirms. Validation is per item: unreadable
 items (and members of an unreadable collage) are excluded everywhere they appear
 and listed, the rest commit atomically, and the completion broadcast carries
 both counts and the source folder (`totalItems=N;skipped=M;source=/path`, path
-last). A direct edition acts only when `source` is its own library folder, and
+last). A direct edition acts only when `source` is its own library folder or the
+copy it handed over, and
 never offers to trash that folder while skipped items remain in it.
 `MigrationModalPresenter` sizes its sheets and panels from the SwiftUI content's
 reported size *after* layout (`sizingOptions = []`); `.preferredContentSize`

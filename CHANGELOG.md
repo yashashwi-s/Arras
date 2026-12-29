@@ -203,8 +203,8 @@ These apps are waiting for App Review. The Mac release does not depend on them.
 - Add guided two-way migration from the direct-download edition with exact
   widget/collage/slideshow counts, per-item validation, and sandbox
   reconnection for linked Finder folders and Photos albums. The direct edition
-  hands its library folder straight to the App Store edition (no Open panel, no
-  Documents backup), or does so on the App Store edition's first launch if it
+  hands a temporary copy of its library straight to the App Store edition (no
+  Open panel, no Documents backup), or does so on the App Store edition's first launch if it
   was not installed yet. Unreadable items are skipped and listed instead of
   blocking the move.
 - Fix the direct edition quitting when its farewell or removal sheet opened (an

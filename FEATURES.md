@@ -223,8 +223,9 @@ edition. Version **2.6.0** is the **final direct-download release**:
 
 When you move to the Mac App Store edition:
 
-1. **Move to App Store…** hands your library folder straight to the App Store
-   edition, with no Open panel and nothing copied to Documents. If the App Store
+1. **Move to App Store…** hands a temporary copy of your library straight to the
+   App Store edition, with no Open panel and nothing copied to Documents. The
+   copy is removed once the move finishes. If the App Store
    edition is not installed yet, it opens the
    [Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)
    and hands the library over the first time the new app opens (keep the old
