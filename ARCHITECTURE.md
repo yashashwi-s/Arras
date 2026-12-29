@@ -30,20 +30,20 @@ Source files below live in `Sources/App/`.
 
 ### iPhone and iPad edition (`Sources/Mobile/`, `Sources/MobileWidgets/`)
 
-Ships with 2.6 in the App Store listing. `ArrasMobile` uses the Mac App Store
-edition's bundle identifier (`.development` in Debug) so the two form one
-universal-purchase listing. It shares `StudyCanvas.swift`, the asset catalog,
-`AppStore/ArrasTiers.swift`, `AppStore/ArrasSync.swift`,
-`AppStore/EarlyBuyerBridge.swift`, `AppStore/PrintFraming.swift` and
-`AppStore/ReviewPromptRule.swift` (when `App/MobileReviewPrompt.swift` may ask
-for a rating) with the Mac app; it does not use
-`PhotoManager`. It declares every iPad orientation in `project.yml` so Split
-View and Slide Over stay available beside a drawing app; library images are
-stored upright, and `UIImage.studyUpright` guards the study tools, which read
-`cgImage`. Each bundle (app and widget) has its own `PrivacyInfo.xcprivacy`
-(the app's own defaults, `CA92.1`; the widget's App Group defaults, `1C8F.1`).
-Archives sign with automatic provisioning; the development profile can list an
-Apple-silicon Mac registered as a device, so no iPhone is needed to archive.
+In App Review and not available yet; it will join the Mac app's App Store listing.
+`ArrasMobile` uses the Mac App Store edition's bundle identifier (`.development`
+in Debug) so the two form one universal-purchase listing. It shares
+`StudyCanvas.swift`, the asset catalog, `AppStore/ArrasTiers.swift`,
+`AppStore/ArrasSync.swift`, `AppStore/EarlyBuyerBridge.swift`,
+`AppStore/PrintFraming.swift` and `AppStore/ReviewPromptRule.swift` (when
+`App/MobileReviewPrompt.swift` may ask for a rating) with the Mac app; it does not
+use `PhotoManager`. It declares every iPad orientation in `project.yml` so Split
+View and Slide Over stay available beside a drawing app; library images are stored
+upright, and `UIImage.studyUpright` guards the study tools, which read `cgImage`.
+Each bundle (app and widget) has its own `PrivacyInfo.xcprivacy` (the app's own
+defaults, `CA92.1`; the widget's App Group defaults, `1C8F.1`). Archives sign with
+automatic provisioning; the development profile can list an Apple-silicon Mac
+registered as a device, so no iPhone is needed to archive.
 
 App icons: the Mac targets use the Icon Composer file `Sources/App/AppIcon.icon`
 (one flat layer, no glass, shadow or specular; actool also emits the legacy
@@ -420,11 +420,10 @@ conferencing/fullscreen detection remains a separate heuristic.
   and unplugged battery at 20% or below pause film ticks but not Googly Eyes or
   3D Depth (`allowsInteractiveEffects`): they only work while the pointer moves,
   and frozen eyes were reported as a bug in 2.6.0. A partly visible widget keeps
-  its interactive effects,
-  because the pointer can still reach the visible part. Sleepy blink uses a
-  single shared tolerant timer firing one-shot blinks (no infinite Core
-  Animation loops). Film Lab ticks only for visible, unpaused prints
-  (`0 < progress < 1`) and renders one catch-up frame on resume.
+  its interactive effects, because the pointer can still reach the visible part.
+  Sleepy blink uses a single shared tolerant timer firing one-shot blinks (no
+  infinite Core Animation loops). Film Lab ticks only for visible, unpaused
+  prints (`0 < progress < 1`) and renders one catch-up frame on resume.
 - Window coverage ignores the system screenshot overlay (`screencapture`,
   `screencaptureui`, Screenshot): a display-sized window above the screen-saver
   level from those owners is a capture UI, not an app covering the desktop, and

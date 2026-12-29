@@ -93,16 +93,16 @@ processed build for TestFlight and review; do not use an internal-only export
 that cannot be submitted to review. Verify actual TestFlight installation,
 container permissions and library import before submitting with the release mode
 chosen for that version.
-The website Store badge is gated on an approved, publicly live listing; free
-direct download stays the main button.
+The App Store badge is the website's main button. The final direct download is
+secondary.
 
 The separate sandbox folder's 18 October verification recorded 399 native tests
 with one skip and 77 script checks passing. Its UI runs passed 14 distinct cases;
 three synthetic typing/drag cases remained red despite basic manual typing and
 dragging acceptance. Those results are historical evidence, not results for this
 merged target. Preserve the source folder until the merged build and needed
-recovery data are verified. The merged target's TestFlight and review status is
-recorded in [dual-target merge verification](#dual-target-merge-verification--18-october-2026).
+recovery data are verified. The merged target's checks are recorded in
+[dual-target merge verification](#dual-target-merge-verification--18-october-2026).
 
 For Developer ID distribution, build first and run the separate postprocessor:
 
@@ -195,7 +195,7 @@ python3 scripts/validate_product_metadata.py
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-The separate `Public Release Audit` workflow downloads the latest public
+`python3 scripts/audit_public_release.py`, run by hand, downloads the latest public
 artifacts and reports discrepancies; it never edits content or publishes releases.
 
 Code coverage is off in the shared scheme so ordinary Release builds do not
@@ -219,9 +219,9 @@ build the actual Release artifact. Check:
   installation, verified updates, failure and rollback in a separate location.
 - Verify Photos permission grants, denied/restricted access, opening the correct
   Settings pane, album changes, iCloud downloads and retained offline snapshots.
-  Verify Screen Recording permission recovery as well. Enable public telemetry
-  only after the route, retention, disclosures and emergency controls pass
-  [the activation checks](SECURITY.md#private-pilot-operation).
+  Verify Screen Recording permission recovery as well. Current builds have no
+  usage telemetry; [SECURITY.md](SECURITY.md#telemetry-protocol-and-activation)
+  documents what 2.5.x copies still send.
 
 ## Verification evidence
 
@@ -534,11 +534,11 @@ a test release or change the public feed to satisfy them.
 
 ### Telemetry and website
 
-[SECURITY.md](SECURITY.md#telemetry-protocol-and-activation) owns the exact protocol,
-retention, capacity models and activation rules. Public 2.5.0 is configured for
-limited weekly reports; installation-linked buckets/milestones exclude photos,
-filenames, paths and layouts. They are not a live-online-user counter. Server
-changes remain local/undeployed; only the monitor reader was updated earlier.
+[SECURITY.md](SECURITY.md#telemetry-protocol-and-activation) owns the exact
+protocol and retention. Public 2.5.0 is configured for limited weekly reports;
+installation-linked buckets/milestones exclude photos, filenames, paths and
+layouts. They are not a live-online-user counter. Server changes remain
+local/undeployed; only the monitor reader was updated earlier.
 
 The local operator dashboard now opens with `~/bss.sh`: GitHub, website and app
 statistics share one page and completed UTC date ranges. `R` refreshes sources;
@@ -938,7 +938,7 @@ a new 2.5.0 candidate replaces the previous package rather than adding dated rep
 
 - `Sources/` and `Tests/` contain current app code and regression coverage.
 - `scripts/` contains active build and release validation tools. Personal telemetry-monitor source and tests live separately at `~/Arras Tools/telemetry-monitor/`.
-- [SECURITY.md](SECURITY.md#telemetry-protocol-and-activation) owns the telemetry protocol and operational requirements.
+- [SECURITY.md](SECURITY.md#telemetry-protocol-and-activation) owns the retired 2.5.x telemetry protocol.
 - `build/` is disposable generated output; never use it as a source checkout.
 - `dist/` contains only the latest verified local distribution.
 - The 16 October Release inventory contains only the app, intended assets and
@@ -1076,37 +1076,14 @@ accessibility structure: footer/update/privacy controls and single-window tab
 navigation. These checks do not establish TestFlight delivery or permission
 recovery on an installed Store build.
 
-Apple registered the separate Store identifier and created app record
-`6824271927`, **Arras Widgets** (saved after Apple rejected the plain Arras name). Version
-2.5.0 customer-facing metadata is saved with manual release selected. The USD
-4.99 base-price schedule is configured. On 19 October, the owner added Apple
-Distribution and Mac Installer Distribution identities. Source commit
-`0dc5baad19c306c97b77fd6be2b3718f0a24c23e` was archived and exported with Apple's
-distribution provisioning profile. The expanded package passed both-architecture
-source, sandbox and signature validation without installing it. Apple accepted
-and processed the upload as 2.5.0; it is assigned to the private **Release
-Testing** group with only the owner's account. Automatic group distribution is
-disabled. The owner's TestFlight installation was verified at
-`/Applications/Arras 2.app`: Apple's TestFlight Beta Distribution signature,
-receipt, sandbox and both architectures match the uploaded source. The owner
-confirmed Settings opens. In that installed beta, the native example picker
+Store version 2.5.0 was archived from source commit
+`0dc5baad19c306c97b77fd6be2b3718f0a24c23e`, exported for App Store Connect and
+installed from a beta build. The expanded package passed both-architecture source,
+sandbox and signature validation. In the installed beta, the native example picker
 created a three-photo collage; native backup export produced a format-3 `.arras`
 with one collage, its three members and three media files. A normal quit/reopen
 restored all three photos and their collage. These smoke checks do not establish
 Photos/iCloud permission recovery or physical Space/display acceptance.
-
-Apple accepted three actual TestFlight window screenshots at 2560 × 1600. The
-owner-confirmed content-rights answer, 4+ age rating and published **Data Not
-Collected** privacy declaration are saved. Paid agreement, bank and tax statuses
-were verified Active without copying their private details into this repository.
-Version 2.5.0 is **Waiting for Review** after submission on 19 October 2026,
-submission ID `b5547666-6198-4b8e-a46e-ead4c67d0e04`. **Manual release** remains
-selected. Review submission is not approval or public availability. The website
-privacy clarification is deployed; its Store badge remains hidden until approval
-and a verified live listing. The free direct download stays primary.
-Local evidence:
-`/tmp/arras-store-submission-20261018/submission-evidence.json`, with archive/export/
-upload logs under `build/app-store` (ignored, never release artifacts).
 
 The initial dual-target CI run reproduced all four UI failures from main run
 `39103489942`: native drag attachment, two offscreen control checks and reference

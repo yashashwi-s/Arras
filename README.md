@@ -1,10 +1,10 @@
 # Arras
 
-**Native Mac desktop photo widgets, editable collages, slideshows, and floating reference images without cropping.**
+**Photo widgets for your Mac desktop: uncropped photos, desktop photo collages, slideshows and floating reference images.**
 
 [Get Arras Free on the Mac App Store](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12) · [Website](https://tryarras.tech/) · [Guides](https://tryarras.tech/guides) · [FAQ](https://tryarras.tech/faq) · [Security & Privacy](https://tryarras.tech/security)
 
-[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)
+[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
 
 Arras is a free, MIT-licensed macOS app (Swift & AppKit) for putting uncropped
 photos, animated GIFs, Live Photos, muted local videos, slideshows, and editable
@@ -38,8 +38,14 @@ collects no data (**Data Not Collected**).
   (5 hardware styles with swing), 6 Frame Materials, and extra Googly Eyes styles.
   A few Pro items are free for everyone each season (this winter: Snow, two
   frames, instant film and washi tape).
-  If you bought Arras on the Mac App Store before it became free, Arras Pro is
-  already yours for life at no extra cost.
+- **Arras Pro with Reference (optional, US$14.99 once, US$19.99 from 5 January
+  2027):** Everything in Arras Pro, plus tools for artists: a floating Study
+  Window, value studies, a color picker, proportion measuring, drawing classes,
+  Reference boards and picture import from PureRef (`.pur`) files. Arras Pro
+  owners can add it with the Reference Upgrade: US$4.99 once, US$6.99 from
+  5 January 2027. Arras Pro bought before 18 December 2026 already includes it.
+- **Paid for Arras before it became free?** You already have everything,
+  including Reference, at no extra cost.
 - **Moving from the direct edition?** Install the free Mac App Store edition
   from the **[Move to App Store page](https://apps.apple.com/app/id6824271927?ppid=move-from-direct&pt=129614402&ct=direct-move&mt=12)**
   or choose **Move to App Store…** in the menu bar. Your widgets, collages, and
@@ -108,6 +114,15 @@ See [full comparisons](https://tryarras.tech/vs/apple-photos-widget),
 
 Arras has no Dock icon and does not appear in Command-Tab. Previously named
 Photo Widget OSX and Tableau.
+
+## FAQ
+
+- **Is Arras free?** Yes. The Mac app is free, with no account or subscription.
+  Arras Pro and Arras Pro with Reference are optional one-time purchases.
+- **Is there an iPhone or iPad app?** Not yet. Both are waiting for App Review.
+- **Does Arras open PureRef files?** It imports the PNG and JPEG pictures stored
+  in a `.pur` file, but not the layout, notes or drawings. This needs Arras Pro
+  with Reference.
 
 ## Build from Source
 

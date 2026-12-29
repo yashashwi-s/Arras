@@ -47,7 +47,7 @@
   "telemetry": false,
   "featureContractPath": "FEATURES.md",
   "telemetryStatus": "App Store edition collects no data; general usage telemetry is removed in 2.6.0",
-  "telemetryDisclosure": "The Mac App Store edition collects no data. General usage and configuration telemetry is removed in 2.6.0; only the final direct-download release sends anonymous migration events: one count when Move to App Store is first chosen and one when a move completes, each with only the event, its source and the app version (no installation ID or user data). Daily counts are kept for 400 days and running totals without expiry.",
+  "telemetryDisclosure": "The Mac App Store edition collects no data. General usage and configuration telemetry is removed in 2.6.0, but direct-download copies of 2.5.0 to 2.5.3 still send weekly statistics until they are updated. The final direct-download release sends only anonymous migration events: one count when Move to App Store is first chosen and one when a move completes, each with only the event, its source and the app version (no installation ID or user data). Daily counts are kept for 400 days and running totals without expiry.",
   "appStore": {
     "status": "live",
     "primaryDistribution": true,

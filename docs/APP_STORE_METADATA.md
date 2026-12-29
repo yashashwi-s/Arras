@@ -1,11 +1,13 @@
 # App Store Metadata — Arras 2.6.0
 
-Reference copy, purchases and App Store Connect privacy disclosures for the App Store edition on Mac, iPhone and iPad (`com.yashashwi.arras.appstore`, Apple ID `6824271927`).
+Reference copy, purchases and App Store Connect privacy disclosures for the App Store edition (`com.yashashwi.arras.appstore`, Apple ID `6824271927`). The Mac app is live. The iPhone and iPad app is in App Review and not available yet.
 
 ## Core Listing
 
 - **App Name:** `Arras: Photo Widgets` (20 / 30 characters)
 - **Subtitle:** `Picture frames for your screen` (30 / 30 characters)
+- **Mac keywords (en-US):** `desktop,album,collage,slideshow,reference,mood,board,drawing,grid,gif,snow,googly,eyes,value,study` (98 / 100 characters)
+- **Promotional text (Mac, en-US):** A redesigned Mac app, Reference boards for artists, and decorations like snow that settles on your frames.
 - **Category:** Photography
 - **Minimum macOS:** macOS 14.0 Sonoma (Universal: Apple Silicon and Intel)
 - **Base Price:** Free (US$0.00)
@@ -16,13 +18,9 @@ Reference copy, purchases and App Store Connect privacy disclosures for the App 
 
 ## What's New (Mac, en-US)
 
-> Arras now comes to iPhone and iPad.
->
 > Already bought Arras? It’s all included, even Arras Pro with Reference. Thank you.
 >
-> • Arras for iPhone and iPad: framed photo widgets for the Home Screen, Lock Screen and StandBy.
-> • iCloud sync between your Mac, iPhone and iPad, with an inbox on the Mac for photos sent from your phone.
-> • Arras Pro with Reference, for artists: Reference boards that float above your drawing app, PureRef (.pur) import, and the study tools on iPad.
+> • Arras Pro with Reference, for artists: Reference boards that float above your drawing app, and PureRef (.pur) import.
 > • A redesigned Arras window and Quick Controls from the menu bar.
 > • Desktop Decorations: 12 seasonal sets in their own Decorations tab, from snow that settles on your frames to Diwali diyas and Ramadan lanterns.
 > • Flip Over any photo to see its back, plus new frame materials and fixes.
@@ -31,12 +29,14 @@ The first iOS version has no What's New field.
 
 ## Descriptions (en-US)
 
-App Store Connect is the source of truth. The other locales carry the same
-facts, and the non-English ones end by saying the app is in English.
+App Store Connect is the source of truth. The Mac text here and under What's
+New is reference copy without the iPhone and iPad lines, not a transcript of the
+live listing. The other locales carry the same facts, and the non-English ones
+end by saying the app is in English.
 
 ### Mac
 
-> Arras puts framed photos on your Mac desktop, each in its own shape, and on your iPhone and iPad Home Screen.
+> Arras puts framed photos on your Mac desktop, each in its own shape.
 >
 > ON YOUR MAC
 > • Photo widgets at their natural proportions: a tall portrait stays tall and a panorama gets room.
@@ -45,25 +45,18 @@ facts, and the non-English ones end by saying the app is in English.
 > • Saved Setups, undo, removal recovery and portable .arras backups.
 > • Googly Eyes that follow your pointer, and Flip Over to see the back of a print.
 >
-> ON IPHONE AND IPAD
-> • Arras Photo widgets for the Home Screen, Lock Screen and StandBy.
-> • Every frame takes the widget's shape: drag and pinch to choose exactly what shows, separately for square and wide widgets.
-> • Write a place and a memory on the back, then turn the photo over right on the widget.
->
 > ARRAS PRO (one-time purchase, no subscription)
 > • Desktop Decorations: snow that settles on your frames, string lights, diyas, monsoon rain, fireflies and more.
 > • Film Lab instant film, hanging frames, walnut and brass materials, cutout stickers and 3D depth.
-> • Notes on the back of every photo on your Mac.
-> • Dark, Brass and Walnut looks and Photo Frame playback on iPhone.
-> • iCloud sync between your Mac and iPhone.
+> • Notes on the back of every photo.
 >
 > ARRAS PRO WITH REFERENCE, FOR ARTISTS
-> Everything in Arras Pro, plus a floating Study Window with value studies, a color picker, square grids and proportion measuring, drawing classes, Reference boards that float above your drawing app, import of PureRef (.pur) files, and the study tools on iPad. The basic study tools on the Mac (grid, grayscale, two-value notan, palette, measuring and timed drawing) are free for everyone.
+> Everything in Arras Pro, plus a floating Study Window with value studies, a color picker, square grids and proportion measuring, drawing classes, Reference boards that float above your drawing app, and import of PureRef (.pur) files. The app itself includes the basic study tools: grid, grayscale, two-value notan, palette, measuring and timed drawing.
 >
 > PRIVATE BY DESIGN
-> No account, no ads and no tracking. Your photos stay on your devices and in your own iCloud. Every purchase includes Family Sharing.
+> No account, no ads and no tracking. Your photos stay on your Mac and in your own iCloud. Every purchase includes Family Sharing.
 
-### iPhone and iPad
+### iPhone and iPad (in App Review, not available yet)
 
 > Arras turns your favorite photos into framed widgets for your Home Screen, Lock Screen and StandBy.
 >
@@ -98,7 +91,7 @@ facts, and the non-English ones end by saying the app is in English.
 
 ## Purchase rules for copy
 
-Arras Pro includes Universal Purchase for Mac and iPhone. Anyone who bought Arras on the Mac App Store before the free transition keeps Arras Pro for life at no extra cost. Name the purchase each paid feature needs (guideline 2.3.2), and describe nothing that has not shipped.
+The purchases are Arras Pro, Arras Pro with Reference and the Reference Upgrade from Pro to Pro with Reference; all three prices rise on 5 January 2027 (see the table below). Once the iPhone and iPad app is available, Arras Pro will also cover iPhone, and Arras Pro with Reference iPhone and iPad. Anyone who paid for Arras on the Mac App Store before it became free gets everything, including Reference, at no extra cost. Name the purchase each paid feature needs (guideline 2.3.2), and describe nothing that has not shipped.
 
 ## In-App Purchases
 
@@ -106,8 +99,8 @@ Arras Pro includes Universal Purchase for Mac and iPhone. Anyone who bought Arra
 
 | Product | Product ID | Type | Price (USD) | Notes |
 | --- | --- | --- | --- | --- |
-| Arras Pro | `com.yashashwi.arras.pro.lifetime` | Non-Consumable | $9.99 | One-time unlock. No free trial. Grandfathered free for prior paid App Store buyers. |
-| Arras Pro with Reference | `com.yashashwi.arras.pro.reference` | Non-Consumable | $14.99 | Everything in Pro, plus the Study Window, value studies, color picker, proportion units, drawing classes, Reference boards and PureRef import on Mac, and every paid feature on iPad. Family Sharing on. |
+| Arras Pro | `com.yashashwi.arras.pro.lifetime` | Non-Consumable | $9.99 ($12.99 from 5 Jan 2027) | One-time unlock. No free trial. Included for anyone who paid for the Mac app. |
+| Arras Pro with Reference | `com.yashashwi.arras.pro.reference` | Non-Consumable | $14.99 ($19.99 from 5 Jan 2027) | Everything in Pro, plus the Study Window, value studies, color picker, proportion units, drawing classes, Reference boards and PureRef import on Mac, and every paid feature on iPad once that app is available. Included for anyone who paid for the Mac app. Family Sharing on. |
 | Reference Upgrade | `com.yashashwi.arras.pro.reference.upgrade` | Non-Consumable | $4.99 ($6.99 from 5 Jan 2027) | Adds Reference to Arras Pro bought on or after 18 December 2026. The app shows it only to those Arras Pro owners. Family Sharing on. |
 
 Prices from 5 January 2027 (United States): Arras Pro $9.99 then $12.99,

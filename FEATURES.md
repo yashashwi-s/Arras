@@ -14,8 +14,8 @@ are excluded at compile time). Family Sharing is supported for up to six family
 members when enabled. See [support and edition details](https://tryarras.tech/support)
 and [App Store metadata](docs/APP_STORE_METADATA.md).
 
-[View the Store update preferences](assets/app-store-preferences.png) — a native
-render from the sandbox target, with updates managed by Apple.
+**Settings → About → Check for Updates** opens the Updates page in the Mac App
+Store.
 
 ## Free features and Arras Pro
 
@@ -47,8 +47,8 @@ subscription:
 ### Free this season
 
 Some Pro items are free for everyone for a limited time. They carry a green
-**Free** badge (with the end date where there is one) in Settings → Decorations
-and in the photo inspector, and Pro owners see no badge. For winter 2026:
+**Free** badge (with the end date where there is one) in the **Decorations** tab
+and in a widget's **Effects** tab, and Pro owners see no badge. For winter 2026:
 
 - **Snow** decoration, through January 7, 2027.
 - **Walnut** and **Gallery white** frame materials.
@@ -64,16 +64,18 @@ their settings are kept.
 
 ### Arras Pro (optional one-time unlock)
 
-**Arras Pro** is an optional US$9.99 one-time purchase (local prices may vary).
-There is no free trial. Selecting any Pro feature opens a live preview sheet so
-you can see it on your own photo before unlocking Pro.
+**Arras Pro** is an optional US$9.99 one-time purchase (US$12.99 from 5 January
+2027; local prices may vary). There is no free trial. Selecting any Pro feature
+opens a live preview sheet so you can see it on your own photo before unlocking
+Pro.
 
 In local validation builds made with `./build.sh --app-store`, Pro is unlocked
 on the developer's own Mac and Settings says so. App Store and TestFlight builds
 always use StoreKit.
 
-If you bought Arras on the Mac App Store before it became free, Arras Pro is
-already yours for life at no extra cost (quietly acknowledged in the app).
+If you paid for Arras on the Mac App Store before it became free, you already
+have everything, including Arras Pro with Reference, at no extra cost.
+**Settings → Pro** thanks you for the early purchase.
 
 - **Desktop Decorations (12 seasonal and festival sets):**
   - **Snow:** Falls across the desktop, settles along the top edge of visible
@@ -101,8 +103,8 @@ already yours for life at no extra cost (quietly acknowledged in the app).
   - With no photos on screen, string lights, diyas, cobwebs, baubles and
     lanterns use the edges of the desktop instead. With Reduce Motion on, every
     decoration is shown still.
-  - Decorations have their own **Decorations** tab in Settings with large
-    previews; the status menu's Desktop Decorations item opens it.
+  - Decorations have their own **Decorations** tab in the Arras window's sidebar
+    with large previews; the status menu's Desktop Decorations item opens it.
   - New festival decorations ship free to Pro owners. Turning Decorations Off
     removes all overlay panels and timers; Reduce Motion renders calm static
     overlays, and presence hiding suppresses them alongside widgets.
@@ -142,19 +144,18 @@ already yours for life at no extra cost (quietly acknowledged in the app).
 
 ### Arras Pro with Reference (optional one-time unlock)
 
-**Arras Pro with Reference** is a US$14.99 one-time purchase (US$19.99 from
-5 January 2027) that includes everything in Arras Pro. People who bought
-Arras Pro on or after 18 December 2026 are offered it as a Reference Upgrade
-instead: US$4.99, then US$6.99 from 5 January 2027. Arras Pro bought before
-18 December 2026 includes Reference at no cost, and past paid buyers of the
-Mac app already have everything. The upgrade works only together with Arras
-Pro. The Pro sheet offers Pro with Reference beside Pro, and
-**Settings → Arras Pro** offers the upgrade to Pro owners or says that
-Reference is included.
-The original study tools (grid, grayscale, notan, squint, mirror, palette,
-measuring, fixed-time timed drawing, crop and notes) stay free in both
-editions. Pro with Reference adds the tools below to the App Store edition; the
-free direct edition does not show them.
+**Arras Pro with Reference** is a US$14.99 one-time purchase (US$19.99 from 5
+January 2027) that includes everything in Arras Pro. People who bought Arras Pro
+on or after 18 December 2026 are offered it as a Reference Upgrade instead:
+US$4.99, then US$6.99 from 5 January 2027. Arras Pro bought before 18 December
+2026 includes Reference at no cost, and past paid buyers of the Mac app already
+have everything. The upgrade works only together with Arras Pro. The Pro sheet
+offers Pro with Reference beside Pro, and **Settings → Pro** offers the upgrade
+to Pro owners or says that Reference is included. The original study tools
+(grid, grayscale, notan, squint, mirror, palette, measuring, fixed-time timed
+drawing, crop and notes) stay free in both editions. Pro with Reference adds the
+tools below to the App Store edition; the free direct edition does not show
+them.
 
 - **Study Window (Mac):** **Study Window** in the Reference tab opens the
   reference in a large, resizable window with every study tool. It floats
@@ -243,15 +244,25 @@ When you move to the Mac App Store edition:
    Trash. If some items were left behind, it says so and suggests keeping it.
    **Keep it** quits the old app and turns off its Launch at Login.
 
-With a direct edition older than 2.6, open the App Store edition and choose
-**Bring Over Previous Arras…** from its menu bar menu, then
+With a direct edition older than 2.6, open the App Store edition, right-click its
+menu bar icon and choose **Bring Over Previous Arras…**, then
 **Choose Library Folder…**: the panel opens on the right folder, so click
-**Continue**.
+**Continue**. The menu item appears while the direct edition is installed and the
+App Store edition has no widgets yet.
 
-If the App Store edition already has widgets, **Preferences → Import Existing
-Arras Library…** still works: choose the previous library folder, and Arras
-packages it as a backup and opens the usual backup import, where you pick which
-previous widgets to add. Your current widgets stay as they are.
+If the App Store edition already has widgets, nothing is replaced. You add the
+previous widgets alongside them:
+
+- After **Move to App Store…**, the App Store edition opens on **Add Your
+  Previous Arras Widgets**. Click **Choose Widgets…**.
+- Or choose **Settings → Backup → Import Existing Arras Library…** in the App
+  Store edition, then **Choose Library Folder…**.
+
+Arras packs the previous library as a temporary backup and opens the usual backup
+import, where you pick which widgets to add. Saved Setups stay in the previous
+app; export them there as `.arras` backups to bring them over. The direct edition
+is not told about this kind of import, so it keeps showing its widgets until you
+quit it.
 
 ## iPhone and iPad (App Store)
 
@@ -357,39 +368,44 @@ its store listing, so they are announced only on the website and here.
 
 ## Support and feedback
 
-The Store footer shows **Star**, **Rate**, and a red heart that opens the Arras
-website. **Rate** opens Apple’s review page on request, and the Store edition
-requests an optional native macOS rating after three active days with saved
-widgets. The status menu includes **Rate Arras…** (Store) or **Move to App
-Store…** (final direct edition) above **Quit**. Version
-information stays in Preferences, and both editions link to the developer’s
-portfolio from the credit in Privacy. The support contact is
-**yashashwisinghania@gmail.com**.
+The status menu includes **Rate Arras…** (Store) or **Move to App Store…** (final
+direct edition) above **Quit**. **Rate Arras…** opens Apple’s review page, and the
+Store edition requests an optional native macOS rating after three active days
+with saved widgets. **Settings → About** shows the version and **Star on GitHub**;
+Mac App Store 2.6.1 (prepared, not submitted) adds **Rate Arras** there.
+**Settings → Privacy** links to the website, support and the developer’s
+portfolio. The support contact is **yashashwisinghania@gmail.com**.
 
 ## Find your next step
 
 This guide describes **Arras 2.6.0**. Start with an example or your own photos,
 then use the controls below to make the desktop yours.
 
+Open the Arras window from the menu bar icon (**Open Arras**). Its sidebar has
+**Desktop**, **Decorations** (App Store), **Reference**, **Setups** and
+**Settings**. In the table, *widget* means clicking a widget in **Desktop**, which
+opens its **Style**, **Effects** (App Store), **Position**, **Photo** and
+**Behavior** tabs.
+
 | What you want to do | Where to start | What you can do |
 | --- | --- | --- |
-| Try a finished look | Settings → Add → Try an Example | Ten editable scenes in the Mac App Store edition (six core scenes plus free Googly Eyes and Pro Instant Film with a Note, Hanging Frame, and Sticker Cutout previews; six core scenes in the final direct edition) with bundled original artwork. Photo Tools → Replace Image swaps in your own picture while keeping its styling. |
-| Add Googly Eyes | Photo row → Effects, desktop right-click menu, or status-menu widget submenu (App Store) | Turn on Classic Googly Eyes for free on people and pets with live Vision detection status; Pro adds Sleepy blink, Cross-eyed, Watch each other, eye scale, and iris color. |
-| Decorate your desktop | Status menu → Desktop Decorations, or Settings → Decorations (App Store; mostly Pro, some free this season) | Choose Snow, String lights, Diwali diyas, Holi color dust, Halloween cobwebs, Spring petals, Autumn leaves, or Monsoon rain. |
-| Develop instant film | Photo row → Effects → Film Lab (Pro, App Store) | Pick from 6 film stocks and 3 develop speeds with visual cards; drag-shake a developing 1-minute print to speed it up, or right-click to flip to a Back Note. |
-| Hang or frame a photo | Photo row → Effects → Hanging / Materials (Pro, App Store) | Add 5 hanging hardware styles with release swing and slightly crooked tilt, 6 procedural frame materials, or on-device Sticker Cutout and 3D Depth Parallax. |
-| Build a photo collage | Add → Create Collage | Group independently editable photos; drag the background to move the group, hover for corner grips to resize, or drag a photo to rearrange or detach it. Adjust background, spacing, border, captions, and freely placed labels with font controls. |
-| Reuse your styling | Settings → Tools, or a photo’s actions menu | Copy Appearance and paste onto another photo or a selected group. Content, position, and reference edits stay independent. |
-| Choose a look visually | Photo row → Appearance, or Edit Collage | Photo previews show Thin Frame, Print, Plain, Soft Shadow, Dark Mat, and Warm Paper, with a live preview of your photo. Collage cards show System Glass, White Polaroid, Gallery, Ink, and Transparent; changes preview on the desktop before Apply. |
-| Work with a visual reference | Tools → Reference Tools | Non-destructive crop, quarter-turn rotation, flips, grayscale, notes, and source links. Edits apply throughout a slideshow and to animated media. |
-| Keep a changing collection | Add → From Photos Collection, or a linked folder | Refresh from a Photos album or a Finder folder. Cancel, Escape, or closing the progress window stops an import without replacing an existing snapshot. Retained local snapshots remain useful offline. |
-| Edit a slideshow | Photo row → Edit Slideshow | Reorder, add, and remove images; choose playback order, interval, and sizing. A slideshow can also belong to a collage. |
-| Arrange precisely | Select photos using their row circles | Align, distribute, and nudge eligible photos. Undo/redo also covers photo and collage movement, resizing, and group membership changes. Locked or hidden photos stay put. |
-| Keep alternate desktops | Settings → Setups | Save, rename, duplicate, and switch named setups, or configure Smart Setup Switching (Pro, App Store) inline in Setups or in Preferences. Restore the previous desktop after a switch. Global preferences are not part of a setup. |
-| Recover a mistake | Right-click a photo → Undo/Redo, Arras menu, or Settings → Restore | Recover the most recent removal even after relaunch. Arrangement undo is session history, not a universal undo for every setting. Cmd+Z works with Settings focused or the Arras menu open. |
-| Find a widget | Search and filters above the photo list | Find photos and collages by name, filter the list, and inspect why a widget is hidden. |
-| Pin a screenshot, PDF, or clipboard image | Preferences → Menu bar | Enable Capture Screen Region, Add PDF Page, or Paste as Widget, then use Add in the Arras menu. Screen capture is a one-time screenshot and uses macOS Screen Recording permission. |
-| Add motion | Add → Add Photos or Videos | Local GIF/APNG, Live Photo, and muted video widgets alongside still photos. Playback respects system and visibility policies. |
+| Try a finished look | Desktop → Add → Try an Example | Ten editable scenes in the Mac App Store edition (six core scenes plus free Googly Eyes and Pro Instant Film with a Note, Hanging Frame, and Sticker Cutout previews; six core scenes in the final direct edition) with bundled original artwork. Add → Photo Tools → Replace Image swaps in your own picture while keeping its styling. |
+| Add Googly Eyes | Widget → Effects → Googly Eyes, the desktop right-click menu, or the status menu's Widgets submenu (App Store) | Turn on Classic Googly Eyes for free on people and pets with live Vision detection status; Pro adds Sleepy blink, Cross-eyed, Watch each other, eye scale, and iris color. |
+| Decorate your desktop | Decorations, or status menu → Desktop Decorations (App Store; mostly Pro, some free this season) | Choose one of 12 sets: Snow, String lights, Diwali diyas, Holi color dust, Halloween cobwebs, Spring petals, Autumn leaves, Monsoon rain, Fireflies, New Year confetti, Christmas baubles, or Ramadan lanterns. |
+| Develop instant film | Widget → Effects → Film Lab (Pro, App Store) | Pick from 6 film stocks and 3 develop speeds with visual cards; drag-shake a developing 1-minute print to speed it up, or right-click to flip to a Back Note. |
+| Hang or frame a photo | Widget → Effects → Hanging Frame, Frame Material or Cutout & 3D Depth (Pro, App Store) | Add 5 hanging hardware styles with release swing and slightly crooked tilt, 6 procedural frame materials, or on-device Sticker Cutout and 3D Depth Parallax. |
+| Build a photo collage | Desktop → Add → Create Collage | Group independently editable photos; drag the background to move the group, hover for corner grips to resize, or drag a photo to rearrange or detach it. Adjust background, spacing, border, captions, and freely placed labels with font controls. |
+| Reuse your styling | Right-click a widget in Desktop, or Add → Photo Tools | Copy Appearance and paste onto another photo or a selected group. Content, position, and reference edits stay independent. |
+| Choose a look visually | Widget → Style, or a collage → Edit Layout & Labels | Photo previews show Thin Frame, Print, Plain, Soft Shadow, Dark Mat, and Warm Paper, with a live preview of your photo. Collage cards show System Glass, White Polaroid, Gallery, Ink, and Transparent; changes preview on the desktop before Apply. |
+| Work with a visual reference | Reference → Crop & Notes, or widget → Photo → Crop & Rotate | Non-destructive crop, quarter-turn rotation, flips, grayscale, notes, and source links. Edits apply throughout a slideshow and to animated media. |
+| Keep a changing collection | Desktop → Add → More Sources → Photos Collection or Link a Folder | Refresh from a Photos album or a Finder folder. Cancel, Escape, or closing the progress window stops an import without replacing an existing snapshot. Retained local snapshots remain useful offline. |
+| Edit a slideshow | Widget → Slideshow → Edit Slideshow | Reorder, add, and remove images. Playback order, interval, and sizing are in the widget's Behavior tab. A slideshow can also belong to a collage. |
+| Arrange precisely | Desktop → Select, then pick widgets | Align, distribute, and nudge eligible photos. Undo/redo also covers photo and collage movement, resizing, and group membership changes. Locked or hidden photos stay put. |
+| Keep alternate desktops | Setups in the sidebar → All Setups | Save, rename, duplicate, and switch named setups. Smart Setup Switching (Pro, App Store) is under Switch Automatically there and in Settings → Controls. Restore the previous desktop after a switch. Global preferences are not part of a setup. |
+| Recover a mistake | Right-click a widget on the desktop → Undo/Redo, the status menu, or Desktop → Restore | Recover the most recent removal even after relaunch. Arrangement undo is session history, not a universal undo for every setting. Cmd+Z works with the Arras window focused or the status menu open. |
+| Find a widget | Desktop → Find widgets (magnifying glass or Cmd+F) | Find photos and collages by name, filter the list, and inspect why a widget is hidden. |
+| Pin a screenshot, PDF, or clipboard image | Desktop → Add → More Sources | Choose Paste as Widget, Capture Region, or Add PDF Page. Settings → General → Menu bar chooses which of these also appear under Add in the status menu. Screen capture is a one-time screenshot and uses macOS Screen Recording permission. |
+| Add motion | Desktop → Add → Photos or Videos | Local GIF/APNG, Live Photo, and muted video widgets alongside still photos. Playback respects system and visibility policies. |
 
 Photos collection refreshes use the edited photo or video when Photos supplies it.
 If a replacement cannot download, Arras retains the previous managed snapshot for retry.
@@ -400,12 +416,20 @@ Slideshows keep their current image while you move or resize that photo or its c
 Linked-folder refreshes preserve the latest slide choice and leave unchanged displayed
 media in place, including after a collage resize.
 
-Photos, Preferences, and Privacy use rounded sections with visible surfaces in
-light and dark mode, and stronger borders when Increase Contrast is enabled.
-Preferences groups app-wide behavior, alignment, the desktop shortcut, updates,
-setups/backup, Desktop Decorations (App Store), and menu customization. Saved Setups keeps arrangements on this Mac;
-Export Backup creates a portable file. Backup options expand from their whole header row; menu customization is visible
-in Preferences.
+Settings uses rounded sections with visible surfaces in light and dark mode, and
+stronger borders when Increase Contrast is enabled. Its topics are:
+
+- **General:** Launch at Login, removal confirmation, and which items the status
+  menu shows.
+- **Controls:** snapping, the desktop shortcut, and Smart Setup Switching (App
+  Store).
+- **Backup:** Saved Setups, Export Backup, Import Backup, and Import Existing
+  Arras Library (App Store). Saved Setups keeps arrangements on this Mac; Export
+  Backup creates a portable file.
+- **Privacy:** screen capture, presence and fullscreen hiding, and permissions.
+- **Pro** (App Store): purchases, upgrade and Restore Purchases.
+- **About:** version and updates.
+
 Switching or restoring a desktop discards unfinished imports from the previous
 desktop; start those imports again in the setup where you want the media.
 A pending replacement is skipped if its image or selected slideshow slot changes
@@ -469,11 +493,13 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   arrangement history; applying unchanged settings leaves the widget intact.
 - If a Show/Hide change cannot be saved, the widget and any collage keep their
   previous visibility and geometry.
-- Settings-width changes preserve their old geometry if saving fails. Resizing a
-  hidden photo also updates the frame used when it is shown or a setup is restored.
+- Width changes made in the Arras window preserve their old geometry if saving
+  fails. Resizing a hidden photo also updates the frame used when it is shown or
+  a setup is restored.
 - Depth, Space pinning, and Bring to Front/Send to Back also retain their previous
   settings and window placement when saving fails.
-- Set opacity from 10–100% in Settings or by scrolling over the widget.
+- Set opacity from 10–100% in the widget's **Position** tab or by scrolling over
+  the widget.
   Opacity and hover-reveal changes keep their last saved appearance if saving
   fails, including collage captions.
 - Enable **Reveal on hover** per widget. The widget is transparent until the
@@ -482,8 +508,8 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 - Choose four depths: **Behind Icons**, **On Desktop**, **Above Widgets**, and
   **Floating**. Behind Icons locks the widget because it cannot receive pointer
   input. Bring to Front and Send to Back can move through depth levels and
-  preserve order among widgets at the same depth. Opening Settings preserves
-  the selected widget depth, including Floating.
+  preserve order among widgets at the same depth. Opening the Arras window
+  preserves the selected widget depth, including Floating.
 - Collage depth and Space pinning apply to the entire group. Member rows show
   these shared values and link to Edit Collage; each photo keeps its standalone
   depth and Space settings for detaching. Individual appearance, movement, size,
@@ -491,7 +517,7 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 - Use the widget's right-click menu for locking, stack order, and removal; in
   the Mac App Store edition, the right-click menu and menu-bar widget submenu
   also provide direct Appearance/Effects, Googly Eyes, and Back Note flip
-  commands. The Settings row exposes the broader controls.
+  commands. The widget's tabs in the Arras window have the full controls.
 - Snap to display edges and centers and other Arras widgets. Snapping to other
   applications' windows is optional. Hold Command to disable snapping
   temporarily; hold Shift to constrain a move to one axis. Solid and dotted
@@ -507,8 +533,8 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 
 - Create one Space widget from several images and append more images later.
 - Advance on click, every 30 seconds, every five minutes, hourly, daily, or at a
-  custom interval. Previous and Next are available in Settings, the menu bar,
-  and Shortcuts.
+  custom interval. Previous and Next are available in the Arras window, the
+  status menu, and Shortcuts.
 - On-click advance is handled by a double-click on the widget.
 - **Dynamic** sizing remembers an independent position and true-ratio size for
   each image. **Fixed** sizing keeps one frame and crops each image to fill it.
@@ -527,16 +553,12 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 - Adjust corner radius, photo mat width/color, solid/dashed/dotted border,
   optional two-color gradient stroke, two-layer shadow, edge fade, and tilt from
   −12° to +12°.
-- Common controls live in the widget row. Appearance separates visual Looks from
-  fine-grained Adjust controls, with a live photo preview and an accessible
-  Advanced disclosure.
-- In the Mac App Store edition, each photo row also provides a direct **Effects**
-  button that opens Appearance on the **Effects** tab with visual effect cards,
-  live Apple Vision detection status lines, free **Googly Eyes** (Classic), and
-  optional **Arras Pro** Frame Materials, Hanging Frames, Film Lab, Cutout
-  Stickers & 3D Depth Parallax, Back-of-Photo Notes, and Googly Eyes styles. A
-  dismissible one-time **New in 2.6** card highlights these additions on first
-  launch.
+- The widget's **Style** tab shows the looks as previews of your photo, with
+  shape, corner, shadow, mat, border and advanced controls below them.
+- In the Mac App Store edition, the widget's **Effects** tab has visual effect
+  choices, live Apple Vision detection status lines, free **Googly Eyes**
+  (Classic), and optional **Arras Pro** Frame Materials, Hanging Frames, Film Lab,
+  Cutout Stickers & 3D Depth Parallax, Back-of-Photo Notes, and Googly Eyes styles.
 - Effects that cannot sensibly combine replace each other instead of stacking,
   and the inspector says which one wins: Film Lab replaces Frame Material and
   Cutout/3D Depth (and choosing either of those replaces Film Lab); a sticker
@@ -591,7 +613,8 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   recovery. Settings and Options follow, with Quit last. Undo/Redo retain
   action-specific accessible names, hover help, and Cmd+Z/Shift+Cmd+Z.
   Optional Add, privacy, and global-visibility commands can be shown or hidden
-  in Settings; Open Arras, Add Photo, Settings, and Quit remain available.
+  in **Settings → General**; Open Arras, Add Photos or Videos, Settings, and Quit
+  remain available.
 - The Arras window opens at 664 × 510 pt with a sidebar: **Desktop** (every
   widget as a list or grid, with search, filters, multi-select and a drop
   area), **Decorations** (App Store edition), **Reference**, Saved Setups, and
@@ -614,8 +637,8 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 ### Updates
 
 - **Mac App Store edition (primary):** Updates are delivered and verified by
-  Apple through the Mac App Store. Preferences → Updates opens the Mac App Store
-  Updates page.
+  Apple through the Mac App Store. **Settings → About → Check for Updates** opens
+  the Mac App Store Updates page.
 - **Final direct-download edition (2.6.0):** Retains the verified HTTPS
   in-place updater solely to deliver 2.6.0 from earlier direct builds. Version
   2.6.0 is the final direct release and receives no further updates; use
@@ -656,7 +679,7 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 
 ### Persistence and portability
 
-- Unreadable libraries show a recovery explanation in Photos Settings. Restore
+- Unreadable libraries show a recovery explanation in the **Desktop** tab. Restore
   Backup validates the selected archive and asks before replacing the library,
   preserving its damaged bytes. Ordinary edits remain blocked; failed
   preservation or saving keeps the current library unchanged.
@@ -677,11 +700,11 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 
 ### Accessibility and verification
 
-- Preferences and the Arras application menu include a Star on GitHub link.
-  Preferences also shows the public star count, fetched on appearance and cached
-  for an hour, with refresh on Settings focus. There is no separate launch
-  request or polling timer. An unavailable count leaves the repository link
-  usable; selecting it opens your browser.
+- **Settings → About** and the Arras application menu include a Star on GitHub
+  link. About also shows the public star count, fetched when Settings appears
+  and cached for an hour, with refresh when the window regains focus. There is
+  no separate launch request or polling timer. An unavailable count leaves the
+  repository link usable; selecting it opens your browser.
 - Settings provides VoiceOver labels, hints, and values for controls including
   icon-only buttons, Pro badges, and sliders. Keyboard navigation reaches the
   Frame inspector, Pro preview sheets, and destructive confirmations.
@@ -697,8 +720,11 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 ## Distribution and known limits
 
 - Arras is MIT-licensed open-source software. New builds ship free on the Mac
-  App Store (`Arras: Photo Widgets`) with optional Arras Pro ($9.99
-  once).
+  App Store (`Arras: Photo Widgets`). Optional one-time purchases: Arras Pro
+  (US$9.99, US$12.99 from 5 January 2027), Arras Pro with Reference (US$14.99,
+  US$19.99 from 5 January 2027), and the Reference Upgrade from Pro (US$4.99,
+  US$6.99 from 5 January 2027). People who paid for the Mac app before it became
+  free have everything, including Reference.
 - Older direct-download DMG and ZIP releases remain archived on GitHub Releases
   marked as replaced; **2.6.0** is the final direct release. Both the App Store
   edition and the final direct DMG/ZIP contain a universal executable with Apple

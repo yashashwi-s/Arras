@@ -17,6 +17,8 @@ Planned for later Mac App Store releases (not live in 2.6.0):
 
 ## 2.6.0
 
+Released 29 December 2026.
+
 Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
 2.6.0 is the final direct-download release on GitHub Releases.
 
@@ -731,9 +733,9 @@ been assigned.
   above the Labels section.
 - Guided starter examples show previews, feature summaries and instructions,
   with real glass and transparent photo/label groups and an optional feature guide.
-  Contact & Support uses yashashwi.singhania.bce23@itbhu.ac.in. Legacy
-  Bubble/Polaroid containers, editor and gestures are removed. Older layouts
-  keep their child photos as standalone widgets.
+  Contact & Support opens an email to the developer. Legacy Bubble/Polaroid
+  containers, editor and gestures are removed. Older layouts keep their child
+  photos as standalone widgets.
 - Linked Finder-folder slideshows with watching, refresh/relink and bounded
   managed snapshots; muted video import/playback with managed posters.
 - Multi-selection, align/distribute, keyboard nudge, focal points, style copy/paste
