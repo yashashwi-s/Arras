@@ -2,7 +2,7 @@
 
 ## Mac App Store edition (primary distribution)
 
-[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
+[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=github&mt=12)
 (subtitle: *Picture frames for your screen*) is free on the Mac App Store for
 macOS 14 Sonoma or later on Apple Silicon and Intel. New builds and ongoing
 updates ship through the Mac App Store.
