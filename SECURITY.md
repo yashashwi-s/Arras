@@ -16,8 +16,8 @@ edition (`com.yashashwi.arras.appstore`, Apple ID `6824271927`).
 
 Older direct-download builds and the final **2.6.0** direct release remain
 archived on [GitHub Releases](https://github.com/yashashwi-s/Arras/releases)
-marked as replaced by the Mac App Store edition. No Homebrew distribution is
-maintained.
+marked as replaced by the Mac App Store edition. The `yashashwi-s/tap` Homebrew
+cask installs that same 2.6.0 disk image and gets no later versions.
 
 The final direct-download app (2.6.0):
 
