@@ -151,6 +151,15 @@ struct PreferencesView: View {
                 .accessibilityIdentifier("preferences-version")
             #endif
             Spacer()
+            #if ARRAS_APP_STORE
+            Link(destination: Constants.appStoreReviewURL) {
+                Label("Rate Arras", systemImage: "heart")
+            }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("preferences-rate")
+                .accessibilityHint("Opens the review page in the Mac App Store")
+            #endif
             Link(destination: Constants.repositoryURL) {
                 HStack(spacing: 6) {
                     Label("Star on GitHub", systemImage: "star")

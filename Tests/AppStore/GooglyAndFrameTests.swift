@@ -188,6 +188,41 @@ final class GooglyAndFrameTests: XCTestCase {
     }
 
     @MainActor
+    func testGooglyEyesKeepFollowingThePointerInLowPowerModeAndOnLowBattery() {
+        func decision(_ environment: RuntimeActivityEnvironment, occluded: Bool = false) -> RuntimeActivityDecision {
+            RuntimeActivityPolicy.decision(for: RuntimeActivityInput(isOccluded: occluded, environment: environment))
+        }
+        let savingPower = decision(RuntimeActivityEnvironment(isLowPowerModeEnabled: true, isRunningOnLowBattery: true))
+        XCTAssertFalse(savingPower.allowsExpensiveAnimation, "GIFs and videos still pause to save power")
+        XCTAssertTrue(savingPower.allowsInteractiveEffects)
+
+        let controller = GooglyEyesOverlayController()
+        controller.reduceMotionOverride = false
+        controller.convertScreenPointToLocal = { $0 }
+        controller.attach(to: CALayer())
+        controller.configure(
+            settings: GooglyEyesSettings(isEnabled: true, style: .classic),
+            pairs: [DetectedEyePair.fallbackPreviewPair],
+            imageRect: CGRect(x: 0, y: 0, width: 280, height: 280),
+            isPro: true
+        )
+        controller.setActive(savingPower.allowsInteractiveEffects)
+        XCTAssertTrue(controller.isTrackingPointer)
+        let committed = controller.committedGazeCount
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: 900, y: 900))
+        DesktopPointerMonitor.shared.simulatePointerMove(to: CGPoint(x: -900, y: -900))
+        XCTAssertEqual(controller.committedGazeCount, committed + 2)
+        controller.detach()
+
+        // Everything that is not about saving power still stops them.
+        XCTAssertFalse(decision(RuntimeActivityEnvironment(shouldReduceMotion: true)).allowsInteractiveEffects)
+        XCTAssertFalse(decision(RuntimeActivityEnvironment(isSleeping: true)).allowsInteractiveEffects)
+        XCTAssertFalse(decision(RuntimeActivityEnvironment(isPresenceSuppressed: true)).allowsInteractiveEffects)
+        XCTAssertFalse(decision(RuntimeActivityEnvironment(thermalState: .serious)).allowsInteractiveEffects)
+        XCTAssertFalse(decision(RuntimeActivityEnvironment(isRunningOnLowBattery: true), occluded: true).allowsInteractiveEffects)
+    }
+
+    @MainActor
     func testGooglyEyesSetActiveSleepyBlinkZeroInfinityDeadbandAndResizeReuse() throws {
         let baselineObservers = DesktopPointerMonitor.shared.observerCount
         let controller = GooglyEyesOverlayController()

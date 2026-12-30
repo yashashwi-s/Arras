@@ -78,11 +78,20 @@ jobs:
             --pr-body-file "$PR_BODY_FILE"
 
   app-store:
-    name: App Store build & tests
-    timeout-minutes: 40
+    name: ${{ matrix.name }}
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
+    # Four independent builds, side by side instead of one after another.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { task: tests, name: App Store tests }
+          - { task: sandbox, name: App Store build }
+          - { task: mobile, name: iPhone and iPad build }
+          - { task: direct, name: Direct-download build }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -92,7 +101,14 @@ jobs:
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        # Pinned: other versions order the generated project differently, and a later
+        # step compares it with the committed one. Change both together.
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode Project
         run: xcodegen generate
@@ -101,6 +117,11 @@ jobs:
         run: git diff -I 'buildArchitectures = "Automatic"' --exit-code -- Arras.xcodeproj
 
       - name: Test sandboxed App Store unit suite
+        if: matrix.task == 'tests'
+        # StoreKitPurchaseFlowTests buys through StoreKit Test, which needs a logged-in
+        # desktop: on a hosted runner the first purchase never returns. Run it on a Mac
+        # before each App Store release (CONTRIBUTING.md). The time limits turn any
+        # other hang into a named failure instead of a job timeout.
         run: |
           xcodebuild \
             -project Arras.xcodeproj \
@@ -108,15 +129,19 @@ jobs:
             -configuration Debug \
             -destination 'platform=macOS' \
             -only-testing:ArrasAppStoreTests \
+            -skip-testing:ArrasAppStoreTests/StoreKitPurchaseFlowTests \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 \
             -derivedDataPath "$RUNNER_TEMP/arras-app-store-tests" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM='' \
             test
 
       - name: Build and validate sandboxed App Store target
+        if: matrix.task == 'sandbox'
         run: ./build.sh --app-store
         # Never upload this target to GitHub Releases or public build artifacts.
 
       - name: Build iPhone and iPad app with its widget extension
+        if: matrix.task == 'mobile'
         run: |
           xcodebuild \
             -project Arras.xcodeproj \
@@ -128,6 +153,7 @@ jobs:
             build
 
       - name: Build the direct-download target
+        if: matrix.task == 'direct'
         run: |
           xcodebuild \
             -project Arras.xcodeproj \

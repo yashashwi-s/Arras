@@ -37,6 +37,9 @@ struct RuntimeActivityDecision: Equatable {
     var allowsExpensiveAnimation: Bool { blockers.isEmpty }
     var allowsRotation: Bool { blockers.isEmpty }
     var isPaused: Bool { !blockers.isEmpty }
+    /// Googly Eyes and 3D Depth only do work while the pointer moves, so saving power is no
+    /// reason to stop them: frozen eyes read as a broken feature, not as a saved battery.
+    var allowsInteractiveEffects: Bool { blockers.isSubset(of: [.lowPowerMode, .lowBattery]) }
 
     static let active = RuntimeActivityDecision(blockers: [])
 }

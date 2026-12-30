@@ -193,6 +193,14 @@ class DesktopPhotoWindow: NSPanel {
             || view.photoLayer.animatedFrames != nil || view.photoLayer.videoPlaybackStatus != .notVideo
     }
 
+    var hasPointerDrivenEffect: Bool {
+        #if ARRAS_APP_STORE
+        return (contentView as? DraggablePhotoView)?.hasPointerDrivenEffect == true
+        #else
+        return false
+        #endif
+    }
+
     func setCoverage(overlapped: Bool, mostlyHidden: Bool) {
         guard overlapped != isCoveredByApp || mostlyHidden != isMostlyHiddenByApps else { return }
         isCoveredByApp = overlapped
@@ -325,7 +333,7 @@ class DesktopPhotoWindow: NSPanel {
         if let container = contentView as? DraggablePhotoView {
             container.photoLayer.setPlaybackEnabled(decision.allowsExpensiveAnimation)
             #if ARRAS_APP_STORE
-            container.setRuntimeEffectsActive(effectsDecision.allowsExpensiveAnimation)
+            container.setRuntimeEffectsActive(effectsDecision.allowsInteractiveEffects)
             #endif
             if !decision.allowsExpensiveAnimation {
                 // A Space swap may have started its crossfade just before WindowServer reported
@@ -1497,9 +1505,13 @@ class DraggablePhotoView: NSView {
         googlyEyesSettings?.isEnabled == true
     }
 
+    /// Effects that move with the pointer and keep running on low battery.
+    var hasPointerDrivenEffect: Bool {
+        googlyEyesSettings?.isEnabled == true || effectiveSubjectEffect?.mode == .depthParallax
+    }
+
     var hasDynamicAppStoreEffect: Bool {
-        if googlyEyesSettings?.isEnabled == true { return true }
-        if effectiveSubjectEffect?.mode == .depthParallax { return true }
+        if hasPointerDrivenEffect { return true }
         if let film = effectiveFilmLab, film.developmentProgress() < 1.0 { return true }
         return false
     }

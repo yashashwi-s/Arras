@@ -127,8 +127,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yashashwi.arras.appstore
-        MARKETING_VERSION: 2.6.0
-        CURRENT_PROJECT_VERSION: 2218
+        MARKETING_VERSION: 2.6.1
+        CURRENT_PROJECT_VERSION: 2220
         CONFIGURATION_BUILD_DIR: "$(BUILD_DIR)/AppStore/$(CONFIGURATION)"
         # Empty unless `./build.sh --app-store` passes ARRAS_LOCAL_PRO_UNLOCK for the
         # developer's own validation build. Archives never set it.

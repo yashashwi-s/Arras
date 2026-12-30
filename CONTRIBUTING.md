@@ -30,7 +30,9 @@ saved preferences stay intact. Run and Profile retain normal user preferences.
 CI validates documentation on every change. App, test, build-script, or workflow
 changes also run `ArrasAppStoreTests` and `./build.sh --app-store` universal
 Release validation. Documentation, website assets, and public-feed-only changes
-do not rebuild the app. `CI checks` is the stable aggregate check for branch
+do not rebuild the app. CI skips `StoreKitPurchaseFlowTests`, because StoreKit
+Test purchases never return on a hosted runner without a logged-in desktop. The
+command above runs them; run it on a Mac before every App Store release. `CI checks` is the stable aggregate check for branch
 rules; it requires every applicable job and rejects failures or cancellations.
 New commits cancel superseded runs on that PR. CI never uploads Store
 applications, archives, or packages.

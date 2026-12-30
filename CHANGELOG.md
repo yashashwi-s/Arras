@@ -7,6 +7,14 @@ Planned for later Mac App Store releases (not live in 2.6.0):
 - **Shared Frames (planned):** frames shared between people and devices,
   included in Arras Pro with no separate subscription.
 
+### Mac App Store 2.6.1 (prepared, not submitted)
+
+- **Googly Eyes and 3D Depth keep following the pointer in Low Power Mode and
+  on low battery.** In 2.6.0 they stopped in Low Power Mode, and whenever the
+  Mac was unplugged at 20% battery or below, with nothing on screen to say why.
+  GIFs and videos still pause to save power.
+- Add **Rate Arras** in **Settings → About**.
+
 ## 2.6.0
 
 Arras moves to the Mac App Store as a free app with optional Arras Pro. Version
