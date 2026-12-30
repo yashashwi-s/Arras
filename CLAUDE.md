@@ -72,8 +72,8 @@ copy into an empty Store library and use .arras backups to merge into existing c
 `build/app-store`. `--app-store-archive` creates a signed archive there for App
 Store Connect. Neither mode creates GitHub release artifacts. Keep credentials,
 archives and packages out of Git. TestFlight and App Review use the Store target;
-App Review must use manual release. The free direct download remains the
-website's main button. Add the Store badge only after the listing is live.
+App Review must use manual release. The App Store badge is the website's main
+button; the final direct download is secondary.
 
 ### Windows, menus, and animation
 
@@ -130,7 +130,7 @@ authorizes publication.
 - `CHANGELOG.md` and `release-notes/`: truthful historical records.
 - `product-metadata.json`: stable machine-readable public facts. GitHub
   Releases/appcast own release-specific version, date, URLs, and digests.
-- [SECURITY.md](SECURITY.md#telemetry-protocol-and-activation): exact telemetry protocol and production activation steps.
+- [SECURITY.md](SECURITY.md#telemetry-protocol-and-activation): the retired 2.5.x telemetry protocol.
 
 Keep documentation consolidated. Record development changes under Unreleased
 in CHANGELOG, dated verification and remaining release checks in CONTRIBUTING,
