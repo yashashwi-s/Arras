@@ -2,9 +2,9 @@
 
 **Photo widgets for your Mac desktop: uncropped photos, desktop photo collages, slideshows and floating reference images.**
 
-[Get Arras Free on the Mac App Store](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12) · [Website](https://tryarras.tech/) · [Guides](https://tryarras.tech/guides) · [FAQ](https://tryarras.tech/faq) · [Security & Privacy](https://tryarras.tech/security)
+[Get Arras Free on the Mac App Store](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=github&mt=12) · [Website](https://tryarras.tech/) · [Guides](https://tryarras.tech/guides) · [FAQ](https://tryarras.tech/faq) · [Security & Privacy](https://tryarras.tech/security)
 
-[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
+[![Download on the Mac App Store](assets/mac-app-store-badge.svg)](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=github&mt=12)
 
 Arras is a free, MIT-licensed macOS app (Swift & AppKit) for putting uncropped
 photos, animated GIFs, Live Photos, muted local videos, slideshows, and editable
@@ -21,7 +21,7 @@ above your apps.
 ## Get Arras (Mac App Store — Free)
 
 New builds of Arras come from the **Mac App Store** as
-**[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)**
+**[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=github&mt=12)**
 (free on macOS 14 Sonoma or later, universal Apple Silicon and Intel). Apple
 handles signing, sandboxing, and automatic updates, and the App Store edition
 collects no data (**Data Not Collected**).

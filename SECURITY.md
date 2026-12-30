@@ -9,7 +9,7 @@ vulnerability. The user-facing companion is the official
 ## Obtain and verify Arras
 
 New builds of Arras come from the **Mac App Store** as
-[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=website&mt=12)
+[Arras: Photo Widgets](https://apps.apple.com/app/id6824271927?ppid=website-uncropped&pt=129614402&ct=github&mt=12)
 (free on macOS 14 Sonoma or later, with optional Arras Pro in-app purchase).
 Apple signs, notarizes, sandboxes, and delivers updates for the Mac App Store
 edition (`com.yashashwi.arras.appstore`, Apple ID `6824271927`).
