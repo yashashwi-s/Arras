@@ -43,16 +43,20 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertEqual(ArrasTier.fallbackReferencePrice(at: before), "$14.99")
         XCTAssertEqual(ArrasTier.fallbackReferencePrice(at: ArrasTier.priceRiseDate), "$19.99")
         XCTAssertEqual(ArrasTier.fallbackUpgradePrice(at: before), "$4.99")
-        XCTAssertEqual(ArrasTier.fallbackUpgradePrice(at: ArrasTier.priceRiseDate), "$6.99")
+        XCTAssertEqual(ArrasTier.fallbackUpgradePrice(at: ArrasTier.priceRiseDate), "$9.99")
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         XCTAssertEqual(utc.dateComponents([.year, .month, .day, .hour], from: ArrasTier.priceRiseDate),
                        DateComponents(year: 2027, month: 1, day: 5, hour: 0))
     }
 
-    func testIPadNeedsReferenceForProFeatures() {
-        XCTAssertEqual(ArrasTier.padAccess(.init(pro: true, reference: false)), .none)
-        XCTAssertEqual(ArrasTier.padAccess(.everything), .everything)
+    func testBuyingProThenTheUpgradeCostsNoLessThanBothTogether() throws {
+        func usd(_ price: String) throws -> Decimal { try XCTUnwrap(Decimal(string: String(price.dropFirst()))) }
+        for date in [ArrasTier.priceRiseDate.addingTimeInterval(-1), ArrasTier.priceRiseDate] {
+            let separately = try usd(ArrasTier.fallbackProPrice) + usd(ArrasTier.fallbackUpgradePrice(at: date))
+            // Two prices ending in .99 add up to one cent less than the next one.
+            XCTAssertGreaterThanOrEqual(separately + Decimal(string: "0.01")!, try usd(ArrasTier.fallbackReferencePrice(at: date)))
+        }
     }
 
     func testReferenceOfferIsUpgradeOnlyForProOwners() {
@@ -158,7 +162,6 @@ final class ReferenceTierTests: XCTestCase {
 
         let legacy = ArrasTier.access(owned: [ArrasTier.proProductID], proIncludesReference: true)
         XCTAssertEqual(legacy, .everything)
-        XCTAssertEqual(ArrasTier.padAccess(legacy), .everything, "A legacy Pro owner gets the iPad app too")
         XCTAssertNil(ArrasTier.referenceOffer(for: legacy, owned: [ArrasTier.proProductID]), "Nothing to upsell")
         // The flag means nothing without the Pro purchase itself (for example after a refund).
         XCTAssertEqual(ArrasTier.access(owned: [], proIncludesReference: true), .none)

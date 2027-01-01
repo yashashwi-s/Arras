@@ -11,9 +11,17 @@ Planned for later Mac App Store releases:
 
 - Arras Pro stays at US$9.99. The rise announced in the 2.6.0 notes for 5 January
   2027 was cancelled. Arras Pro with Reference and the Reference Upgrade still
-  change on that date, to US$19.99 and US$6.99. The next version’s offline price
-  text matches; 2.6.0 and 2.6.1 always show the App Store’s price when they can
-  reach it.
+  change on that date, to US$19.99 and US$9.99. The upgrade was first announced
+  at US$6.99. The next version’s offline price text matches; 2.6.0 and 2.6.1
+  always show the App Store’s price when they can reach it.
+
+### Arras Pro on iPad (in development)
+
+- **Arras Pro covers iPad as well as iPhone and Mac.** The Dark, Brass and Walnut
+  looks, Photo Frame and iCloud sync no longer need Pro with Reference on iPad.
+  Pro with Reference still adds the Reference tab there. The iPad upgrade sheet
+  now shows both purchases. This goes into the next iPhone and iPad build; the
+  one in App Review (2.6.0, build 2219) still has the old rule.
 
 ### Mac App Store 2.6.1
 

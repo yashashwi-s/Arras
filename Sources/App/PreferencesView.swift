@@ -235,11 +235,11 @@ struct PreferencesView: View {
             } else if proStore.proIncludesReference {
                 Text("Arras Pro is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
-                caption("The Reference study tools, boards and Arras on iPad are included because you bought Pro before Reference was added.")
+                caption("The Reference study tools and boards are included because you bought Pro before Reference was added.")
             } else if proStore.hasPurchasedPro {
                 Text("Arras Pro is unlocked on this Mac.")
                     .font(.subheadline.weight(.medium))
-                caption("Add the Reference study tools, boards and Arras on iPad.")
+                caption("Add the Reference study tools and boards on Mac, and the Reference tab on iPad.")
                 Button("Add Reference…") { showingReferenceSheet = true }
                     .controlSize(.small)
             } else if proStore.isLocalBuildUnlocked {

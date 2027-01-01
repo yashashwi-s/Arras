@@ -44,7 +44,7 @@ collects no data (**Data Not Collected**).
   designers: a floating Study Window, value studies, a color picker, proportion
   measuring, drawing classes, Reference boards and picture import from PureRef
   (`.pur`) files. Arras Pro owners can add it with the Reference Upgrade: US$4.99
-  once, US$6.99 from 5 January 2027.
+  once, US$9.99 from 5 January 2027.
 - **Paid for Arras before it became free?** You already have everything,
   including Reference, at no extra cost.
 - **Moving from the direct edition?** Install the free Mac App Store edition

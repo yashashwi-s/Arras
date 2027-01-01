@@ -6,9 +6,9 @@ import Foundation
 /// Both use the same bundle identifier, so a purchase on one device unlocks the others.
 /// Kept free of AppKit and UIKit so both platforms compile the same rules.
 enum ArrasTier {
-    /// Arras Pro: every Pro feature on Mac and iPhone.
+    /// Arras Pro: every Pro feature on Mac, iPhone and iPad.
     static let proProductID = "com.yashashwi.arras.pro.lifetime"
-    /// Pro with Reference: Pro plus Reference boards, and every paid feature on iPad.
+    /// Pro with Reference: Pro plus the artist tools on Mac and the Reference tab on iPad.
     static let proReferenceProductID = "com.yashashwi.arras.pro.reference"
     /// Adds Reference to an existing Arras Pro purchase. Only offered to Pro owners.
     static let referenceUpgradeProductID = "com.yashashwi.arras.pro.reference.upgrade"
@@ -20,7 +20,7 @@ enum ArrasTier {
     /// upgrade rise on 5 January 2027, matching the schedules in App Store Connect.
     static let priceRiseDate = Date(timeIntervalSince1970: 1_799_107_200) // 2027-01-05T00:00:00Z
     static func fallbackReferencePrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$14.99" : "$19.99" }
-    static func fallbackUpgradePrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$4.99" : "$6.99" }
+    static func fallbackUpgradePrice(at date: Date = Date()) -> String { date < priceRiseDate ? "$4.99" : "$9.99" }
     static let fallbackProPrice = "$9.99"
     static var fallbackReferencePrice: String { fallbackReferencePrice() }
     static var fallbackUpgradePrice: String { fallbackUpgradePrice() }
@@ -73,12 +73,6 @@ enum ArrasTier {
         let reference = owned.contains(proReferenceProductID)
             || (ownsPro && (proIncludesReference || owned.contains(referenceUpgradeProductID)))
         return Access(pro: reference || ownsPro, reference: reference)
-    }
-
-    /// iPad needs Pro with Reference: an Arras Pro owner's iPad behaves like a free install
-    /// until Reference is added, so the paywall there offers only Reference or the upgrade.
-    static func padAccess(_ access: Access) -> Access {
-        Access(pro: access.reference, reference: access.reference)
     }
 
     /// The Reference product a person should be offered: the upgrade when they already own

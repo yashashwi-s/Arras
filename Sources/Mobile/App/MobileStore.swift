@@ -5,7 +5,6 @@ import SwiftUI
 
 /// StoreKit 2 purchases for iPhone and iPad. The products are the same ones the Mac App
 /// Store edition sells (one bundle identifier), so buying on any device unlocks the others.
-/// On iPad, every Pro feature needs Pro with Reference; see `ArrasTier.padAccess`.
 @MainActor
 final class MobileStore: ObservableObject {
     static let shared = MobileStore()
@@ -32,14 +31,8 @@ final class MobileStore: ObservableObject {
     /// Counts applied transactions, so a refresh can tell that it has become out of date.
     private var transactionCount = 0
 
-    let isPad: Bool
-    /// The purchase that unlocks the paid features on this device.
-    var tierName: String { isPad ? "Arras Pro with Reference" : "Arras Pro" }
-
-    init(defaults: UserDefaults = .standard, isPad: Bool = UIDevice.current.userInterfaceIdiom == .pad,
-         earlyBuyer: EarlyBuyerBridge? = nil) {
+    init(defaults: UserDefaults = .standard, earlyBuyer: EarlyBuyerBridge? = nil) {
         self.defaults = defaults
-        self.isPad = isPad
         let bridge = earlyBuyer ?? EarlyBuyerBridge(defaults: defaults)
         self.earlyBuyer = bridge
         isEarlyBuyer = bridge.hasFoundMarker || defaults.bool(forKey: Self.earlyBuyerKey)
@@ -61,18 +54,13 @@ final class MobileStore: ObservableObject {
 
     // MARK: Access
 
-    /// What this device may use. iPad needs the Reference tier for everything Pro.
+    /// What this Apple Account's purchases unlock, the same on iPhone and iPad.
     var access: ArrasTier.Access {
-        isPad ? ArrasTier.padAccess(purchasedAccess) : purchasedAccess
-    }
-
-    /// What the purchases unlock before the iPad rule is applied.
-    var purchasedAccess: ArrasTier.Access {
         ArrasTier.access(owned: owned, proIncludesReference: proIncludesReference, isEarlyBuyer: isEarlyBuyer)
     }
 
     var ownsProPurchase: Bool { owned.contains(ArrasTier.proProductID) }
-    var referenceOfferID: String? { ArrasTier.referenceOffer(for: purchasedAccess, owned: owned) }
+    var referenceOfferID: String? { ArrasTier.referenceOffer(for: access, owned: owned) }
 
     /// The App Store's own price, or nil until it has answered. Purchases wait for it, so
     /// nobody sees a price in a currency they won't be charged in.
@@ -213,11 +201,11 @@ final class MobileStore: ObservableObject {
 // MARK: - Paywall
 
 /// What a purchase unlocks. Each tier has its own page: Arras Pro, and Pro with Reference
-/// for artists. iPad shows only the Reference page, because iPad needs that tier.
+/// for artists.
 struct MobilePaywall: View {
     @ObservedObject var store: MobileStore
     @Environment(\.dismiss) private var dismiss
-    @State private var page: Page = .pro
+    @State private var page: Page
 
     enum Page: String, CaseIterable, Identifiable {
         case pro = "Arras Pro"
@@ -225,28 +213,30 @@ struct MobilePaywall: View {
         var id: String { rawValue }
     }
 
-    private var shownPage: Page { store.isPad ? .reference : page }
+    /// Someone who already owns Pro came for Reference, so they start on that page.
+    init(store: MobileStore, page: Page = .pro) {
+        self.store = store
+        _page = State(initialValue: store.access.pro && !store.access.reference ? .reference : page)
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if !store.isPad {
-                    Section {
-                        Picker("Plan", selection: $page) {
-                            ForEach(Page.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented).labelsHidden()
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                Section {
+                    Picker("Plan", selection: $page) {
+                        ForEach(Page.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(shownPage.rawValue).font(.title2.weight(.semibold))
+                        Text(page.rawValue).font(.title2.weight(.semibold))
                         Text(intro).foregroundStyle(.secondary)
                     }.padding(.vertical, 4)
                 }
-                switch shownPage {
+                switch page {
                 case .pro: proFeatures
                 case .reference: referenceFeatures
                 }
@@ -261,7 +251,6 @@ struct MobilePaywall: View {
             .navigationTitle("Upgrade").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .task { await store.loadProducts() }
-            .onAppear { if store.purchasedAccess.pro && !store.purchasedAccess.reference { page = .reference } }
         }
     }
 
@@ -269,8 +258,8 @@ struct MobilePaywall: View {
     private var proFeatures: some View {
         Section("Included") {
             feature("square.on.square", "Dark, Brass and Walnut frames", "Pro looks for photos and widgets.")
-            feature("play.rectangle", "Photo Frame", "A full-screen slideshow with a clock, for a docked iPhone.")
-            feature("icloud", "iCloud sync", "Photos, looks and notes on iPhone and Mac, in your private iCloud.")
+            feature("play.rectangle", "Photo Frame", "A full-screen slideshow with a clock, for a docked iPhone or an iPad on a stand.")
+            feature("icloud", "iCloud sync", "Photos, looks and notes on iPhone, iPad and Mac, in your private iCloud.")
             feature("desktopcomputer", "Arras Pro on Mac", "Decorations, Film Lab, hanging frames and more in Arras for Mac.")
         }
     }
@@ -282,27 +271,20 @@ struct MobilePaywall: View {
             feature("rectangle.stack", "Reference boards on Mac", "Float a whole board of references above the app you work in.")
             feature("square.and.arrow.down", "PureRef import on Mac", "Bring the pictures from a .pur file into a board.")
         }
-        Section("Arras on iPad") {
-            feature("ipad.landscape", "Everything on iPad", "Reference tools, Photo Frame, every Pro look and iCloud sync.")
-        }
         Section("Everything in Arras Pro") {
-            feature("star.square.on.square", "On iPhone and Mac", "Pro looks, Photo Frame, iCloud sync and every Arras Pro feature on Mac.")
+            feature("star.square.on.square", "On iPhone, iPad and Mac", "Pro looks, Photo Frame, iCloud sync and every Arras Pro feature on Mac.")
         }
     }
 
     private var scope: String {
-        switch shownPage {
-        case .pro: return "One-time purchase. No subscription. Works on iPhone and Mac with the same Apple Account. Paid features on iPad need Pro with Reference."
-        case .reference: return "One-time purchase. No subscription. Works on iPhone, iPad and Mac with the same Apple Account."
-        }
+        "One-time purchase. No subscription. Works on iPhone, iPad and Mac with the same Apple Account."
     }
 
     @ViewBuilder
     private var purchaseRows: some View {
-        let access = store.purchasedAccess
-        switch shownPage {
+        switch page {
         case .pro:
-            if access.pro {
+            if store.access.pro {
                 Label("Arras Pro is unlocked", systemImage: "checkmark.seal.fill")
             } else {
                 buy(ArrasTier.proProductID, "Unlock Arras Pro", prominent: true)
@@ -318,15 +300,15 @@ struct MobilePaywall: View {
     }
 
     private var intro: String {
-        switch shownPage {
+        switch page {
         case .pro:
             return store.access.pro ? "Arras Pro is unlocked." : "Every frame, Photo Frame and iCloud sync."
         case .reference:
             if store.referenceOfferID == ArrasTier.proProductID {
                 return "You have the Reference upgrade. It works together with Arras Pro, which isn’t on this Apple Account."
             }
-            if store.isPad && store.ownsProPurchase && store.referenceOfferID != nil {
-                return "You own Arras Pro. On iPad, paid features need Reference too, so you only pay to add it. The upgrade works together with your Arras Pro purchase."
+            if store.ownsProPurchase && store.referenceOfferID != nil {
+                return "You already own Arras Pro, so you only pay to add Reference. The upgrade works together with your Arras Pro purchase."
             }
             return "For artists: everything in Arras Pro, plus Reference on iPad and boards on Mac."
         }

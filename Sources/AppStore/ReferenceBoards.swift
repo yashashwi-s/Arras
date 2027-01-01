@@ -508,10 +508,10 @@ struct ReferenceOfferSummary: View {
             Text("Grid, grayscale, notan, squint, palette, measuring, timed drawing, crop and notes stay free for everyone.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             group("Arras on iPad") {
-                row("ipad.landscape", "Everything on iPad", "Reference with the same study tools, Photo Frame, every Pro look and iCloud sync, with this one purchase.")
+                row("ipad.landscape", "Reference on iPad", "The same study tools and drawing classes, beside your drawing app in Split View.")
             }
             group("Everything in Arras Pro") {
-                row("star.square.on.square", "On Mac and iPhone", "Decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers, back-of-photo notes, setup switching, Pro looks and Photo Frame on iPhone, and iCloud sync.")
+                row("star.square.on.square", "On Mac, iPhone and iPad", "Decorations, Film Lab, hanging frames, frame materials, Googly Eyes styles, cutout stickers, back-of-photo notes, setup switching, Pro looks and Photo Frame on iPhone and iPad, and iCloud sync.")
             }
             Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

@@ -199,7 +199,7 @@ struct ProUpgradeSheet<Preview: View>: View {
 
             Divider().padding(.vertical, 2)
 
-            Text("Includes new festival decorations at no extra cost and works on Mac and iPhone with the same Apple Account. One-time purchase, no subscription.")
+            Text("Includes new festival decorations at no extra cost and works on Mac, iPhone and iPad with the same Apple Account. One-time purchase, no subscription.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
