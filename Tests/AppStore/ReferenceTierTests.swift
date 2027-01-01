@@ -37,11 +37,10 @@ final class ReferenceTierTests: XCTestCase {
         XCTAssertEqual(ArrasTier.access(owned: ["com.yashashwi.arras.credits.10"]), .none)
     }
 
-    func testFallbackPricesRiseAfterTheLaunchOffer() {
+    func testOnlyReferencePricesRiseAfterTheLaunchOffer() {
         let before = ArrasTier.priceRiseDate.addingTimeInterval(-1)
-        XCTAssertEqual(ArrasTier.fallbackProPrice(at: before), "$9.99")
+        XCTAssertEqual(ArrasTier.fallbackProPrice, "$9.99")
         XCTAssertEqual(ArrasTier.fallbackReferencePrice(at: before), "$14.99")
-        XCTAssertEqual(ArrasTier.fallbackProPrice(at: ArrasTier.priceRiseDate), "$12.99")
         XCTAssertEqual(ArrasTier.fallbackReferencePrice(at: ArrasTier.priceRiseDate), "$19.99")
         XCTAssertEqual(ArrasTier.fallbackUpgradePrice(at: before), "$4.99")
         XCTAssertEqual(ArrasTier.fallbackUpgradePrice(at: ArrasTier.priceRiseDate), "$6.99")
