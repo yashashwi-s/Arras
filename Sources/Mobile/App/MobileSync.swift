@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - Sync Controller
 
 /// Turns iCloud sync on and off and decides when a pass runs: when the app becomes active
-/// and shortly after a local edit. Sync is part of Arras Pro (on iPad, Pro with Reference).
+/// and shortly after a local edit. Sync is part of Arras Pro.
 @MainActor
 final class MobileSyncController: ObservableObject {
     @Published var enabled: Bool {
@@ -84,11 +84,11 @@ struct MobileSettings: View {
             Form {
                 Section {
                     HStack {
-                        Text(store.tierName)
+                        Text(store.access.reference ? "Arras Pro with Reference" : "Arras Pro")
                         Spacer()
                         Text(store.access.pro ? "Unlocked" : "Not purchased").foregroundStyle(.secondary)
                     }
-                    if !store.access.pro || (!store.isPad && !store.access.reference) {
+                    if !store.access.reference {
                         Button(store.access.pro ? "Add Reference…" : "Upgrade…") { paywall = true }
                     }
                     Button("Restore Purchases") { Task { await store.restore() } }
@@ -125,7 +125,7 @@ struct MobileSettings: View {
                              ? "You’re signed in to a different iCloud account than last time, so nothing is being synced. Merge to copy this library into this account, or turn sync off to keep them apart."
                              : store.access.pro
                              ? "Photos, frames and notes stay in your own iCloud and appear on your other devices signed in to the same Apple Account."
-                             : "Sync is part of \(store.tierName).")
+                             : "Sync is part of Arras Pro.")
                     }
                 }
 

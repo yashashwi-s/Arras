@@ -224,7 +224,7 @@ final class ArrasProStore: ObservableObject {
                          isEarlyBuyer: isEarlyBuyer, isLocalBuild: isLocalBuildUnlocked)
     }
     var hasProAccess: Bool { access.pro }
-    /// Reference boards and PureRef import on Mac; Reference and every Pro feature on iPad.
+    /// Reference boards and PureRef import on Mac; the Reference tab on iPad.
     var hasReferenceAccess: Bool { access.reference }
 
     private var ownedProducts: Set<String> {

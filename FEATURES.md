@@ -137,8 +137,8 @@ have everything, including Arras Pro with Reference, at no extra cost.
   and Dark appearance, daytime and evening schedules, or macOS Focus Filters
   configured in System Settings → Focus → Focus Filters → Arras.
 - **Universal Purchase (when the iPhone and iPad app is available):** Arras Pro
-  will also cover Arras for iPhone (Pro looks, Photo Frame and iCloud sync); on
-  iPad, paid features will need Arras Pro with Reference (see
+  will also cover Arras for iPhone and iPad (Pro looks, Photo Frame and iCloud
+  sync). The Reference tab on iPad will need Arras Pro with Reference (see
   [iPhone and iPad](#iphone-and-ipad-app-store)).
 
 ### Arras Pro with Reference (optional one-time unlock)
@@ -146,7 +146,7 @@ have everything, including Arras Pro with Reference, at no extra cost.
 **Arras Pro with Reference** is a US$14.99 one-time purchase (US$19.99 from 5
 January 2027) that includes everything in Arras Pro. People who bought Arras Pro
 on or after 18 December 2026 are offered it as a Reference Upgrade instead:
-US$4.99, then US$6.99 from 5 January 2027. Arras Pro bought before 18 December
+US$4.99, then US$9.99 from 5 January 2027. Arras Pro bought before 18 December
 2026 includes Reference at no cost, and past paid buyers of the Mac app already
 have everything. The upgrade works only together with Arras Pro. The Pro sheet
 offers Pro with Reference beside Pro, and **Settings → Pro** offers the upgrade
@@ -203,8 +203,7 @@ them.
 - **PureRef import:** Arras reads the PNG and JPEG pictures stored inside a
   `.pur` file. PureRef's layout, text notes and drawings are not imported.
   If a file holds no readable pictures, Arras says so and makes no board.
-- **Arras on iPad (not available yet):** Reference and every Pro feature in the
-  iPad app.
+- **Arras on iPad (not available yet):** the Reference tab in the iPad app.
 
 ## Moving from the direct edition
 
@@ -266,7 +265,10 @@ quit it.
 ## iPhone and iPad (App Store)
 
 **Not available yet:** Arras for iPhone and iPad is waiting for App Review and
-cannot be downloaded. This section describes the submitted version.
+cannot be downloaded. This section describes the submitted version, with one
+change made in the source since: Arras Pro now covers iPad. The submitted build
+(2.6.0, 2219) still asks for Pro with Reference there, so the change needs a new
+build.
 
 Arras for iPhone and iPad will ship in the same App Store listing as the Mac App
 Store edition (one bundle identifier, so a purchase on any device unlocks the
@@ -312,13 +314,13 @@ others with the same Apple Account). It needs iOS or iPadOS 17 or later.
   iPad a **Reference** tab with the same study tools as the Mac (including
   values, color picking, square grids, units and drawing classes), full-screen
   timed drawing, and Split View and Slide Over beside a drawing app.
-- **Purchases** through StoreKit with the same products as the Mac. On iPhone,
-  the library, widgets, back notes and the Plain, Gallery and Instant looks
+- **Purchases** through StoreKit with the same products as the Mac. The
+  library, widgets, back notes and the Plain, Gallery and Instant looks
   are free; Arras Pro adds the Dark, Brass and Walnut looks, Photo Frame and
-  iCloud sync. A print that already uses a Pro look keeps it. On iPad, every
-  Pro feature and the Reference tab need Arras Pro with Reference (or Arras
-  Pro bought before 18 December 2026); a later Arras Pro owner is offered the
-  Reference Upgrade. **Settings** (gear in Library) shows purchase status,
+  iCloud sync. A print that already uses a Pro look keeps it. The Reference tab
+  on iPad needs Arras Pro with Reference (or Arras Pro bought before 18 December
+  2026); a later Arras Pro owner is offered the Reference Upgrade.
+  **Settings** (gear in Library) shows purchase status,
   why something is included, and Restore Purchases.
 - **Past Mac buyers:** someone who paid for Arras on the Mac before it became
   free gets everything on iPhone and iPad too. The Mac app, once it has
@@ -339,7 +341,7 @@ others with the same Apple Account). It needs iOS or iPadOS 17 or later.
   iCloud. Removing a synced photo says that it is removed from every device.
   With full iCloud storage, photos from other devices still arrive, nothing is
   removed, and Arras says why its own photos wait. Sync
-  is part of Arras Pro (Pro with Reference on iPad). Local ad-hoc and
+  is part of Arras Pro. Local ad-hoc and
   simulator builds leave it out (see
   [ARCHITECTURE.md](ARCHITECTURE.md#icloud-sync-appstorearrassyncswift-appstoremacsyncinboxswift)).
 
@@ -722,7 +724,7 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
   App Store (`Arras: Photo Widgets`). Optional one-time purchases: Arras Pro
   (US$9.99), Arras Pro with Reference (US$14.99,
   US$19.99 from 5 January 2027), and the Reference Upgrade from Pro (US$4.99,
-  US$6.99 from 5 January 2027). People who paid for the Mac app before it became
+  US$9.99 from 5 January 2027). People who paid for the Mac app before it became
   free have everything, including Reference.
 - Older direct-download DMG and ZIP releases remain archived on GitHub Releases
   marked as replaced; **2.6.0** is the final direct release. Both the App Store

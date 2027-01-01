@@ -251,7 +251,7 @@ private struct MobileWorkspace: View {
     @ObservedObject var store: MobileStore
     @ObservedObject var sync: MobileSyncController
     @Environment(\.requestReview) private var requestReview
-    @State private var paywall = false
+    @State private var paywall: MobilePaywall.Page?
     @State private var settings = false
     @State private var picking: [PhotosPickerItem] = []
     @State private var editing: EditRequest?
@@ -272,7 +272,7 @@ private struct MobileWorkspace: View {
                 editing = EditRequest(print: print, shape: shape)
             }
                 .tabItem { Label("Widgets", systemImage: "square.grid.2x2") }.tag(1)
-            PhotoFrameSetup(photos: photos, unlocked: store.access.pro, tierName: store.tierName) { paywall = true }
+            PhotoFrameSetup(photos: photos, unlocked: store.access.pro) { paywall = .pro }
                 .tabItem { Label("Frame", systemImage: "play.rectangle") }.tag(2)
             if isPad {
                 referenceTab.tabItem { Label("Reference", systemImage: "pencil.and.ruler") }.tag(3)
@@ -281,11 +281,11 @@ private struct MobileWorkspace: View {
         .sheet(item: $editing) { request in
             PrintEditor(photo: request.print, store: store, shape: request.shape) { library.update($0) }
         }
-        .sheet(isPresented: $paywall) { MobilePaywall(store: store) }
+        .sheet(item: $paywall) { MobilePaywall(store: store, page: $0) }
         // A rating request waits a moment after launch and never covers an open sheet.
         .task {
             try? await Task.sleep(for: .seconds(4))
-            guard editing == nil, !paywall, !settings, !importing else { return }
+            guard editing == nil, paywall == nil, !settings, !importing else { return }
             await MobileReviewPrompt.evaluate(requestReview)
         }
         .sheet(isPresented: $settings) { MobileSettings(store: store, sync: sync, library: library) }
@@ -432,7 +432,7 @@ private struct MobileWorkspace: View {
                      ? "You own Arras Pro. Add Reference to draw from your photos with value studies, color picking, grids, proportion measuring and drawing classes."
                      : "Draw from your photos with value studies, color picking, grids, proportion measuring and drawing classes. Included in Arras Pro with Reference.")
                     .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-                Button(store.ownsProPurchase ? "Add Reference" : "See Pro with Reference") { paywall = true }
+                Button(store.ownsProPurchase ? "Add Reference" : "See Pro with Reference") { paywall = .reference }
                     .buttonStyle(.borderedProminent).controlSize(.large)
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -679,7 +679,7 @@ private struct PrintEditor: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(look.rawValue)
-                .accessibilityHint(locked ? "Needs \(store.tierName)" : "")
+                .accessibilityHint(locked ? "Needs Arras Pro" : "")
                 .accessibilityAddTraits(photo.look == look ? [.isSelected] : [])
             }
         }

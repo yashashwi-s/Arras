@@ -260,7 +260,7 @@ struct MacSyncInboxView: View {
                 }
             }
             if !store.hasProAccess {
-                Text("Sync between Mac and iPhone is part of Arras Pro. Syncing with iPad needs Arras Pro with Reference.")
+                Text("Sync between Mac, iPhone and iPad is part of Arras Pro.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Unlock Pro…") { upgrading = true }
             } else if !inbox.enabled {
