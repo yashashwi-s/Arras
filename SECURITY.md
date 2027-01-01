@@ -55,10 +55,10 @@ tickets, platform policy checks and exact packaged app copies permit local outpu
 promotion. Its receipt records the postprocessor digest alongside the unchanged
 compilation digest. A pending submission is not a notarized release.
 
-The 2.5.0 app and DMG passed that workflow: Apple accepted both with no reported
-issues, stapled tickets validate, macOS recognizes Notarized Developer ID, and
-the exact ZIP/mounted-DMG app copies match the signed build. The receipt is
-`dist/notarized-20261018/Arras.notarization.json`. Publication uses these exact
+The final direct release, 2.6.0, passed that workflow: Apple accepted the app and
+DMG with no reported issues, stapled tickets validate, macOS recognizes Notarized
+Developer ID, and the exact ZIP/mounted-DMG app copies match the signed build. The receipt is
+`dist/notarized/Arras.notarization.json`. Publication uses these exact
 verified files; its updater digest is checked against GitHub’s uploaded asset.
 
 The source is public in this repository. `project.yml` defines the build identity

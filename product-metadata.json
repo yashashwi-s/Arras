@@ -64,8 +64,7 @@
       "pro": {
         "name": "Arras Pro",
         "priceUSD": "9.99",
-        "type": "one-time",
-        "priceAfterLaunchUSD": "12.99"
+        "type": "one-time"
       },
       "reference": {
         "name": "Arras Pro with Reference",

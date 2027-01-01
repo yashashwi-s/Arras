@@ -8,7 +8,7 @@ Reference copy, purchases and App Store Connect privacy disclosures for the App 
 - **Subtitle:** `Picture frames for your screen` (30 / 30 characters)
 - **Mac keywords (en-US):** `desktop,album,collage,slideshow,reference,mood,board,drawing,grid,gif,snow,googly,eyes,value,study` (98 / 100 characters)
 - **Promotional text (Mac, en-US):** A redesigned Mac app, Reference boards for artists, and decorations like snow that settles on your frames.
-- **Category:** Photography
+- **Category:** Photo & Video
 - **Minimum macOS:** macOS 14.0 Sonoma (Universal: Apple Silicon and Intel)
 - **Base Price:** Free (US$0.00)
 - **Canonical URL:** `https://apps.apple.com/app/id6824271927`
@@ -91,7 +91,7 @@ end by saying the app is in English.
 
 ## Purchase rules for copy
 
-The purchases are Arras Pro, Arras Pro with Reference and the Reference Upgrade from Pro to Pro with Reference; all three prices rise on 5 January 2027 (see the table below). Once the iPhone and iPad app is available, Arras Pro will also cover iPhone, and Arras Pro with Reference iPhone and iPad. Anyone who paid for Arras on the Mac App Store before it became free gets everything, including Reference, at no extra cost. Name the purchase each paid feature needs (guideline 2.3.2), and describe nothing that has not shipped.
+The purchases are Arras Pro, Arras Pro with Reference and the Reference Upgrade from Pro to Pro with Reference; Arras Pro keeps its price, and the other two rise on 5 January 2027 (see the table below). Once the iPhone and iPad app is available, Arras Pro will also cover iPhone, and Arras Pro with Reference iPhone and iPad. Anyone who paid for Arras on the Mac App Store before it became free gets everything, including Reference, at no extra cost. Name the purchase each paid feature needs (guideline 2.3.2), and describe nothing that has not shipped.
 
 ## In-App Purchases
 
@@ -99,13 +99,13 @@ The purchases are Arras Pro, Arras Pro with Reference and the Reference Upgrade 
 
 | Product | Product ID | Type | Price (USD) | Notes |
 | --- | --- | --- | --- | --- |
-| Arras Pro | `com.yashashwi.arras.pro.lifetime` | Non-Consumable | $9.99 ($12.99 from 5 Jan 2027) | One-time unlock. No free trial. Included for anyone who paid for the Mac app. |
+| Arras Pro | `com.yashashwi.arras.pro.lifetime` | Non-Consumable | $9.99 | One-time unlock. No free trial. Included for anyone who paid for the Mac app. |
 | Arras Pro with Reference | `com.yashashwi.arras.pro.reference` | Non-Consumable | $14.99 ($19.99 from 5 Jan 2027) | Everything in Pro, plus the Study Window, value studies, color picker, proportion units, drawing classes, Reference boards and PureRef import on Mac, and every paid feature on iPad once that app is available. Included for anyone who paid for the Mac app. Family Sharing on. |
 | Reference Upgrade | `com.yashashwi.arras.pro.reference.upgrade` | Non-Consumable | $4.99 ($6.99 from 5 Jan 2027) | Adds Reference to Arras Pro bought on or after 18 December 2026. The app shows it only to those Arras Pro owners. Family Sharing on. |
 
-Prices from 5 January 2027 (United States): Arras Pro $9.99 then $12.99,
-Arras Pro with Reference $14.99 then $19.99, Reference Upgrade $4.99 then
-$6.99. The app shows StoreKit's localized price; its USD fallback text, used only when the App Store cannot be
+Prices from 5 January 2027 (United States): Arras Pro stays at $9.99, Arras Pro
+with Reference goes from $14.99 to $19.99, and the Reference Upgrade from $4.99
+to $6.99. The app shows StoreKit's localized price; its USD fallback text, used only when the App Store cannot be
 reached, already switches on that date (`ArrasTier.priceRiseDate`).
 
 Arras Pro bought before 18 December 2026 00:00 UTC includes Reference, so

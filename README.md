@@ -12,9 +12,9 @@ collages directly on your Mac desktop. Keep each photo’s natural aspect ratio,
 style it with frames and mats, add Googly Eyes, or float a visual reference
 above your apps.
 
-[![Watch the 10.4-second Arras desktop film](assets/launch-2.5.0-poster.jpg)](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)
+[![Biscuit, a puppy sticker with Googly Eyes, watching the pointer on a Mac desktop](assets/launch-2.6-poster.jpg)](https://tryarras.tech/puremac/arras/2.6/launch.mp4)
 
-**[Watch the desktop film](https://tryarras.tech/puremac/arras/launch-2.5.0.mp4)** — real Arras windows on a Mac desktop, with sample artwork. No audio required.
+**[Watch the 47-second film](https://tryarras.tech/puremac/arras/2.6/launch.mp4)**. Music: “Big Rock” by Kevin MacLeod (incompetech.com), edited, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ![macOS](https://img.shields.io/badge/macOS-14.0+-black?style=flat-square&logo=apple) ![Swift](https://img.shields.io/badge/Swift-5.9-orange?style=flat-square) ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square) [![Latest release](https://img.shields.io/github/v/release/yashashwi-s/Arras?style=flat-square)](https://github.com/yashashwi-s/Arras/releases/latest)
 
@@ -30,20 +30,21 @@ collects no data (**Data Not Collected**).
   collages, slideshows, linked Finder folders and Photos albums, visual frames,
   layers, snapping, Reference Tools, Saved Setups, `.arras` backups, and new
   **Googly Eyes** (classic style for people and pets, detected on-device).
-- **Arras Pro (optional, US$9.99 once, US$12.99 from 5 January 2027):** Adds 12 seasonal
-  Desktop Decorations (snow that settles on frames, string lights, Diwali diyas,
-  Holi color dust, cobwebs, spring petals, autumn leaves, monsoon rain,
+- **Arras Pro (optional, US$9.99 once):** Adds 12 seasonal Desktop Decorations
+  (snow that settles on frames, string lights, Diwali diyas, Holi color dust,
+  cobwebs, spring petals, autumn leaves, monsoon rain,
   fireflies, New Year confetti, Christmas baubles, Ramadan lanterns),
   Film Lab (6 stocks, 3 develop speeds, drag-shake to develop), Hanging Frames
-  (5 hardware styles with swing), 6 Frame Materials, and extra Googly Eyes styles.
+  (5 hardware styles with swing), 6 Frame Materials, extra Googly Eyes styles,
+  cutout stickers, 3D depth, back-of-photo notes and Smart Setup Switching.
   A few Pro items are free for everyone each season (this winter: Snow, two
   frames, instant film and washi tape).
 - **Arras Pro with Reference (optional, US$14.99 once, US$19.99 from 5 January
-  2027):** Everything in Arras Pro, plus tools for artists: a floating Study
-  Window, value studies, a color picker, proportion measuring, drawing classes,
-  Reference boards and picture import from PureRef (`.pur`) files. Arras Pro
-  owners can add it with the Reference Upgrade: US$4.99 once, US$6.99 from
-  5 January 2027. Arras Pro bought before 18 December 2026 already includes it.
+  2027):** Everything in Arras Pro, plus tools for artists and
+  designers: a floating Study Window, value studies, a color picker, proportion
+  measuring, drawing classes, Reference boards and picture import from PureRef
+  (`.pur`) files. Arras Pro owners can add it with the Reference Upgrade: US$4.99
+  once, US$6.99 from 5 January 2027.
 - **Paid for Arras before it became free?** You already have everything,
   including Reference, at no extra cost.
 - **Moving from the direct edition?** Install the free Mac App Store edition
@@ -80,7 +81,13 @@ for permissions, signing, and data details.
   Tools. Arras Pro adds seasonal Desktop Decorations, Film Lab, Hanging Frames,
   and procedural Frame Materials.
 
-[![An editable Arras collage with sample photos](assets/collages-2.5.0.webp)](https://tryarras.tech/#details)
+- **References for drawing and design.** Float pictures above Photoshop, Figma or
+  any other app. The grid, two-value notan, palette and timed drawing are free.
+  [See Reference](https://tryarras.tech/reference).
+
+[![An editable collage of four photos on a MacBook desktop](assets/collage-2.6.webp)](https://tryarras.tech/#details)
+
+[![A reference photo floating beside a half-painted macaw on a MacBook](assets/reference-2.6.webp)](https://tryarras.tech/reference)
 
 ## Arras vs Apple’s Built-in Photos Widget
 

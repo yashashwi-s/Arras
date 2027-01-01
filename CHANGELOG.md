@@ -2,12 +2,22 @@
 
 ## Unreleased
 
-Planned for later Mac App Store releases (not live in 2.6.0):
+Planned for later Mac App Store releases:
 
 - **Shared Frames (planned):** frames shared between people and devices,
   included in Arras Pro with no separate subscription.
 
-### Mac App Store 2.6.1 (prepared, not submitted)
+### Pricing
+
+- Arras Pro stays at US$9.99. The rise announced in the 2.6.0 notes for 5 January
+  2027 was cancelled. Arras Pro with Reference and the Reference Upgrade still
+  change on that date, to US$19.99 and US$6.99. The next version’s offline price
+  text matches; 2.6.0 and 2.6.1 always show the App Store’s price when they can
+  reach it.
+
+### Mac App Store 2.6.1
+
+Released 1 January 2027 on the Mac App Store only.
 
 - **Googly Eyes and 3D Depth keep following the pointer in Low Power Mode and
   on low battery.** In 2.6.0 they stopped in Low Power Mode, and whenever the

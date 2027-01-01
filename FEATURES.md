@@ -64,10 +64,9 @@ their settings are kept.
 
 ### Arras Pro (optional one-time unlock)
 
-**Arras Pro** is an optional US$9.99 one-time purchase (US$12.99 from 5 January
-2027; local prices may vary). There is no free trial. Selecting any Pro feature
-opens a live preview sheet so you can see it on your own photo before unlocking
-Pro.
+**Arras Pro** is an optional US$9.99 one-time purchase (local prices may vary).
+There is no free trial. Selecting any Pro feature opens a live preview sheet so
+you can see it on your own photo before unlocking Pro.
 
 In local validation builds made with `./build.sh --app-store`, Pro is unlocked
 on the developer's own Mac and Settings says so. App Store and TestFlight builds
@@ -372,7 +371,7 @@ The status menu includes **Rate Arras…** (Store) or **Move to App Store…** (
 direct edition) above **Quit**. **Rate Arras…** opens Apple’s review page, and the
 Store edition requests an optional native macOS rating after three active days
 with saved widgets. **Settings → About** shows the version and **Star on GitHub**;
-Mac App Store 2.6.1 (prepared, not submitted) adds **Rate Arras** there.
+since Mac App Store 2.6.1 it also has **Rate Arras**.
 **Settings → Privacy** links to the website, support and the developer’s
 portfolio. The support contact is **yashashwisinghania@gmail.com**.
 
@@ -721,7 +720,7 @@ aspect ratio instead of using a WidgetKit grid or forced crop.
 
 - Arras is MIT-licensed open-source software. New builds ship free on the Mac
   App Store (`Arras: Photo Widgets`). Optional one-time purchases: Arras Pro
-  (US$9.99, US$12.99 from 5 January 2027), Arras Pro with Reference (US$14.99,
+  (US$9.99), Arras Pro with Reference (US$14.99,
   US$19.99 from 5 January 2027), and the Reference Upgrade from Pro (US$4.99,
   US$6.99 from 5 January 2027). People who paid for the Mac app before it became
   free have everything, including Reference.
