@@ -7,6 +7,11 @@ Planned for later Mac App Store releases:
 - **Shared Frames (planned):** frames shared between people and devices,
   included in Arras Pro with no separate subscription.
 
+### Documentation
+
+- The README now leads with pictures of real desktops, a short feature gallery and
+  one table for what is free and what Arras Pro adds.
+
 ### Pricing
 
 - Arras Pro stays at US$9.99. The rise announced in the 2.6.0 notes for 5 January
